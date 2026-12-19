@@ -1,0 +1,266 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <title>Cellarbook — Wine Cellar Tracker</title>
+    <meta name="description" content="Track your wine cellar: add bottles from a label photo, log what you open, and see what to drink this quarter." />
+    <meta name="theme-color" content="#6e1f33" />
+    <link rel="manifest" href="manifest.webmanifest" />
+    <link rel="icon" href="icons/icon.svg" type="image/svg+xml" />
+    <link rel="apple-touch-icon" href="icons/icon-192.png" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,400;9..144,600&display=swap" rel="stylesheet" />
+    <link rel="stylesheet" href="css/styles.css" />
+  </head>
+  <body>
+    <header class="topbar">
+      <a class="brand" href="#dashboard" aria-label="Cellarbook home">
+        <svg viewBox="0 0 32 32" aria-hidden="true"><path d="M11 3h10v6c0 3 3 4 3 9v10a2 2 0 0 1-2 2H10a2 2 0 0 1-2-2V18c0-5 3-6 3-9z" fill="currentColor"/><rect x="10" y="17" width="12" height="7" rx="1" fill="var(--surface)"/></svg>
+        <span>Cellarbook</span>
+      </a>
+      <nav class="tabs" aria-label="Main">
+        <a href="#dashboard" data-view="dashboard"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 13h6V4H4zm0 7h6v-5H4zm10 0h6v-9h-6zm0-16v5h6V4z"/></svg><span>Dashboard</span></a>
+        <a href="#cellar" data-view="cellar"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 4h18v4H3zm0 6h18v4H3zm0 6h18v4H3z" opacity=".9"/></svg><span>Cellar</span></a>
+        <a href="#add" data-view="add" class="tab-add"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 3 7.2 5H4a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-3.2L15 3zm3 15a5 5 0 1 1 0-10 5 5 0 0 1 0 10z"/></svg><span>Add</span></a>
+        <a href="#history" data-view="history"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M13 3a9 9 0 1 0 9 9h-2a7 7 0 1 1-2.05-4.95L15 10h7V3l-2.64 2.64A8.97 8.97 0 0 0 13 3zm-1 5v5l4.25 2.52.77-1.28-3.52-2.09V8z"/></svg><span>History</span></a>
+        <a href="#settings" data-view="settings"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19.4 13a7.6 7.6 0 0 0 0-2l2.1-1.6-2-3.5-2.5 1a7.4 7.4 0 0 0-1.7-1L15 3h-4l-.4 2.9a7.4 7.4 0 0 0-1.7 1l-2.5-1-2 3.5L6.6 11a7.6 7.6 0 0 0 0 2l-2.1 1.6 2 3.5 2.5-1a7.4 7.4 0 0 0 1.7 1L11 21h4l.4-2.9a7.4 7.4 0 0 0 1.7-1l2.5 1 2-3.5zM13 15.5a3.5 3.5 0 1 1 0-7 3.5 3.5 0 0 1 0 7z"/></svg><span>Settings</span></a>
+      </nav>
+    </header>
+
+    <main id="main">
+      <!-- DASHBOARD -->
+      <section id="view-dashboard" class="view" aria-labelledby="dash-title">
+        <div class="view-head">
+          <div>
+            <p class="eyebrow" id="dash-date"></p>
+            <h1 id="dash-title">Your cellar</h1>
+          </div>
+        </div>
+        <div class="kpis" id="kpis"></div>
+
+        <section class="panel" aria-labelledby="plan-title">
+          <div class="panel-head">
+            <div>
+              <h2 id="plan-title">Drink plan</h2>
+              <p class="muted small">Each wine's remaining bottles are spread across what's left of its drinking window, so you open them at their best and never lose one to age.</p>
+            </div>
+          </div>
+          <div class="plan-tiles" id="plan-tiles" role="tablist" aria-label="Drink plan period"></div>
+          <div id="plan-list" class="plan-list" role="tabpanel"></div>
+        </section>
+
+        <div class="grid-2">
+          <section class="panel" aria-labelledby="pick-title">
+            <div class="panel-head"><h2 id="pick-title">What to open tonight</h2></div>
+            <div class="chips" id="food-chips" role="group" aria-label="What are you eating?"></div>
+            <ol class="picks" id="picks"></ol>
+          </section>
+          <section class="panel" aria-labelledby="mix-title">
+            <div class="panel-head">
+              <h2 id="mix-title">Cellar mix</h2>
+            </div>
+            <div id="chart-mix"></div>
+          </section>
+        </div>
+
+        <section class="panel" aria-labelledby="timeline-title">
+          <div class="panel-head">
+            <div>
+              <h2 id="timeline-title">When windows close</h2>
+              <p class="muted small">Bottles by the last year of their drinking window.</p>
+            </div>
+            <button class="btn-text" data-toggle-table="timeline">Show table</button>
+          </div>
+          <div id="chart-timeline"></div>
+          <div id="table-timeline" class="table-wrap" hidden></div>
+        </section>
+
+        <section class="panel" aria-labelledby="opened-title">
+          <div class="panel-head">
+            <div>
+              <h2 id="opened-title">Bottles opened</h2>
+              <p class="muted small">Last 12 months.</p>
+            </div>
+            <button class="btn-text" data-toggle-table="opened">Show table</button>
+          </div>
+          <div id="chart-opened"></div>
+          <div id="table-opened" class="table-wrap" hidden></div>
+        </section>
+      </section>
+
+      <!-- CELLAR -->
+      <section id="view-cellar" class="view" aria-labelledby="cellar-title" hidden>
+        <div class="view-head">
+          <div>
+            <p class="eyebrow" id="cellar-count"></p>
+            <h1 id="cellar-title">Cellar</h1>
+          </div>
+          <a class="btn btn-primary" href="#add">+ Add bottle</a>
+        </div>
+        <div class="filters">
+          <label class="search"><span class="sr-only">Search</span>
+            <input id="f-search" type="search" placeholder="Search producer, wine, grape, region…" autocomplete="off" />
+          </label>
+          <select id="f-type" aria-label="Type"><option value="">All types</option></select>
+          <select id="f-ready" aria-label="Readiness">
+            <option value="">Any readiness</option>
+            <option value="drink">Ready or urgent</option>
+            <option value="past">Past window</option>
+            <option value="late">Drink soon</option>
+            <option value="peak">At peak</option>
+            <option value="ready">Ready</option>
+            <option value="approaching">Nearly ready</option>
+            <option value="too-young">Hold</option>
+          </select>
+          <select id="f-loc" aria-label="Location"><option value="">All locations</option></select>
+          <select id="f-sort" aria-label="Sort">
+            <option value="urgency">Sort: open soonest</option>
+            <option value="drinkBy">Sort: window closes</option>
+            <option value="producer">Sort: producer A–Z</option>
+            <option value="vintage">Sort: vintage (oldest)</option>
+            <option value="value">Sort: value (highest)</option>
+            <option value="added">Sort: recently added</option>
+          </select>
+          <label class="check"><input type="checkbox" id="f-gone" /> Show finished</label>
+        </div>
+        <ul class="wine-list" id="wine-list"></ul>
+      </section>
+
+      <!-- ADD -->
+      <section id="view-add" class="view" aria-labelledby="add-title" hidden>
+        <div class="view-head">
+          <div>
+            <p class="eyebrow">New bottle</p>
+            <h1 id="add-title">Add to cellar</h1>
+          </div>
+        </div>
+        <div class="capture" id="capture">
+          <div class="capture-preview" id="capture-preview">
+            <svg viewBox="0 0 64 64" aria-hidden="true"><path d="M24 4h16v14c0 6 6 8 6 18v22a3 3 0 0 1-3 3H21a3 3 0 0 1-3-3V36c0-10 6-12 6-18z" fill="none" stroke="currentColor" stroke-width="2.5"/><rect x="21" y="34" width="22" height="14" rx="2" fill="none" stroke="currentColor" stroke-width="2"/></svg>
+            <p>Photograph the front label</p>
+          </div>
+          <div class="capture-actions">
+            <label class="btn btn-primary btn-lg">
+              <input type="file" accept="image/*" capture="environment" id="photo-camera" hidden />
+              Take photo
+            </label>
+            <label class="btn btn-lg">
+              <input type="file" accept="image/*" id="photo-library" hidden />
+              Choose photo
+            </label>
+            <button class="btn btn-lg btn-ghost" id="manual-entry" type="button">Type it in</button>
+          </div>
+          <p class="muted small" id="reader-hint"></p>
+          <div class="progress" id="scan-progress" hidden><span></span><em></em></div>
+        </div>
+        <div id="add-form-host"></div>
+      </section>
+
+      <!-- HISTORY -->
+      <section id="view-history" class="view" aria-labelledby="history-title" hidden>
+        <div class="view-head">
+          <div>
+            <p class="eyebrow" id="history-count"></p>
+            <h1 id="history-title">Tasting history</h1>
+          </div>
+        </div>
+        <div class="kpis" id="history-kpis"></div>
+        <ul class="history-list" id="history-list"></ul>
+      </section>
+
+      <!-- SETTINGS -->
+      <section id="view-settings" class="view" aria-labelledby="settings-title" hidden>
+        <div class="view-head"><div><p class="eyebrow">Preferences</p><h1 id="settings-title">Settings</h1></div></div>
+
+        <section class="panel">
+          <h2>Label reading</h2>
+          <p class="muted small">How a label photo becomes a cellar entry. The free on-device reader pulls out text such as vintage, grape and region. Claude reads the whole label, recognises the wine, and suggests a drinking window and value.</p>
+          <div class="form-grid">
+            <label>Reader
+              <select id="s-reader">
+                <option value="auto">Auto: Claude if a key is set, otherwise on-device</option>
+                <option value="claude">Claude (most accurate)</option>
+                <option value="ocr">On-device text recognition (free)</option>
+                <option value="off">Off: just attach the photo</option>
+              </select>
+            </label>
+            <label>Anthropic API key
+              <input id="s-key" type="password" autocomplete="off" placeholder="sk-ant-…" />
+              <small class="muted">Kept only on this device. Sent only to api.anthropic.com when you scan a label. Each scan costs about one cent.</small>
+            </label>
+            <label>Claude model
+              <input id="s-model" type="text" placeholder="claude-opus-5-5" />
+            </label>
+          </div>
+        </section>
+
+        <section class="panel">
+          <h2>Display</h2>
+          <div class="form-grid">
+            <label>Currency symbol <input id="s-currency" type="text" maxlength="3" placeholder="$" /></label>
+            <label>Theme
+              <select id="s-theme"><option value="">Match system</option><option value="light">Light</option><option value="dark">Dark</option></select>
+            </label>
+          </div>
+        </section>
+
+        <section class="panel">
+          <h2>Your data</h2>
+          <p class="muted small">Everything is stored in this browser. Export a backup regularly. CSV import accepts files exported from CellarTracker, Vivino, InVintory or a spreadsheet.</p>
+          <div class="btn-row">
+            <button class="btn" id="export-csv" type="button">Export CSV</button>
+            <label class="btn">Import CSV<input type="file" accept=".csv,.tsv,.txt,text/csv" id="import-csv" hidden /></label>
+            <button class="btn" id="export-json" type="button">Full backup (JSON)</button>
+            <label class="btn">Restore backup<input type="file" accept=".json,application/json" id="import-json" hidden /></label>
+          </div>
+          <div class="btn-row">
+            <button class="btn btn-ghost" id="load-sample" type="button">Load sample cellar</button>
+            <button class="btn btn-danger" id="clear-all" type="button">Erase all data</button>
+          </div>
+        </section>
+      </section>
+    </main>
+
+    <!-- Wine detail -->
+    <dialog id="dlg-wine" class="sheet" aria-labelledby="dlg-wine-title">
+      <div class="sheet-body" id="dlg-wine-body"></div>
+    </dialog>
+
+    <!-- Drink / remove bottle -->
+    <dialog id="dlg-drink" class="sheet sheet-sm" aria-labelledby="drink-title">
+      <form method="dialog" id="drink-form" class="sheet-body">
+        <h2 id="drink-title">Open a bottle</h2>
+        <p class="muted" id="drink-wine"></p>
+        <div class="form-grid">
+          <label>What happened
+            <select name="reason">
+              <option value="drank">Drank it</option>
+              <option value="gifted">Gave it away</option>
+              <option value="sold">Sold it</option>
+              <option value="spoiled">Corked / spoiled</option>
+            </select>
+          </label>
+          <label>Bottles <input name="qty" type="number" min="1" value="1" required /></label>
+          <label>Date <input name="date" type="date" required /></label>
+          <fieldset class="stars-field">
+            <legend>Your rating</legend>
+            <div class="stars" id="drink-stars"></div>
+            <input type="hidden" name="rating" />
+          </fieldset>
+          <label class="span-2">Occasion <input name="occasion" type="text" placeholder="Dinner with friends, anniversary…" /></label>
+          <label class="span-2">Tasting notes <textarea name="notes" rows="3" placeholder="Nose, palate, how it showed, food it went with…"></textarea></label>
+        </div>
+        <div class="btn-row end">
+          <button class="btn btn-ghost" value="cancel" formnovalidate>Cancel</button>
+          <button class="btn btn-primary" value="ok">Log it</button>
+        </div>
+      </form>
+    </dialog>
+
+    <div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+    <script type="module" src="js/app.js"></script>
+  </body>
+</html>
