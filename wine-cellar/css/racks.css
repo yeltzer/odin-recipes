@@ -1,0 +1,174 @@
+/* Storage map (js/racks.js). Uses the app's theme variables from styles.css,
+   so it follows light/dark automatically. Readiness is shown by an icon in a
+   chip, the type by colour, and every slot has a text label: nothing relies on
+   colour alone. */
+
+.rk-map { display: grid; grid-template-columns: minmax(0, 1fr); gap: 1rem; min-width: 0; }
+.rk-map > *, .rk-unit { min-width: 0; max-width: 100%; }
+.rk {
+  margin: 0;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius, 14px);
+  box-shadow: var(--shadow);
+  padding: 0.8rem 0.9rem 0.9rem;
+  min-width: 0; /* let the inner scroller shrink inside grid/flex parents */
+  max-width: 100%;
+}
+.rk-cap { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0.15rem 0.6rem; margin-bottom: 0.6rem; }
+.rk-name { font-family: var(--serif); font-size: 1.05rem; font-weight: 600; overflow-wrap: anywhere; }
+.rk-meta { font-size: 0.8rem; color: var(--text-2); }
+
+/* Horizontal scroll stays inside the unit, never on the page. */
+.rk-scroll {
+  overflow-x: auto;
+  max-width: 100%;
+  overscroll-behavior-x: contain;
+  -webkit-overflow-scrolling: touch;
+  padding: 4px; /* room for focus rings and the highlight outline */
+  margin: -4px;
+  scrollbar-width: thin;
+}
+.rk-grid {
+  --rk-slot: clamp(28px, 6vw, 44px);
+  display: grid;
+  grid-template-columns: 1.6rem repeat(var(--rk-cols, 8), minmax(28px, var(--rk-slot)));
+  gap: 5px;
+  width: max-content;
+  align-items: center;
+  justify-items: center;
+}
+.rk[data-kind='fridge'] .rk-grid,
+.rk[data-kind='box'] .rk-grid { gap: 4px; }
+.rk-head { font-size: 0.72rem; font-weight: 600; color: var(--text-2); font-variant-numeric: tabular-nums; line-height: 1; user-select: none; }
+/* Row letters stay visible while a wide unit scrolls sideways. */
+.rk-rowhead, .rk-corner {
+  position: sticky; left: -4px; z-index: 3; justify-self: stretch; align-self: stretch;
+  display: flex; align-items: center; justify-content: flex-end; padding-right: 4px;
+  background: var(--surface);
+}
+.rk-colhead { padding-bottom: 2px; }
+
+/* Slots: round, like bottle ends seen in a rack. Shelves/boxes get squarer cells. */
+.rk-slot {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 1;
+  min-width: 28px;
+  padding: 0;
+  border-radius: 50%;
+  border: 1.5px dashed color-mix(in srgb, var(--text-2) 55%, transparent);
+  background: transparent;
+  cursor: pointer;
+  transition: transform 0.12s ease, opacity 0.15s ease;
+  -webkit-tap-highlight-color: transparent;
+  scroll-margin-left: 2.2rem; /* keep focused slots clear of the sticky row labels */
+}
+.rk[data-kind='shelf'] .rk-slot,
+.rk[data-kind='box'] .rk-slot { border-radius: 6px; }
+.rk-slot:hover { border-color: var(--text-2); background: var(--surface-2); }
+.rk-slot.is-filled {
+  border: 2px solid color-mix(in srgb, var(--slot-color) 70%, var(--text));
+  background:
+    radial-gradient(circle at 35% 30%, rgb(255 255 255 / 28%), transparent 55%),
+    var(--slot-color, var(--type-1));
+}
+.rk-slot.is-filled:hover { transform: scale(1.06); background-color: var(--slot-color); }
+.rk-slot:focus-visible { outline: 3px solid var(--focus, #3d7fd0); outline-offset: 2px; z-index: 2; }
+
+/* Readiness marker: an icon on a surface-coloured chip, readable on any type colour. */
+.rk-mark {
+  position: absolute;
+  right: -3px;
+  bottom: -3px;
+  width: 15px;
+  height: 15px;
+  border-radius: 50%;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  display: grid;
+  place-items: center;
+  pointer-events: none;
+}
+.rk-mark svg { width: 10px; height: 10px; fill: var(--text-2); }
+.rk-slot[data-ready='ready'] .rk-mark svg,
+.rk-slot[data-ready='peak'] .rk-mark svg,
+.rk-mark-legend[data-ready='ready'] svg,
+.rk-mark-legend[data-ready='peak'] svg { fill: var(--good-ink, #006c10); }
+.rk-slot[data-ready='late'] .rk-mark,
+.rk-mark-legend[data-ready='late'] { border-color: var(--serious, #f18a59); }
+.rk-slot[data-ready='past'] .rk-mark,
+.rk-mark-legend[data-ready='past'] { border-color: var(--critical, #dc3c3d); }
+.rk-slot[data-ready='late'] .rk-mark svg,
+.rk-mark-legend[data-ready='late'] svg { fill: var(--text); }
+.rk-slot[data-ready='past'] .rk-mark svg,
+.rk-mark-legend[data-ready='past'] svg { fill: var(--critical-ink, #b42a2c); }
+
+/* "Find this bottle": outline in the accent colour, dim the rest, gentle pulse. */
+.rk-grid.has-highlight .rk-slot.is-filled:not(.is-hl) { opacity: 0.38; }
+.rk-grid.has-highlight .rk-slot:not(.is-filled) { opacity: 0.6; }
+.rk-slot.is-hl {
+  outline: 3px solid var(--accent);
+  outline-offset: 2px;
+  z-index: 1;
+  animation: rk-pulse 1.6s ease-in-out infinite;
+}
+.rk-slot.is-hl:focus-visible { outline-color: var(--focus, #3d7fd0); }
+@keyframes rk-pulse {
+  0%, 100% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--accent) 55%, transparent); }
+  50% { box-shadow: 0 0 0 7px color-mix(in srgb, var(--accent) 0%, transparent); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .rk-slot { transition: none; }
+  .rk-slot.is-filled:hover { transform: none; }
+  .rk-slot.is-hl { animation: none; box-shadow: 0 0 0 5px var(--accent-soft); }
+}
+
+/* Legend */
+.rk-legend ul { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 0.35rem 1rem; font-size: 0.8rem; color: var(--text-2); }
+.rk-legend li { display: inline-flex; align-items: center; gap: 0.4rem; }
+.rk .rk-legend { margin-top: 0.75rem; }
+.rk-swatch {
+  width: 14px; height: 14px; border-radius: 50%; flex: none;
+  background: var(--slot-color, transparent);
+  border: 2px solid color-mix(in srgb, var(--slot-color, var(--text-2)) 70%, var(--text));
+}
+.rk-swatch-empty { background: transparent; border: 1.5px dashed color-mix(in srgb, var(--text-2) 55%, transparent); }
+.rk-swatch-hl { background: transparent; border: 0; outline: 3px solid var(--accent); outline-offset: -1px; }
+.rk-mark-legend { position: static; }
+.rk-unplaced { margin: 0; font-size: 0.88rem; color: var(--text-2); display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; }
+
+/* Editor */
+.rke-list { list-style: none; margin: 0 0 1rem; padding: 0; display: grid; gap: 0.6rem; }
+.rke-form {
+  display: flex; flex-wrap: wrap; align-items: flex-end; gap: 0.5rem 0.6rem;
+  background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 0.7rem 0.8rem;
+}
+.rke-field { display: grid; gap: 0.2rem; font-size: 0.78rem; font-weight: 600; color: var(--text-2); }
+.rke-field input, .rke-field select {
+  padding: 0.45rem 0.6rem; border-radius: 10px; border: 1px solid var(--line); background: var(--surface); color: var(--text);
+  min-height: 40px; font-weight: 400; font-size: 0.95rem;
+}
+.rke-field input[type='number'] { width: 5.2rem; }
+.rke-name { flex: 1 1 12rem; }
+.rke-name input { width: 100%; }
+.rke-info { font-size: 0.8rem; color: var(--text-2); align-self: center; }
+.rke-actions { display: flex; flex-wrap: wrap; gap: 0.4rem; margin-left: auto; }
+.rke-add-title { flex: 1 0 100%; margin: 0; font-size: 0.95rem; }
+.rke-empty { color: var(--text-2); font-size: 0.9rem; padding: 0.3rem 0; }
+.rke-status { min-height: 1.3em; margin: 0.6rem 0 0; font-size: 0.88rem; color: var(--text-2); }
+.rke-status.is-error { color: var(--critical-ink, #b42a2c); font-weight: 500; }
+.rke-status:empty { display: none; }
+@media (max-width: 520px) {
+  .rke-form { display: grid; grid-template-columns: 1fr 1fr; }
+  .rke-name, .rke-kind, .rke-add-title, .rke-actions, .rke-info { grid-column: 1 / -1; }
+  .rke-field input[type='number'] { width: 100%; }
+  .rke-field select { width: 100%; }
+  .rke-actions { margin-left: 0; }
+}
+
+@media (forced-colors: active) {
+  .rk-slot.is-filled { background: CanvasText; border-color: CanvasText; }
+  .rk-slot.is-hl { outline-color: Highlight; }
+  .rk-mark { background: Canvas; }
+}
