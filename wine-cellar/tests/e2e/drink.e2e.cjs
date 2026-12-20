@@ -174,9 +174,9 @@ test('quantity in the dialog is capped at bottles in cellar', async () => {
   });
 });
 
-// BUG: on desktop a double click on "Open" opens the drink sheet and the second click
-// lands on the ::backdrop, so the sheet closes at once (setupDialogs → onBackdrop in app.js).
-test('double click on Open leaves the drink dialog open', { todo: 'BUG: second click hits the backdrop and closes the sheet' }, async () => {
+// Regression: a double click on "Open" opened the drink sheet and the second click landed
+// on the ::backdrop and closed it. Backdrop clicks are now ignored just after opening.
+test('double click on Open leaves the drink dialog open', async () => {
   await h.withApp(async ({ page }) => {
     await h.openApp(page);
     await h.loadSample(page);
