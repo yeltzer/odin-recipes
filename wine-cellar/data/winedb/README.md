@@ -12,7 +12,7 @@ database. Each entry carries a confidence level; treat every window as guidance.
 
 ## Source files
 
-`src/*.jsonl`: one JSON object per line, one file per region group. Check them with:
+`src/*.jsonl`: one JSON object per line, one file per region group (`example.jsonl` shows the format and is not part of the data). Check them with:
 
     node wine-cellar/tools/winedb-validate.mjs wine-cellar/data/winedb/src/*.jsonl
 
