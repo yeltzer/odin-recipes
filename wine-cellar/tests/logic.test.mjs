@@ -97,7 +97,7 @@ test('parses OCR text from a Bordeaux label', () => {
   const text = `GRAND VIN\nCHATEAU MONTROSE\nSAINT-ESTEPHE\nAPPELLATION SAINT-ESTEPHE CONTROLEE\n2010\n750 ml 13.5% vol`;
   const f = parseLabelText(text);
   assert.equal(f.vintage, 2010);
-  assert.equal(f.producer, 'Chateau Montrose');
+  assert.equal(f.producer, 'Château Montrose');
   assert.equal(f.region, 'Bordeaux');
   assert.equal(f.country, 'France');
   assert.equal(f.sizeMl, 750);

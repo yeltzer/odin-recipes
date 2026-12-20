@@ -7,9 +7,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { pathToFileURL } from 'node:url';
+import { readFileSync } from 'node:fs';
 import {
   parseLabelText, guessType, claudeToFields, claudeReadLabel, friendlyClaudeError, LabelError,
   snapSize, fitWithin, grayscaleStretch, splitDataUrl, titleCase, imageFileProblem,
+  ocrLabel, terminateOcr, OCR_TIMEOUTS, withTimeout,
 } from '../js/label.js';
 
 const NOW = new Date(2026, 11, 20);
@@ -27,7 +29,7 @@ function like(actual, expected, label) {
 const LABELS = [
   ['Bordeaux, all caps, legal lines',
     'GRAND VIN\nCHATEAU MONTROSE\nSAINT-ESTEPHE\nAPPELLATION SAINT-ESTEPHE CONTROLEE\n2010\n750 ml 13.5% vol',
-    { producer: 'Chateau Montrose', vintage: 2010, appellation: 'Saint-Estèphe', region: 'Bordeaux', country: 'France', sizeMl: 750, type: 'Red', name: undefined }],
+    { producer: 'Château Montrose', vintage: 2010, appellation: 'Saint-Estèphe', region: 'Bordeaux', country: 'France', sizeMl: 750, type: 'Red', name: undefined }],
   ['US label on one line',
     'Napa Valley Cabernet Sauvignon 2019 Silver Oak',
     { producer: 'Silver Oak', vintage: 2019, appellation: 'Napa Valley', varietal: 'Cabernet Sauvignon', country: 'USA', type: 'Red' }],
@@ -39,7 +41,7 @@ const LABELS = [
     { producer: 'Beringer', name: 'Private Reserve', vintage: 2016 }],
   ['1855 classification is not a vintage',
     '| CHATEAU PICHON |\nGrand Cru Classé en 1855\nPAUILLAC\nAppellation Pauillac Contrôlée\n2015\nMis en bouteille au château\n75cl',
-    { producer: 'Chateau Pichon', vintage: 2015, appellation: 'Pauillac', sizeMl: 750 }],
+    { producer: 'Château Pichon', vintage: 2015, appellation: 'Pauillac', sizeMl: 750 }],
   ['Italian DOCG with bottler line',
     "GAJA\nBARBARESCO\nDenominazione di Origine Controllata e Garantita\n2017\nImbottigliato all'origine da Gaja, Barbaresco, Italia\n14% vol 750 ml e",
     { producer: 'Gaja', appellation: 'Barbaresco', region: 'Piedmont', country: 'Italy', vintage: 2017, type: 'Red', name: undefined }],
@@ -51,7 +53,7 @@ const LABELS = [
     { producer: 'Weingut Robert Weil', sizeMl: 750, vintage: 2018, appellation: 'Rheingau', type: 'White' }],
   ['Spanish Reserva, producer without a marker word',
     'MARQUES DE MURRIETA\nRIOJA\nRESERVA\nDENOMINACION DE ORIGEN CALIFICADA\n2018\nEMBOTELLADO POR BODEGAS MARQUES DE MURRIETA S.A.',
-    { producer: 'Marques de Murrieta', name: 'Reserva', appellation: 'Rioja', country: 'Spain', vintage: 2018 }],
+    { producer: 'Marqués de Murrieta', name: 'Reserva', appellation: 'Rioja', country: 'Spain', vintage: 2018 }],
   ['Spanish Gran Reserva, region word inside the producer',
     'LA RIOJA ALTA S.A.\nGran Reserva 904\nRioja\nDenominación de Origen Calificada\n2011\nfundada en 1890',
     { producer: 'La Rioja Alta', name: 'Gran Reserva', appellation: 'Rioja', vintage: 2011 }],
@@ -72,16 +74,16 @@ const LABELS = [
     { producer: 'Domaine Leflaive', name: 'Les Pucelles 1er Cru', appellation: 'Puligny-Montrachet', region: 'Burgundy', type: 'White', vintage: 2020 }],
   ['OCR confetti and a half bottle',
     "ee. a~ |\nCHATEAU d'YQUEM\nLur-Saluces\nSAUTERNES\n2009\n375 ml",
-    { producer: 'Chateau d’Yquem', sizeMl: 375, type: 'Dessert', appellation: 'Sauternes', vintage: 2009 }],
+    { producer: 'Château d’Yquem', sizeMl: 375, type: 'Dessert', appellation: 'Sauternes', vintage: 2009 }],
   ['letters read inside the year and words',
     'chateau  lynch-bages\npauillac\ngrand vin\n2O18\nmis en boutei11e au chateau\n75 cl',
-    { producer: 'Chateau Lynch-Bages', vintage: 2018, name: undefined, sizeMl: 750 }],
+    { producer: 'Château Lynch-Bages', vintage: 2018, name: undefined, sizeMl: 750 }],
   ['phone number and website line',
     'CHATEAU MARGAUX\nPREMIER GRAND CRU CLASSE\nMARGAUX\n2005\nTel: +33 5 57 88 83 83 www.chateau-margaux.com',
-    { producer: 'Chateau Margaux', appellation: 'Margaux', vintage: 2005, name: 'Premier Grand Cru Classe' }],
+    { producer: 'Château Margaux', appellation: 'Margaux', vintage: 2005, name: 'Premier Grand Cru Classé' }],
   ['"CHATEAU" printed on its own line above the name',
     'CHATEAU\nPALMER\nMARGAUX\nSociete Civile du Chateau Palmer 33460 Margaux France\n2012',
-    { producer: 'Chateau Palmer', appellation: 'Margaux', vintage: 2012, name: undefined }],
+    { producer: 'Château Palmer', appellation: 'Margaux', vintage: 2012, name: undefined }],
   ['US health warning ignored',
     'Kistler\nChardonnay\nSonoma Coast\n2021\nGOVERNMENT WARNING: (1) ACCORDING TO THE SURGEON GENERAL, WOMEN SHOULD NOT DRINK ALCOHOLIC BEVERAGES DURING PREGNANCY\nCONTAINS SULFITES',
     { producer: 'Kistler', varietal: 'Chardonnay', appellation: 'Sonoma Coast', type: 'White', vintage: 2021, name: undefined }],
@@ -123,13 +125,13 @@ const LABELS = [
     { varietal: undefined, appellation: 'Vino Nobile di Montepulciano', region: 'Tuscany' }],
   ['magnum by name, Saint-Émilion abbreviation',
     'Chateau Angelus\nSt-Emilion Grand Cru\nMagnum\n2015',
-    { producer: 'Chateau Angelus', appellation: 'Saint-Émilion Grand Cru', sizeMl: 1500, name: undefined }],
+    { producer: 'Château Angelus', appellation: 'Saint-Émilion Grand Cru', sizeMl: 1500, name: undefined }],
   ['Chateau Cheval Blanc is red',
     'Chateau Cheval Blanc\nSaint-Emilion Grand Cru\n2010',
-    { producer: 'Chateau Cheval Blanc', type: 'Red' }],
+    { producer: 'Château Cheval Blanc', type: 'Red' }],
   ['"CHATEAU MARGAUX" keeps the region word in the house name',
     'CHATEAU MARGAUX\n2015',
-    { producer: 'Chateau Margaux', appellation: 'Margaux' }],
+    { producer: 'Château Margaux', appellation: 'Margaux' }],
   ['article starts a name',
     'Le Pin\nPomerol\n2015',
     { producer: 'Le Pin', appellation: 'Pomerol' }],
@@ -144,10 +146,10 @@ const LABELS = [
     { producer: 'Opus One', appellation: 'Napa Valley', vintage: 2018, type: 'Red' }],
   ['one-letter OCR misreads in long words',
     'CHATFAU LATOUR\nPAUILLAG\nAPPELLATION PAUILLAC CONTROLFE\n2O10',
-    { producer: 'Chateau Latour', appellation: 'Pauillac', vintage: 2010, name: undefined }],
+    { producer: 'Château Latour', appellation: 'Pauillac', vintage: 2010, name: undefined }],
   ['misread legal line and debris next to numbers',
     'MARQUES DE MURRIETA\nRIOJA\nRESERVA\nDENOMINACION DE ORIGEN CALIFIGADA\n2018\n750 tal 14% vol',
-    { producer: 'Marques de Murrieta', name: 'Reserva', vintage: 2018 }],
+    { producer: 'Marqués de Murrieta', name: 'Reserva', vintage: 2018 }],
   ['country only from "Product of"',
     'Bodega Garzón\nTannat\n2020\nProduct of Uruguay',
     { producer: 'Bodega Garzón', varietal: 'Tannat', country: 'Uruguay' }],
@@ -156,6 +158,31 @@ const LABELS = [
 for (const [label, text, expected] of LABELS) {
   test(`parseLabelText: ${label}`, () => like(parse(text), expected, label));
 }
+
+// Real on-device OCR output (Tesseract, six languages) of synthetic label photos: rotated,
+// blurred, JPEG-compressed, unevenly lit. Expected fields are what the label says.
+const OCR_SAMPLES = JSON.parse(readFileSync(new URL('./fixtures/labels/ocr-samples.json', import.meta.url), 'utf8'));
+for (const { label, text, expected } of OCR_SAMPLES) {
+  const want = Object.fromEntries(Object.entries(expected).map(([k, v]) => [k, v ?? undefined]));
+  test(`parseLabelText on OCR output: ${label}`, () => like(parse(text), want, label));
+}
+
+test('parseLabelText: German labels get their umlauts and ß back, other names keep theirs', () => {
+  like(parse('WEINGUT MAXIMIN GRÜNHAUS\nAbtsberg Riesling Spétlese\nMosel\n2019\nQualititswein mit Prädikat\nGuisabfiillung'),
+    { name: 'Abtsberg Riesling Spätlese', varietal: 'Riesling', vintage: 2019, country: 'Germany', type: 'White' }, 'Spétlese');
+  like(parse('EGON MULLER\nScharzhofberger Riesling Spatlese\nMosel\n2019\nQualitatswein mit Pradikat'),
+    { producer: 'Egon Müller', name: 'Scharzhofberger Riesling Spätlese' }, 'no umlauts read');
+  // Outside a German-language context nothing is "corrected".
+  like(parse('Domaine Muller\nAlsace\nRiesling\n2020'), { producer: 'Domaine Muller' }, 'Alsace');
+  like(parse('Chateau Montelena\nNapa Valley\nChardonnay\n2021'), { producer: 'Chateau Montelena' }, 'US château');
+  like(parse('CHATEAU MONTELENA\nCALISTOGA\n2021'), { producer: 'Chateau Montelena' }, 'US château, caps');
+});
+
+test('parseLabelText: the appellation a legal line states beats one inside the house name', () => {
+  like(parse('DOMAINE DE LA ROMANÉE-\nCONTI\nÉCHÉZEAUX\nAPPELLATION ÉCHÉZEAUX GRAND CRU CONTRÔLÉE\n2018'),
+    { producer: 'Domaine de la Romanée-Conti', appellation: 'Échezeaux', name: 'Échezeaux Grand Cru', vintage: 2018 }, 'DRC');
+  like(parse('Denomi-\nnazione di Origine Controllata\nBAROLO\nGiacomo Conterno\n2015'), { appellation: 'Barolo', producer: 'Giacomo Conterno' }, 'word split');
+});
 
 test('parseLabelText: non-label text yields nothing but a default type', () => {
   assert.deepEqual(parse('random photo text\nthe quick brown fox'), { type: 'Red' });
@@ -169,7 +196,7 @@ test('parseLabelText: long back-label prose stays fast and does not become the n
   const t0 = performance.now();
   const f = parse(`Chateau Example\nPauillac\n2016\n${prose}`);
   assert.ok(performance.now() - t0 < 500, 'parse took too long');
-  assert.equal(f.producer, 'Chateau Example');
+  assert.equal(f.producer, 'Château Example');
   assert.equal(f.name, undefined);
 });
 
@@ -255,6 +282,58 @@ test('grayscaleStretch makes a low-contrast image full range and opaque', () => 
   const flat = new Uint8ClampedArray([50, 50, 50, 255, 50, 50, 50, 255]);
   grayscaleStretch(flat);
   assert.equal(flat[0], 50);
+});
+
+// ---------- On-device OCR start-up (fake Tesseract global) ----------
+
+test('withTimeout passes results through and rejects late promises with the given error', async () => {
+  assert.equal(await withTimeout(Promise.resolve(7), 50, () => new Error('late')), 7);
+  await assert.rejects(withTimeout(new Promise(() => {}), 10, () => new Error('late')), /late/);
+});
+
+test('ocrLabel fails with a timeout (and stops the half-started worker) when language data never arrives, then retries; a blank first pass is read again', async () => {
+  const saved = { T: globalThis.Tesseract, W: globalThis.Worker, t: { ...OCR_TIMEOUTS } };
+  const spawned = [];
+  globalThis.Worker = class { constructor(url) { this.url = url; spawned.push(this); } terminate() { this.terminated = true; } };
+  let calls = 0;
+  const psm = [];
+  const recognized = [];
+  globalThis.Tesseract = {
+    createWorker() {
+      calls++;
+      new globalThis.Worker('tesseract-worker.js'); // tesseract.js spawns its Web Worker synchronously
+      if (calls === 1) return new Promise(() => {}); // a blocked language-data host: never settles
+      return Promise.resolve({
+        setParameters: async (p) => { if (p.tessedit_pageseg_mode) psm.push(p.tessedit_pageseg_mode); },
+        // First pass (auto layout) finds nothing; the single-block retry reads the label.
+        recognize: async (img, opts) => {
+          recognized.push(opts);
+          return { data: { text: recognized.length === 1 ? '' : 'CHATEAU MONTROSE\nSAINT-ESTEPHE\n2010' } };
+        },
+        terminate: async () => {},
+      });
+    },
+  };
+  OCR_TIMEOUTS.firstStartMs = OCR_TIMEOUTS.cachedStartMs = 30;
+  try {
+    const progress = [];
+    await assert.rejects(ocrLabel('data:image/jpeg;base64,AAAA', (p) => progress.push(p)),
+      (err) => err instanceof LabelError && err.code === 'timeout' && /didn’t start/.test(err.message));
+    assert.ok(progress.length > 0, 'progress was reported before failing');
+    assert.equal(spawned[0].terminated, true, 'the stuck worker was terminated');
+    // The failure isn't cached: the next scan starts the engine again and works.
+    const res = await ocrLabel('data:image/jpeg;base64,AAAA');
+    assert.equal(calls, 2);
+    assert.equal(res.fields.producer, 'Château Montrose');
+    assert.equal(res.fields.vintage, 2010);
+    assert.deepEqual(recognized, [{ rotateAuto: true }, { rotateAuto: true }], 'straightened, and retried when nothing was read');
+    assert.deepEqual(psm, ['3', '6', '3'], 'retry as one text block, then back to auto layout');
+  } finally {
+    await terminateOcr();
+    Object.assign(OCR_TIMEOUTS, saved.t);
+    globalThis.Tesseract = saved.T;
+    globalThis.Worker = saved.W;
+  }
 });
 
 test('splitDataUrl accepts Claude image types only', () => {

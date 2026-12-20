@@ -1,0 +1,226 @@
+[
+  {
+    "label": "drc-echezeaux: hyphenated house name split over two lines; address line names other places",
+    "text": "DOMAINE DE LA ROMANEE-\nCONTI\n\nECHEZEAUX\n\nAPPELLATION ECHEZEAUX GRAND CRU CONTROLEE\n\n2018\n\nMis en bouteille au domaine\n750 ml 13% vol\n\nanée-Conti, Vosne-Romanee, Côte-d'Or, France\n\nSociété Civile du Domaine de la Roma\n\n",
+    "expected": {
+      "producer": "Domaine de la Romanée-Conti",
+      "name": "Échezeaux Grand Cru",
+      "vintage": 2018,
+      "appellation": "Échezeaux",
+      "region": "Burgundy",
+      "country": "France",
+      "type": "Red",
+      "varietal": null,
+      "sizeMl": 750
+    }
+  },
+  {
+    "label": "drc-echezeaux: legal line with its first word cut (\"ATION\")",
+    "text": "DOMAINE DE LA ROMANEE-\nCONTI\n\nÉCHÉZEAUX\n\nATION ECHEZEAUX GRAND CRU CONTROLEE\n\n2018\n\nMis en bouteille au domaine\n\n",
+    "expected": {
+      "producer": "Domaine de la Romanée-Conti",
+      "name": "Échezeaux Grand Cru",
+      "vintage": 2018,
+      "appellation": "Échezeaux",
+      "region": "Burgundy",
+      "country": "France",
+      "type": "Red",
+      "varietal": null,
+      "sizeMl": null
+    }
+  },
+  {
+    "label": "egon-muller: German umlaut misread as á (\"Spátlese\")",
+    "text": "EGON MULLER\n\nScharzhofberger Riesling Spátlese\n2019\n\nMosel\n\nQualitätswein mit Prädikat\n\nGutsabfüllung\n\nA.PNr. 3 567 001 O  (\n7 5% vol 750 ml\n\n",
+    "expected": {
+      "producer": "Egon Müller",
+      "name": "Scharzhofberger Riesling Spätlese",
+      "vintage": 2019,
+      "appellation": "Mosel",
+      "region": "Mosel",
+      "country": "Germany",
+      "type": "White",
+      "varietal": "Riesling",
+      "sizeMl": 750
+    }
+  },
+  {
+    "label": "donnhoff-gg: ß read as B, ö as ó (\"GroBes\", \"Hermannshóhle\")",
+    "text": "WEINGUT DONNHOFF\nHermannshóhle\n\nRiesling GroBes Gewächs\n\nNahe\n\n2020\n\nQualitätswein\nGutsabfüllung\n13% vol 0,75 |\n\n",
+    "expected": {
+      "producer": "Weingut Donnhoff",
+      "name": "Hermannshöhle Großes Gewächs",
+      "vintage": 2020,
+      "appellation": "Nahe",
+      "region": "Nahe",
+      "country": "Germany",
+      "type": "White",
+      "varietal": "Riesling",
+      "sizeMl": null
+    }
+  },
+  {
+    "label": "fx-pichler: ü read as ii (\"Griiner\", \"Diirnsteiner\"); initials \"FX.\"",
+    "text": "FX. PICHLER\n\nGriiner Veltliner Smaragd\nDiirnsteiner Kellerberg\nWACHAU\n\n2019\n\n13,5% vol 750 mi Osterreich\n\n",
+    "expected": {
+      "producer": "F.X. Pichler",
+      "name": "Dürnsteiner Kellerberg Smaragd",
+      "vintage": 2019,
+      "appellation": "Wachau",
+      "region": "Lower Austria",
+      "country": "Austria",
+      "type": "White",
+      "varietal": "Grüner Veltliner",
+      "sizeMl": 750
+    }
+  },
+  {
+    "label": "taylors-vp: Vintage Port without the word Porto; bottling year",
+    "text": "TAYLOR'S\n\nVINTAGE PORT\n\n2017\n\nBottled in 2019\nProduct of Portugal\n20% vol 750 ml\n\n",
+    "expected": {
+      "producer": "Taylor's",
+      "name": "Vintage Port",
+      "vintage": 2017,
+      "appellation": "Porto",
+      "region": "Douro",
+      "country": "Portugal",
+      "type": "Fortified",
+      "varietal": null,
+      "sizeMl": 750
+    }
+  },
+  {
+    "label": "penfolds-389: numbered wine name (Bin 389)",
+    "text": "PENFOLDS\n\nBIN 389\n\nCABERNET SHIRAZ\nSOUTH AUSTRALIA\n\n2019\n\nWINE OF AUSTRALIA\n14.5% vol 750 mL\n\n",
+    "expected": {
+      "producer": "Penfolds",
+      "name": "Bin 389",
+      "vintage": 2019,
+      "appellation": null,
+      "region": "South Australia",
+      "country": "Australia",
+      "type": "Red",
+      "varietal": "Cabernet Sauvignon, Syrah",
+      "sizeMl": 750
+    }
+  },
+  {
+    "label": "felton-block3: numbered wine name (Block 3)",
+    "text": "FELTON ROAD\nBlock 3\n\nPINOT NOIR\nCENTRAL OTAGO\n\n2020\n\n",
+    "expected": {
+      "producer": "Felton Road",
+      "name": "Block 3",
+      "vintage": 2020,
+      "appellation": "Central Otago",
+      "region": "Central Otago",
+      "country": "New Zealand",
+      "type": "Red",
+      "varietal": "Pinot Noir",
+      "sizeMl": null
+    }
+  },
+  {
+    "label": "beaux-freres: \"… Vineyard\" line is the wine; bottler line names the house",
+    "text": "BEAUX FRERES\n\nThe Beaux Frères Vineyard\nRIBBON RIDGE\nPINOT NOIR\n\n2018\n\nEstate grown, produced and bottled by Beaux Frères, Newberg, Oregon\n\nALC. 13.9% BY VOL.\n\n",
+    "expected": {
+      "producer": "Beaux Freres",
+      "name": "The Beaux Frères Vineyard",
+      "vintage": 2018,
+      "appellation": "Ribbon Ridge",
+      "region": "Oregon",
+      "country": "USA",
+      "type": "Red",
+      "varietal": "Pinot Noir",
+      "sizeMl": null
+    }
+  },
+  {
+    "label": "tondonia: Viña line is the wine in Spain; initial \"R.\"",
+    "text": "R. LOPEZ DE HEREDIA\n\nVINA TONDONIA\n\nRIOJA\n\nGRAN EE\n\nDenomina      de Orig      alificada\n\n2010\n\n",
+    "expected": {
+      "producer": "R. Lopez de Heredia",
+      "vintage": 2010,
+      "appellation": "Rioja",
+      "region": "Rioja",
+      "country": "Spain",
+      "type": "Red",
+      "varietal": null,
+      "sizeMl": null
+    }
+  },
+  {
+    "label": "zind-humbrecht: region one letter off on its own line (\"ALSAGE\")",
+    "text": "DOMAINE ZIND-HUMBRECHT\n\nGewurztraminer\n\nClos Windsbuhl\nALSAGE\n\n2017\n\n",
+    "expected": {
+      "producer": "Domaine Zind-Humbrecht",
+      "name": "Clos Windsbuhl",
+      "vintage": 2017,
+      "appellation": "Alsace",
+      "region": "Alsace",
+      "country": "France",
+      "type": "White",
+      "varietal": "Gewürztraminer",
+      "sizeMl": null
+    }
+  },
+  {
+    "label": "mascarello-barolo: bottler line with its first word cut (\"ottigliato\")",
+    "text": "BARTOLO MASCARELLO\nBAROLO\n\nDenominazione di Origine Controllata e Garantita\n\n2016\n\nottigliato all'origine dal viticoltore Bartolo Mascarello, Barolo, Italia\n750mle 1\n\n",
+    "expected": {
+      "producer": "Bartolo Mascarello",
+      "name": null,
+      "vintage": 2016,
+      "appellation": "Barolo",
+      "region": "Piedmont",
+      "country": "Italy",
+      "type": "Red",
+      "varietal": null,
+      "sizeMl": null
+    }
+  },
+  {
+    "label": "ama-chianti: legal line split across text blocks",
+    "text": "CASTELLO DI AMA\n\nCHIANTI CLASSICO\nRISERVA\n\n2019\n\ne Controllata e Garantita\n\nDenominazione di Origin\nSangiovese\n14% vol 750 ml Prodotto in Italia\n\n",
+    "expected": {
+      "producer": "Castello di Ama",
+      "name": "Riserva",
+      "vintage": 2019,
+      "appellation": "Chianti Classico",
+      "region": "Tuscany",
+      "country": "Italy",
+      "type": "Red",
+      "varietal": "Sangiovese",
+      "sizeMl": 750
+    }
+  },
+  {
+    "label": "ridge-montebello: blend percentages and a long bottler/address line",
+    "text": "RIDGE\n\n2018\n\nMONTE BELLO\n\nSANTA CRUZ MOUNTAINS\nCabernet Sauvignon 74%, Merlot 14%, Petit Verdot 7%, Cabernet Franc 5%\nGrown, produced anc      d by Ridge Vineyards, 17100 Monte Bello Road, Cupertino, California\n\n",
+    "expected": {
+      "producer": "Ridge",
+      "name": "Monte Bello",
+      "vintage": 2018,
+      "appellation": "Santa Cruz Mountains",
+      "region": "California",
+      "country": "USA",
+      "type": "Red",
+      "varietal": "Cabernet Sauvignon, Merlot, Petit Verdot",
+      "sizeMl": null
+    }
+  },
+  {
+    "label": "bollinger-nv: Champagne NV on a dark label",
+    "text": "CHAMPAGNE\n\nBOLLINGER\n\nSPECIAL CUVEE\nBRUT\n\nELABORE PAR BOLLINGER A AY, FRANCE\n750 ML 12% VOL\n\n",
+    "expected": {
+      "producer": "Bollinger",
+      "name": "Special Cuvée Brut",
+      "vintage": null,
+      "appellation": "Champagne",
+      "region": "Champagne",
+      "country": "France",
+      "type": "Sparkling",
+      "varietal": null,
+      "sizeMl": 750
+    }
+  }
+]
