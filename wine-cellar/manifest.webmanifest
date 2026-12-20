@@ -8,8 +8,8 @@
   "start_url": "./index.html#dashboard",
   "scope": "./",
   "display": "standalone",
-  "background_color": "#f3ede3",
-  "theme_color": "#6e1f33",
+  "background_color": "#e4e6e1",
+  "theme_color": "#e4e6e1",
   "categories": ["food", "lifestyle", "productivity"],
   "icons": [
     { "src": "icons/icon.svg", "sizes": "any", "type": "image/svg+xml" },
