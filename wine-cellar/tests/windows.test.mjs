@@ -179,7 +179,9 @@ describe('aging rules: realistic windows', () => {
     assert.ok(gc[1] > village[1]);
   });
   test('Barolo test from the original suite still holds (no price)', () => {
-    assert.deepEqual(win({ name: 'Barolo', varietal: 'Nebbiolo', vintage: 2016, type: 'Red' }), [2024, 2041]);
+    // 2016 is a great Piedmont vintage: 8–25 yrs becomes 9–30 yrs.
+    assert.deepEqual(win({ name: 'Barolo', varietal: 'Nebbiolo', vintage: 2016, type: 'Red' }), [2025, 2046]);
+    assert.deepEqual(win({ name: 'Barolo', varietal: 'Nebbiolo', vintage: 2014, type: 'Red' }), [2020, 2032]); // weak year: 6–18 yrs
   });
 });
 
@@ -276,7 +278,7 @@ describe('effectiveWindow', () => {
   });
   test('only a drink-by year inside the estimate keeps the estimated start', () => {
     const e = effectiveWindow({ name: 'Barolo', vintage: 2016, type: 'Red', drinkBy: 2030 }, TODAY);
-    assert.deepEqual([e.from, e.to], [2024, 2030]);
+    assert.deepEqual([e.from, e.to], [2025, 2030]); // estimated start includes the great-vintage shift
   });
   test('only a start year beyond the estimate keeps the estimated span', () => {
     const e = effectiveWindow({ varietal: 'Merlot', vintage: 2020, type: 'Red', drinkFrom: 2035 }, TODAY);

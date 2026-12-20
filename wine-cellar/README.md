@@ -67,6 +67,24 @@ A scan usually costs a few cents with the default model, billed by Anthropic to 
 
 Calling the API from a browser exposes the key to anyone with access to that browser. That's fine for a personal app on your own device, but don't deploy it with a shared key. Use a key made only for this app, with a monthly spend limit, and revoke it if the device is lost.
 
+## Drinking windows
+
+Every wine shows where its window comes from, as a small outlined label next to the timeline (and “(est.)” in the cellar list for estimates):
+
+| Label | Where it comes from | How accurate |
+|---|---|---|
+| **Your window** | Years you typed (also any older record with a stored window). | As good as your source. |
+| **Imported from CellarTracker** / **Vivino** / **Imported** | `BeginConsume`/`EndConsume` or a drinking-window column in a CSV, or a backup. | Usually a critic's or the community's window for that exact wine and vintage, so generally good. |
+| **Published sources (n)** | A web lookup (below): windows published by critics, the winery, merchants and community sites, with links. | Best available for that wine and vintage when the sources agree; the lookup shows its confidence and every source it used. |
+| **Claude's estimate** | Claude's suggestion while reading a label. | A reasoned guess from the producer, region and vintage, without looking anything up. Treat it as rough. |
+| **Estimated from style** | No stored window: about 145 style rules (Barolo, classified Bordeaux, Mosel Spätlese…), adjusted for price, bottle size and vintage quality. | Right in broad strokes for typical bottles; can be years out for a particular producer. |
+
+**Vintage quality.** For 14 regions whose wines age (red and sweet Bordeaux, red and white Burgundy, Northern and Southern Rhône, Champagne, Piedmont, Tuscany, Rioja/Ribera, Napa Cabernet, German Riesling, declared Port years, South Australia) a built-in table rates each harvest since 1990 from 1 (poor) to 5 (great). It is our own coarse summary of broad consensus, not taken from any publication's vintage chart, and years without a clear consensus are left out. It only adjusts style-rule estimates: great years open a little later and last about 25% longer; weak and poor years are ready about 30% sooner and fade sooner. The estimate's note says so, e.g. “adjusted for a strong 2016 Bordeaux vintage”.
+
+**Looking up a published window.** In a wine's detail sheet or the edit form, **Look up published window** asks Claude (with your API key) to search the web for published drinking windows for that wine. Pressing it is your consent to send the wine's producer, name, vintage, appellation, region, country, grapes, type and bottle size to Anthropic; notes, prices, locations and photos are never sent. Claude runs up to 5 web searches and reports a window, a confidence and its sources. The app keeps a source only if its link actually came back from the search (so an invented link is dropped), keeps the years within a plausible range for the vintage, and never invents a window: if nothing reliable turns up, it says so. Nothing changes until you choose **Use this window** (or **Replace your window with this**, when the current window is yours) or **Keep current**; you can cancel while it runs. The sources are saved with the window and listed, with the date checked, in the detail sheet.
+
+A lookup costs about $0.14–$0.49: $10 per 1,000 web searches plus tokens (search results count as input tokens, at $4 per million on `claude-opus-5-5`). The panel shows what each lookup actually cost. **Settings → Label reading → After scanning a label, look up published windows** (off by default) runs a lookup automatically after Claude reads a label; you still choose whether to use the window.
+
 ## Privacy, security and your data
 
 The privacy policy is [`privacy.html`](privacy.html). It works offline and is precached by the service worker. Its contact and controller details are placeholders (marked in red dashed boxes) that the owner must fill in before publishing.
@@ -134,6 +152,7 @@ wine-cellar/
   js/app.js             UI, routing, dashboard, cellar, history, settings
   js/windows.js         drinking-window estimates, readiness, quarterly drink plan (pure, tested)
   js/label.js           photo resize, on-device OCR, Claude vision, label-text parser
+  js/lookup.js          published drinking windows: Claude + web search, source checking, cost (pure, tested)
   js/charts.js          dependency-free SVG charts (bar, line, proportion) with tooltips + table views
   js/racks.js           storage map: units, slots, auto-placement, grid renderer, editor (pure helpers tested)
   js/ics.js             drink plan → iCalendar reminders (pure, tested)
@@ -148,6 +167,7 @@ wine-cellar/
   tests/                unit tests (node --test):
     windows.test.mjs, windows-tz.test.mjs   drinking windows, readiness, drink plan, time zones
     label.test.mjs                          label-text parser, Claude request and error handling
+    lookup.test.mjs, vintage.test.mjs       web lookup (mocked client), vintage quality, window provenance
     csv.test.mjs                            CSV import/export
     data-sanitize.test.mjs, data-db.test.mjs   validation and storage
     data-erase.test.mjs                     eraseEverything() against an in-memory IndexedDB stand-in

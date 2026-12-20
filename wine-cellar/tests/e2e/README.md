@@ -33,6 +33,7 @@ A test marked `{ todo: '…' }` documents an open app bug. It still runs, but it
 | `cellar.e2e.cjs` | search, type, readiness and location filters, group by location, every sort order |
 | `wine.e2e.cjs` | manual add with estimate, NV, validation, duplicate merge, detail edit/save/+1/delete |
 | `photo.e2e.cjs` | add by photo with the reader off, Claude reader (mocked): prefill, low confidence, API error |
+| `lookup.e2e.cjs` | published-window lookup (api.anthropic.com mocked with web search results and the record tool call): use, keep, edit form, cancel, error, no key, the after-scan setting |
 | `data.e2e.cjs` | CSV export/import round trip, JSON backup/erase/restore, settings persistence, dark theme |
 | `mobile.e2e.cjs` | 390×844 phone layout with no horizontal overflow, offline boot through the service worker |
 | `privacy.e2e.cjs` | self-hosted font and vendored SDK under the CSP, privacy policy (theme, offline), `eraseEverything()` in a real browser |

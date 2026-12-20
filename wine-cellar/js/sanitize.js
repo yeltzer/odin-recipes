@@ -26,7 +26,9 @@ export const LIMITS = {
 };
 
 export const CONSUMED_REASONS = ['drank', 'gifted', 'sold', 'spoiled'];
-export const WINDOW_SOURCES = ['', 'manual', 'claude'];
+// Where a stored drinking window came from (see windowProvenance in windows.js).
+export const WINDOW_SOURCES = ['', 'manual', 'import', 'claude', 'web'];
+export const WINDOW_SOURCES_MAX = 10;
 
 const ID_RE = /^[A-Za-z0-9_-][A-Za-z0-9_.:-]{0,99}$/;
 const PHOTO_RE = /^data:image\/(?:jpeg|jpg|png|webp|gif|avif);base64,[A-Za-z0-9+/]+={0,2}$/;
@@ -167,7 +169,34 @@ function cleanExtras(src, out, known) {
 const WINE_TEXT = ['producer', 'name', 'varietal', 'appellation', 'region', 'country', 'location', 'bin'];
 const WINE_KNOWN = new Set([...WINE_TEXT, 'id', 'vintage', 'type', 'sizeMl', 'quantity', 'purchaseDate', 'purchasePrice',
   'value', 'drinkFrom', 'drinkBy', 'peak', 'score', 'notes', 'photo', 'windowNote', 'windowSource', 'createdAt', 'updatedAt',
-  'confidence', 'slots']);
+  'confidence', 'slots', 'windowImportedFrom', 'windowSources', 'windowCheckedAt']);
+
+/** http(s) URL of at most 500 characters, else ''. */
+export function cleanHttpUrl(v) {
+  if (typeof v !== 'string') return '';
+  const s = v.trim();
+  if (!s || s.length > 500 || /[\s\u0000-\u001F\u007F-\u009F\u202A-\u202E\u2066-\u2069]/.test(s)) return '';
+  try {
+    const u = new URL(s);
+    return (u.protocol === 'http:' || u.protocol === 'https:') && u.href.length <= 500 ? u.href : '';
+  } catch {
+    return '';
+  }
+}
+
+/** Published-window sources: at most 10 { title, url, publisher }, http(s) URLs only. */
+export function cleanWindowSources(v) {
+  if (!Array.isArray(v)) return [];
+  const out = [];
+  for (const s of v.slice(0, 50)) {
+    if (!s || typeof s !== 'object' || Array.isArray(s)) continue;
+    const url = cleanHttpUrl(s.url);
+    if (!url) continue;
+    out.push({ title: cleanText(s.title, 200), url, publisher: cleanText(s.publisher, 80) });
+    if (out.length >= WINDOW_SOURCES_MAX) break;
+  }
+  return out;
+}
 
 /**
  * Clean the data fields of a wine (no id/timestamps/photo). Used by CSV import.
@@ -196,6 +225,9 @@ export function cleanWineFields(src, { dateDayFirst = false } = {}) {
   if ('notes' in src) w.notes = cleanText(src.notes, LIMITS.notes, { multiline: true });
   if ('windowNote' in src) w.windowNote = cleanText(src.windowNote, 1000);
   if ('windowSource' in src) w.windowSource = WINDOW_SOURCES.includes(src.windowSource) ? src.windowSource : '';
+  if ('windowImportedFrom' in src) w.windowImportedFrom = cleanText(src.windowImportedFrom, 40);
+  if ('windowSources' in src) w.windowSources = cleanWindowSources(src.windowSources);
+  if ('windowCheckedAt' in src) w.windowCheckedAt = normalizeDate(typeof src.windowCheckedAt === 'string' ? src.windowCheckedAt.slice(0, 10) : src.windowCheckedAt);
   return w;
 }
 

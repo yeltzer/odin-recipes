@@ -1,12 +1,13 @@
 import { db as rawDb, uid, persistStorage, estimateUsage, isQuotaError } from './db.js';
 import {
   WINE_TYPES, effectiveWindow, estimateWindow, readiness, READINESS_LABELS, buildPlan, PLAN_BUCKETS,
-  quarterLabel, quarterOf, nextOpenDate, bottlesByDrinkBy, parseLocalDate, MAX_BOTTLES,
+  quarterLabel, quarterOf, nextOpenDate, bottlesByDrinkBy, parseLocalDate, MAX_BOTTLES, windowProvenance,
 } from './windows.js';
+import { lookupWindow, lookupToWineFields, estimateLookupCost, formatCost } from './lookup.js';
 import { resizeImage, resizeImageSet, ocrLabel, claudeReadLabel, BOTTLE_SIZES } from './label.js';
 import { barChart, proportionBars, dataTable, lineChart } from './charts.js';
 import { toCSV, parseCSV, rowsToWines, readTextFile, HISTORY_EXPORT_COLUMNS } from './csv.js';
-import { sanitizeBackup, sanitizeWine, isSafeImageDataUrl } from './sanitize.js';
+import { sanitizeBackup, sanitizeWine, isSafeImageDataUrl, cleanWindowSources, cleanHttpUrl } from './sanitize.js';
 import { SAMPLE_WINES, SAMPLE_CONSUMED } from './sample.js';
 import {
   sanitizeRacks, occupancy, renderStorageMap, renderRackEditor, findWineSlots, autoPlace, removeSlotsOnConsume,
@@ -32,7 +33,7 @@ const db = Object.fromEntries(Object.entries(rawDb).map(([k, f]) => [k, WRITES.i
 const state = {
   wines: [],
   consumed: [],
-  settings: { reader: 'auto', apiKey: '', model: 'claude-opus-5-5', currency: '$', theme: '', icsMode: 'quarterly' },
+  settings: { reader: 'auto', apiKey: '', model: 'claude-opus-5-5', currency: '$', theme: '', icsMode: 'quarterly', lookupAfterScan: '' },
   // Storage units and monthly value snapshots are kept out of `settings`: the
   // settings loop and bind() treat every value there as a string.
   racks: [],
@@ -263,7 +264,7 @@ function setupDialogs() {
   for (const d of [wineDlg, drinkDlg]) {
     d.addEventListener('pointerdown', (e) => { d.pressedOnBackdrop = onBackdrop(e); });
   }
-  wineDlg.addEventListener('close', () => setTimeout(restoreFocus, 0));
+  wineDlg.addEventListener('close', () => { cancelSheetLookup(); setTimeout(restoreFocus, 0); });
   // Tap outside the detail sheet to close it (not the edit form: that could lose typing).
   wineDlg.addEventListener('click', (e) => {
     if (backdropClick(e) && !wineDlg.querySelector('form')) wineDlg.close();
@@ -879,7 +880,7 @@ function wineRow(w, now) {
     <button class="row-main" data-open="${id}">
       <span class="row-title"><i class="type-dot" style="background:${typeColor(w.type)}" title="${esc(w.type)}"></i>${titleHTML(w)}</span>
       <span class="row-sub">${esc(sub)}</span>
-      <span class="row-sub">${esc(`Window ${win.from}–${win.to}${win.manual ? '' : ' (est.)'}${nextText}`)}</span>
+      <span class="row-sub">${esc(`Window ${win.from}–${win.to}`)}${roughWindow(w, win) ? ' <span class="win-est" title="Estimated window">(est.)</span>' : ''}${esc(nextText)}</span>
     </button>
     ${gone ? '<span class="badge badge-gone">Finished</span>' : badge(r)}
     <div class="qty" role="group" aria-label="Bottles of ${esc(wineTitle(w))}">
@@ -936,10 +937,147 @@ async function changeQty(id, delta) {
   return true;
 }
 
+// ---------- Window provenance & published-window lookup ----------
+
+/** A window that is an estimate (style rules, or Claude reading the label). */
+const roughWindow = (w, win) => !win.manual || w.windowSource === 'claude';
+
+const PROV_MOD = { manual: 'manual', import: 'import', web: 'web' };
+function provBadge(p) {
+  const cls = `win-src${p.rough ? ' win-src--rough' : ''}${PROV_MOD[p.kind] ? ` win-src--${PROV_MOD[p.kind]}` : ''}`;
+  return `<span class="${cls}" data-win-src="${esc(p.kind)}">${esc(p.label)}</span>`;
+}
+
+/** Linked source list: http(s) URLs only, opened in a new tab without access to this page. */
+function sourcesHTML(sources, { open = false, checkedAt = '' } = {}) {
+  const items = (sources || []).map((s) => {
+    const url = cleanHttpUrl(s?.url);
+    if (!url) return '';
+    const win = s.window && (s.window.from || s.window.to) ? ` · ${[s.window.from, s.window.to].map((y) => y || '?').join('–')}` : '';
+    const meta = `${s.publisher || ''}${win}`;
+    return `<li><a href="${esc(url)}" target="_blank" rel="noopener noreferrer">${esc(s.title || url)}<span class="sr-only"> (opens in a new tab)</span></a>${meta ? `<span class="win-src-meta">${esc(meta)}</span>` : ''}</li>`;
+  }).filter(Boolean);
+  if (!items.length) return '';
+  return `<details class="win-sources" ${open ? 'open' : ''}><summary>${esc(plural(items.length, 'source'))}${checkedAt ? ` · checked ${esc(checkedAt)}` : ''}</summary><ul>${items.join('')}</ul></details>`;
+}
+
+function provenanceHTML(w, now) {
+  const p = windowProvenance(w, now);
+  return `<div class="win-prov">${provBadge(p)}<span class="muted">${esc(p.detail)}</span></div>
+    ${p.kind === 'web' ? sourcesHTML(p.sources, { checkedAt: p.checkedAt }) : ''}`;
+}
+
+const LOOKUP_CONSENT = 'Sends this wine’s producer, name, vintage, region and grapes to Anthropic, which searches the web for published drinking windows';
+function lookupButtonHTML(where) {
+  return `<button class="btn btn-sm" type="button" data-lookup="${esc(where)}" title="${esc(LOOKUP_CONSENT)}" aria-describedby="lookup-note-${esc(where)}">Look up published window</button>
+    <small class="muted" id="lookup-note-${esc(where)}">Sends the wine’s details to Anthropic for a web search · about ${esc(formatCost(estimateLookupCost()))}</small>`;
+}
+
+let activeLookup = null; // { ctrl, panel } of the lookup in progress
+function cancelLookup() {
+  activeLookup?.ctrl.abort();
+  activeLookup = null;
+}
+/** Cancel a lookup running in the wine sheet (it's being closed or redrawn). */
+function cancelSheetLookup() {
+  if (activeLookup && $('#dlg-wine')?.contains(activeLookup.panel)) cancelLookup();
+}
+
+const CONFIDENCE = { high: 'High confidence', medium: 'Medium confidence', low: 'Low confidence' };
+
+/**
+ * Run a lookup into `panel`. Never changes the wine by itself: the result
+ * waits for "Use this window" (onUse) or "Keep current".
+ *   wine()     the wine to look up (its current form or record)
+ *   current()  windowProvenance of the window it would replace
+ */
+async function startLookup({ wine, panel, trigger, current, onUse, auto = false }) {
+  cancelLookup();
+  panel.hidden = false;
+  const w = wine();
+  if (!w.producer && !w.name) {
+    panel.innerHTML = '<p role="alert">Add the producer or wine name first, so there’s something to look up.</p>';
+    return;
+  }
+  if (!state.settings.apiKey) {
+    panel.innerHTML = `<p role="alert">Looking up published drinking windows uses Claude with web search, which needs an Anthropic API key.
+      <a href="#settings" data-goto-key>Add your key in Settings</a>.</p>`;
+    panel.querySelector('[data-goto-key]').addEventListener('click', () => setTimeout(() => $('#s-key')?.focus(), 50));
+    return;
+  }
+  const ctrl = new AbortController();
+  activeLookup = { ctrl, panel };
+  if (trigger) trigger.disabled = true;
+  panel.innerHTML = `<div class="lookup-progress" role="status">
+      <progress aria-label="Looking up published drinking windows"></progress>
+      <span data-lookup-status>Searching the web for published drinking windows…</span>
+      <button class="btn btn-sm" type="button" data-lookup-cancel>Cancel</button>
+    </div>`;
+  panel.querySelector('[data-lookup-cancel]').addEventListener('click', () => ctrl.abort());
+  if (!auto) panel.querySelector('[data-lookup-cancel]').focus();
+  const done = () => {
+    if (activeLookup?.ctrl === ctrl) activeLookup = null;
+    if (trigger?.isConnected) trigger.disabled = false;
+  };
+  let result;
+  try {
+    result = await lookupWindow(w, {
+      apiKey: state.settings.apiKey,
+      model: state.settings.model || 'claude-opus-5-5',
+      signal: ctrl.signal,
+      onProgress: ({ searches }) => {
+        const st = panel.querySelector('[data-lookup-status]');
+        if (st) st.textContent = `Searching the web for published drinking windows… ${plural(searches, 'search', 'searches')} so far`;
+      },
+    });
+  } catch (err) {
+    done();
+    if (!panel.isConnected) return;
+    const cancelled = err?.code === 'aborted';
+    panel.innerHTML = `<p ${cancelled ? '' : 'role="alert"'}>${esc(cancelled ? 'Lookup cancelled. Your window is unchanged.' : `Couldn’t look up a published window: ${String(err?.message || err).replace(/\.$/, '')}.`)}</p>
+      ${err?.code === 'auth' ? '<p><a href="#settings">Check your API key in Settings</a></p>' : ''}
+      <div class="lookup-actions"><button class="btn btn-sm" type="button" data-lookup-close>Close</button></div>`;
+    panel.querySelector('[data-lookup-close]').addEventListener('click', () => { panel.hidden = true; trigger?.focus(); });
+    if (cancelled) trigger?.focus();
+    return;
+  }
+  done();
+  if (!panel.isConnected || ctrl.signal.aborted) return;
+  const cost = `This lookup cost about ${formatCost(result.cost)} (${plural(result.cost.searches ?? result.searches.length, 'web search', 'web searches')}).`;
+  const found = result.drinkFrom != null || result.drinkBy != null;
+  const range = found ? (result.drinkFrom != null && result.drinkBy != null ? `${result.drinkFrom}–${result.drinkBy}`
+    : result.drinkFrom != null ? `from ${result.drinkFrom}` : `until ${result.drinkBy}`) : '';
+  const cur = current?.();
+  const replacingYours = cur && cur.kind === 'manual';
+  panel.innerHTML = found
+    ? `<p class="lookup-window" tabindex="-1">Published window: ${esc(range)}</p>
+      <p class="small"><span class="win-src${result.confidence === 'low' ? ' win-src--rough' : ' win-src--web'}">${esc(CONFIDENCE[result.confidence] || CONFIDENCE.low)}</span>
+        ${result.sources.length ? '' : '<span class="muted"> No source could be verified.</span>'}</p>
+      ${result.summary ? `<p class="small">${esc(result.summary)}</p>` : ''}
+      ${sourcesHTML(result.sources, { open: true })}
+      <p class="lookup-cost">${esc(cost)}</p>
+      <div class="lookup-actions">
+        <button class="btn btn-primary btn-sm" type="button" data-lookup-use>${replacingYours ? 'Replace your window with this' : 'Use this window'}</button>
+        <button class="btn btn-sm" type="button" data-lookup-keep>Keep current</button>
+      </div>`
+    : `<p class="lookup-window" tabindex="-1">No published drinking window found</p>
+      <p class="small">${esc(result.summary || 'Claude didn’t find a reliable published window for this wine.')} Your window is unchanged.</p>
+      ${sourcesHTML(result.sources)}
+      <p class="lookup-cost">${esc(cost)}</p>
+      <div class="lookup-actions"><button class="btn btn-sm" type="button" data-lookup-keep>Close</button></div>`;
+  if (!auto) panel.querySelector('.lookup-window').focus();
+  panel.querySelector('[data-lookup-keep]').addEventListener('click', () => { panel.hidden = true; panel.innerHTML = ''; trigger?.focus(); });
+  panel.querySelector('[data-lookup-use]')?.addEventListener('click', async (e) => {
+    e.currentTarget.disabled = true;
+    await onUse(result);
+  });
+}
+
 // ---------- Wine detail ----------
 function openWine(id, focusAct = null, { slot = null } = {}) {
   const w = state.wines.find((x) => x.id === id);
   if (!w) return;
+  cancelSheetLookup();
   const now = today();
   const win = effectiveWindow(w, now);
   const r = readiness(w, now);
@@ -964,7 +1102,9 @@ function openWine(id, focusAct = null, { slot = null } = {}) {
       <button class="icon-btn close" type="button" aria-label="Close" data-close>×</button>
     </div>
     ${windowBar(w, win, now)}
-    <p class="muted small">${esc(win.basis)}${w.windowNote ? ` — ${esc(w.windowNote)}` : ''}</p>
+    ${provenanceHTML(w, now)}
+    <div class="lookup-row">${lookupButtonHTML('detail')}</div>
+    <div class="lookup-panel" id="lookup-panel-detail" aria-live="polite" hidden></div>
     <dl class="facts">${facts.map(([k, v]) => `<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join('')}</dl>
     ${where.length ? `<p class="small find-where" id="wine-where"><strong>In:</strong> ${esc(slotSummary(where, 6))}${loose ? ` · ${esc(plural(loose, 'bottle'))} not placed` : ''}</p>` : ''}
     ${w.notes ? `<p class="notes">${esc(w.notes)}</p>` : ''}
@@ -1003,6 +1143,28 @@ function openWine(id, focusAct = null, { slot = null } = {}) {
   });
   body.querySelector('[data-act="add"]').onclick = async () => { if (await changeQty(id, 1)) openWine(id, 'add'); };
   body.querySelector('[data-act="edit"]').onclick = () => { dlg.close(); editWine(id); };
+  body.querySelector('[data-lookup="detail"]').onclick = () => startLookup({
+    wine: () => state.wines.find((x) => x.id === id) || w,
+    panel: body.querySelector('#lookup-panel-detail'),
+    trigger: body.querySelector('[data-lookup="detail"]'),
+    current: () => windowProvenance(state.wines.find((x) => x.id === id) || w, today()),
+    onUse: async (result) => {
+      const cur = (await freshWine(id)) || w;
+      const fields = lookupToWineFields(result);
+      const next = { ...cur, ...fields, windowSources: cleanWindowSources(fields.windowSources), updatedAt: new Date().toISOString() };
+      delete next.windowImportedFrom;
+      try {
+        await db.put('wines', next);
+      } catch (err) {
+        dbError(err, 'save the window');
+        return;
+      }
+      setWine(next);
+      rerender();
+      openWine(id, 'lookup');
+      toast('Drinking window updated from published sources');
+    },
+  });
   body.querySelector('[data-act="delete"]').onclick = async () => {
     const notes = hist.length ? ` and its ${hist.length} history ${hist.length === 1 ? 'entry' : 'entries'}` : '';
     if (!confirm(`Delete ${wineTitle(w)} ${vintageLabel(w)}${notes}? This can’t be undone.\n\nTo log bottles you drank, use “Open a bottle” instead.`)) return;
@@ -1019,7 +1181,7 @@ function openWine(id, focusAct = null, { slot = null } = {}) {
     toast(`Deleted ${wineTitle(w)}`);
   };
   if (!dlg.open) { rememberOpener(); dlg.showModal(); }
-  if (focusAct) body.querySelector(`[data-act="${focusAct}"]`)?.focus();
+  if (focusAct) body.querySelector(focusAct === 'lookup' ? '[data-lookup="detail"]' : `[data-act="${focusAct}"]`)?.focus();
 }
 
 const starsRo = (rating) => {
@@ -1126,6 +1288,7 @@ async function readLabel(dataUrl) {
   const ocrMessage = (f) => (Object.keys(f).length > 1 ? 'Here’s what we could read. Fill in the rest.' : 'Couldn’t read much. Please type the details.');
   let fields = {};
   let message = '';
+  let claudeRead = false;
   try {
     if (mode === 'claude') {
       setProg(0.35, 'Claude is reading the label…');
@@ -1133,6 +1296,7 @@ async function readLabel(dataUrl) {
       try {
         const res = await claudeReadLabel(dataUrl, state.settings.apiKey, state.settings.model || 'claude-opus-5-5');
         fields = res.fields || {};
+        claudeRead = !notALabel(fields);
         if (notALabel(fields)) message = 'That doesn’t look like a wine label. Try another photo, or type the details.';
         else message = fields.confidence === 'low' ? 'Low confidence. Please check the details.' : 'Label read. Check the details and save.';
       } catch (err) {
@@ -1155,6 +1319,8 @@ async function readLabel(dataUrl) {
   const form = $('#add-form-host form');
   if (form?.applyScan) form.applyScan(fields, pendingPhoto, message);
   else showForm({ ...fields, photo: pendingPhoto }, message);
+  // Opted in under Settings (which explains that this sends the wine's details to Anthropic).
+  if (claudeRead && state.settings.lookupAfterScan === 'on') $('#add-form-host form')?.startLookup?.({ auto: true });
 }
 
 function showForm(w, message = '') {
@@ -1173,6 +1339,7 @@ function showForm(w, message = '') {
 function editWine(id) {
   const w = state.wines.find((x) => x.id === id);
   if (!w) return;
+  cancelSheetLookup();
   const dlg = $('#dlg-wine');
   const body = $('#dlg-wine-body');
   body.innerHTML = `<div class="detail-head"><h2 id="dlg-wine-title">Edit ${esc(wineTitle(w))}</h2><button class="icon-btn close" type="button" aria-label="Close" data-close>×</button></div>`;
@@ -1223,6 +1390,9 @@ function wineForm(w, message, onSavedCb, onCancel = null) {
           <label>By <input name="drinkBy" type="number" min="1900" max="2150" value="${v('drinkBy')}" /></label>
           <p class="muted small window-est" aria-live="polite"></p>
         </div>
+        <div class="win-prov window-prov"></div>
+        <div class="lookup-row">${lookupButtonHTML('form')}</div>
+        <div class="lookup-panel" aria-live="polite" hidden></div>
       </fieldset>
       <label class="span-4">Notes <textarea name="notes" rows="2">${v('notes')}</textarea></label>
       ${w.id ? `<div class="span-4 photo-field">
@@ -1268,12 +1438,52 @@ function wineForm(w, message, onSavedCb, onCancel = null) {
       ? `${w.windowNote ? `${esc(w.windowNote)} ` : ''}Our estimate: ${esc(`${est.from}–${est.to}`)}. <button type="button" class="btn-text" data-use-est>Use estimate</button>`
       : `Leave blank to use our estimate: <strong>${esc(`${est.from}–${est.to}`)}</strong> (${esc(est.basis)}).`;
     estEl.querySelector('[data-use-est]')?.addEventListener('click', () => { form.drinkFrom.value = ''; form.drinkBy.value = ''; updateEst(); });
+    // Where the window in the form comes from (it becomes yours once you change it).
+    const same = w.drinkFrom === data.drinkFrom && w.drinkBy === data.drinkBy;
+    const shown = (fromV || byV)
+      ? (same ? w : { ...data, windowSource: 'manual' })
+      : { ...data, drinkFrom: '', drinkBy: '' };
+    const p = windowProvenance(shown, today());
+    form.querySelector('.window-prov').innerHTML = `${provBadge(p)}${p.kind === 'web' ? sourcesHTML(p.sources, { checkedAt: p.checkedAt }) : ''}`;
   };
   form.addEventListener('input', debounce(updateEst, 150));
-  updateEst();
+
+  const lookupPanel = form.querySelector('.lookup-panel');
+  let lookupFields = null; // a window this form filled in from a lookup
+  const lookupBtn = form.querySelector('[data-lookup="form"]');
+  /** Look up the published window for what's in the form; "Use this window" fills the years. */
+  form.startLookup = ({ auto = false } = {}) => startLookup({
+    auto,
+    wine: () => ({ ...w, ...readForm(form) }),
+    panel: lookupPanel,
+    trigger: lookupBtn,
+    current: () => {
+      const d = readForm(form);
+      const same = w.drinkFrom === d.drinkFrom && w.drinkBy === d.drinkBy;
+      return windowProvenance(same ? w : { ...d, windowSource: 'manual' }, today());
+    },
+    onUse: (result) => {
+      const fields = lookupToWineFields(result);
+      // Kept with the years: saving with these years unchanged stores them as a web window.
+      lookupFields = { ...fields, windowSources: cleanWindowSources(fields.windowSources) };
+      w = { ...w, ...lookupFields };
+      delete w.windowImportedFrom;
+      form.drinkFrom.value = fields.drinkFrom;
+      form.drinkBy.value = fields.drinkBy;
+      touched.add('drinkFrom');
+      touched.add('drinkBy');
+      lookupPanel.hidden = true;
+      lookupPanel.innerHTML = '';
+      updateEst();
+      lookupBtn.focus();
+      toast('Window filled in from published sources. Save to keep it.');
+    },
+  });
+  lookupBtn.addEventListener('click', () => form.startLookup());
 
   // Fields the user has typed in or changed; a later label scan never overwrites these.
   const touched = new Set();
+  updateEst();
   form.addEventListener('input', (e) => { if (e.target.name) touched.add(e.target.name); });
   form.addEventListener('change', (e) => { if (e.target.name) touched.add(e.target.name); });
   let formSaved = false;
@@ -1374,18 +1584,28 @@ function wineForm(w, message, onSavedCb, onCancel = null) {
       box.querySelector('[data-merge]').focus();
       return;
     }
-    // Editing: start from the stored record, in case another tab changed it.
-    if (w.id) w = (await freshWine(w.id)) || w;
+    // Editing: start from the stored record, in case another tab changed it,
+    // but keep a window this form filled in from a lookup.
+    if (w.id) {
+      const stored = (await freshWine(w.id)) || w;
+      w = lookupFields ? { ...stored, ...lookupFields } : stored;
+      if (lookupFields) delete w.windowImportedFrom;
+    }
+    const keepWindow = w.drinkFrom === data.drinkFrom && w.drinkBy === data.drinkBy;
     const saved = {
       ...w, ...data,
       id: w.id || uid(),
       photo,
-      ...(w.drinkFrom === data.drinkFrom && w.drinkBy === data.drinkBy
+      ...(keepWindow
         ? { windowNote: w.windowNote || '', windowSource: w.windowSource || '' }
         : { windowNote: '', windowSource: data.drinkFrom !== '' && data.drinkBy !== '' ? 'manual' : '' }),
       createdAt: w.createdAt || now,
       updatedAt: now,
     };
+    // Sources, check date and app name belong to that window only.
+    if (!keepWindow) for (const k of ['windowSources', 'windowCheckedAt', 'windowImportedFrom']) delete saved[k];
+    if (saved.windowSource !== 'web') { delete saved.windowSources; delete saved.windowCheckedAt; }
+    if (saved.windowSource !== 'import') delete saved.windowImportedFrom;
     delete saved.confidence;
     // Storage map: a new wine is placed automatically when units exist
     // (preferring a unit named like its location); an edit that lowers the
@@ -1658,6 +1878,8 @@ function renderSettings() {
   $('#s-currency').value = s.currency;
   $('#s-theme').value = s.theme;
   $('#s-ics-mode').value = s.icsMode;
+  $('#s-lookup-after-scan').checked = s.lookupAfterScan === 'on';
+  $('#s-lookup-cost').textContent = formatCost(estimateLookupCost());
   renderStorage().catch(() => {});
 }
 function setupSettings() {
@@ -1684,6 +1906,20 @@ function setupSettings() {
   bind('#s-currency', 'currency');
   bind('#s-theme', 'theme', applyTheme);
   bind('#s-ics-mode', 'icsMode');
+  $('#s-lookup-after-scan').addEventListener('change', async (e) => {
+    const value = e.target.checked ? 'on' : '';
+    const prev = state.settings.lookupAfterScan;
+    state.settings.lookupAfterScan = value;
+    try {
+      await db.setSetting('lookupAfterScan', value);
+    } catch (err) {
+      state.settings.lookupAfterScan = prev;
+      e.target.checked = prev === 'on';
+      dbError(err, 'save that setting');
+      return;
+    }
+    toast('Saved');
+  });
   matchMedia('(prefers-color-scheme: dark)').addEventListener('change', applyTheme);
 
   $('#export-csv').addEventListener('click', () => download(`cellar-${isoDay()}.csv`, toCSV(state.wines), 'text/csv'));

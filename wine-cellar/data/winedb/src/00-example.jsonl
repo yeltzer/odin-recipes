@@ -1,0 +1,2 @@
+{"id":"fr-bdx-chateau-montrose","producer":"Château Montrose","wine":"","aliases":["Montrose"],"country":"France","region":"Bordeaux","appellation":"Saint-Estèphe","type":"red","grapes":["Cabernet Sauvignon","Merlot"],"tier":"icon","from":12,"to":45,"peak":[18,35],"vq":"bordeaux_red","conf":"high"}
+{"id":"au-yellow-tail-shiraz","producer":"Yellow Tail","wine":"Shiraz","aliases":["[yellow tail] Shiraz"],"country":"Australia","region":"South Eastern Australia","type":"red","grapes":["Shiraz"],"tier":"everyday","from":0,"to":2,"conf":"high"}
