@@ -252,6 +252,22 @@ function parseYearCell(v) {
 // Excel formula guard added by toCSV (or other tools) — undo on import.
 const unguard = (s) => (/^'[=+\-@\t\r]/.test(s) ? s.slice(1) : s);
 
+// Columns only CellarTracker or Vivino exports have, to label imported drinking
+// windows ("Imported from CellarTracker"). Cellarbook's own export also uses
+// "Begin Consume"/"End Consume", so those alone don't identify CellarTracker.
+const CELLARTRACKER_COLUMNS = ['iwine', 'iinventory', 'locale', 'mastervarietal', 'pscore', 'cscore', 'ctscore', 'usercellarcount', 'pending'].map(normHeader);
+const VIVINO_COLUMNS = ['scandate', 'regionalwinestyle', 'linktowine', 'labelimage', 'scanreviewlocation', 'winename'].map(normHeader);
+
+/** 'CellarTracker', 'Vivino' or '' for a header row (already normHeader'd). */
+export function detectExportSource(header) {
+  const has = (k) => header.includes(k);
+  const ct = CELLARTRACKER_COLUMNS.filter(has).length;
+  const viv = VIVINO_COLUMNS.filter(has).length;
+  if (has('iwine') || (ct >= 2 && (has('beginconsume') || has('endconsume')))) return 'CellarTracker';
+  if (viv >= 2 || (has('scandate') && has('winery'))) return 'Vivino';
+  return '';
+}
+
 /** Find the header row: the first of the first ten rows naming at least two known columns. */
 function findHeader(rows) {
   const known = new Set([...Object.values(ALIAS_KEYS).flat(), ...TYPE_COLUMNS]);
@@ -278,6 +294,7 @@ export function rowsToWines(rows, { europe } = {}) {
     for (const k of keys) header.forEach((name, i) => { if (name === k && !list.includes(i)) list.push(i); });
     if (list.length) cols[field] = list;
   }
+  const importedFrom = detectExportSource(header);
   const typeCols = [];
   for (const k of TYPE_COLUMNS) header.forEach((name, i) => { if (name === k) typeCols.push(i); });
 
@@ -328,6 +345,11 @@ export function rowsToWines(rows, { europe } = {}) {
     if (!clean || !(clean.producer || clean.name)) continue;
     // Drop blanks the parser produced so missing columns stay missing.
     for (const k of Object.keys(clean)) if (clean[k] === '' && w[k] === undefined) delete clean[k];
+    // A drinking window that came with the file is labelled as imported.
+    if ((clean.drinkFrom != null && clean.drinkFrom !== '') || (clean.drinkBy != null && clean.drinkBy !== '')) {
+      clean.windowSource = 'import';
+      if (importedFrom) clean.windowImportedFrom = importedFrom;
+    }
     if (raw.iwine) Object.defineProperty(clean, '_iwine', { value: raw.iwine, enumerable: false });
     wines.push(clean);
   }
