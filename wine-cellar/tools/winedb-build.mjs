@@ -109,6 +109,7 @@ export function encode(entries, built = new Date().toISOString().slice(0, 10)) {
     return derived && e.id.endsWith(derived) && e.id.length - derived.length <= 24 ? e.id.slice(0, e.id.length - derived.length) : null;
   };
   const producers = table(entries.map((e) => e.producer));
+  const wines = table(entries.map((e) => e.wine));
   const countries = table(entries.map((e) => e.country));
   const regions = table(entries.map((e) => e.region));
   const appellations = table(entries.map((e) => e.appellation));
@@ -119,7 +120,7 @@ export function encode(entries, built = new Date().toISOString().slice(0, 10)) {
       | (e.nv ? 1 << 7 : 0) | ((e.vq ? VQ_KEYS.indexOf(e.vq) + 1 : 0) << 8);
     const pre = idPrefix(e);
     const r = [
-      producers.idx.get(e.producer), e.wine, flags, e.from, e.to,
+      producers.idx.get(e.producer), wines.idx.get(e.wine), flags, e.from, e.to,
       pre == null ? e.id : prefixes.idx.get(pre),
       countries.idx.get(e.country), regions.idx.get(e.region),
       e.appellation ? appellations.idx.get(e.appellation) : -1,
@@ -136,7 +137,7 @@ export function encode(entries, built = new Date().toISOString().slice(0, 10)) {
     built,
     n: entries.length,
     strings: {
-      producers: producers.list, countries: countries.list, regions: regions.list,
+      producers: producers.list, wines: wines.list, countries: countries.list, regions: regions.list,
       appellations: appellations.list, grapes: grapes.list, idPrefixes: prefixes.list,
     },
     rows,

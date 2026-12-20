@@ -1,4 +1,4 @@
-{"format":"cellarbook-winedb","v":1,"built":"2026-12-20","n":2,"strings":{"producers":["Château Montrose","Yellow Tail"],"countries":["Australia","France"],"regions":["Bordeaux","South Eastern Australia"],"appellations":["Saint-Estèphe"],"grapes":["Cabernet Sauvignon","Merlot","Shiraz"],"idPrefixes":["au-","fr-bdx-"]},"rows":[
-[0,"",280,12,45,1,1,0,0,[0,1],[18,35]],
-[1,"Shiraz",0,0,2,0,0,1,-1,[2]]
+{"format":"cellarbook-winedb","v":1,"built":"2026-12-20","n":2,"strings":{"producers":["Château Montrose","Yellow Tail"],"wines":["","Shiraz"],"countries":["Australia","France"],"regions":["Bordeaux","South Eastern Australia"],"appellations":["Saint-Estèphe"],"grapes":["Cabernet Sauvignon","Merlot","Shiraz"],"idPrefixes":["au-","fr-bdx-"]},"rows":[
+[0,0,280,12,45,1,1,0,0,[0,1],[18,35]],
+[1,1,0,0,2,0,0,1,-1,[2]]
 ]}

@@ -42,20 +42,41 @@ const PRODUCER_NAMED = 0.85;
 
 // ---------- Text folding ----------
 
-const MARKS = /[\u0300-\u036f]/g;
 const SPECIAL = { ß: 'ss', æ: 'ae', œ: 'oe', ø: 'o', ł: 'l', đ: 'd', ð: 'd', þ: 'th', ı: 'i' };
 
 /** Lower-case ASCII words: accents stripped, elided articles (d', l') dropped, apostrophes closed up. */
 export function fold(s) {
-  return String(s ?? '')
-    .toLowerCase()
-    .replace(/[ßæœøłđðþı]/g, (c) => SPECIAL[c])
-    .normalize('NFD').replace(MARKS, '')
-    .replace(/[\u2018\u2019\u02bc`´]/g, "'")
-    .replace(/\b[dlj]'(?=[a-z])/g, '')
-    .replace(/'/g, '')
-    .replace(/[^a-z0-9]+/g, ' ')
-    .trim();
+  return foldRaw(String(s ?? ''));
+}
+
+const isApos = (c) => c === 39 || c === 0x2018 || c === 0x2019 || c === 0x2bc || c === 96 || c === 180;
+
+// One pass over the decomposed string (the load folds tens of thousands of names).
+function foldRaw(str) {
+  const s = str.toLowerCase().normalize('NFD');
+  let out = '';
+  let wordLen = 0; // letters in the current output word
+  let pendingSpace = false;
+  for (let i = 0; i < s.length; i++) {
+    const c = s.charCodeAt(i);
+    let ch = '';
+    if ((c >= 97 && c <= 122) || (c >= 48 && c <= 57)) ch = s[i];
+    else if (c >= 0x300 && c <= 0x36f) continue; // combining accent
+    else if (isApos(c)) {
+      const next = s.charCodeAt(i + 1);
+      // d'Yquem, l'Évangile: drop the elided article; Max's, Stag's: close up.
+      if (wordLen === 1 && /[dlj]/.test(out[out.length - 1]) && next >= 97 && next <= 122) { out = out.slice(0, -1); wordLen = 0; }
+      continue;
+    } else if (SPECIAL[s[i]]) ch = SPECIAL[s[i]];
+    if (!ch) { if (out) pendingSpace = true; wordLen = 0; continue; }
+    if (pendingSpace) {
+      if (out && out[out.length - 1] !== ' ') out += ' ';
+      pendingSpace = false;
+    }
+    out += ch;
+    wordLen++;
+  }
+  return out.trimEnd();
 }
 
 // Abbreviations written either way on labels and by people.
@@ -70,7 +91,9 @@ const CANON = new Map(Object.entries({
 export function tokens(s) {
   const f = fold(s);
   if (!f) return [];
-  return f.split(' ').map((t) => CANON.get(t) || t);
+  const v = f.split(' ');
+  for (let i = 0; i < v.length; i++) { const c = CANON.get(v[i]); if (c) v[i] = c; }
+  return v;
 }
 
 const words = (s) => new Set(s.trim().split(/\s+/));
@@ -191,7 +214,8 @@ export function producerTokens(producer) {
 
 /** Wine-name tokens without articles. */
 export function wineTokens(wine) {
-  return tokens(wine).filter((t) => !STOP.has(t));
+  const t = tokens(wine);
+  return t.some((w) => STOP.has(w)) ? t.filter((w) => !STOP.has(w)) : t;
 }
 
 /** Identity used for de-duplication: folded producer core + wine + type. */
@@ -202,6 +226,13 @@ export function identityKey(e) {
 /** URL-safe slug of a string (id compression in the built file). */
 export function slugify(s) {
   return fold(s).replace(/ /g, '-');
+}
+
+/** slugify(`${producer} ${wine}`), cheaply. */
+function idSlug(producer, wine) {
+  const a = fold(producer);
+  const b = fold(wine);
+  return (b ? (a ? `${a} ${b}` : b) : a).replace(/ /g, '-');
 }
 
 /**
@@ -223,134 +254,286 @@ export function aliasUseless(alias, entry, placeSet = new Set(PLACES)) {
 
 // ---------- Decoding the built file ----------
 
-/**
- * Turn the built JSON (see tools/winedb-build.mjs) into entry objects in the
- * source schema, plus the match index. Throws on an unknown format.
- */
-export function parseWineDb(json) {
-  const data = typeof json === 'string' ? JSON.parse(json) : json;
-  if (!data || data.format !== FORMAT || data.v !== FORMAT_VERSION || !Array.isArray(data.rows)) {
-    throw new Error('Unrecognised wine reference file');
-  }
-  const S = data.strings;
-  const entries = new Array(data.rows.length);
-  for (let i = 0; i < data.rows.length; i++) {
-    const r = data.rows[i];
-    // [producer#, wine, flags, from, to, id|idPrefix#, country#, region#, appellation#|-1, grapes#[]|0, peak|0, aliases]
-    // (trailing empty values are left out)
-    const producer = S.producers[r[0]];
-    const wine = r[1];
-    const f = r[2];
-    const idv = r[5];
-    const e = { id: typeof idv === 'string' ? idv : S.idPrefixes[idv] + slugify(`${producer} ${wine}`), producer, wine };
-    if (r[11]) e.aliases = r[11];
-    e.country = S.countries[r[6]];
-    e.region = S.regions[r[7]];
-    if (r[8] >= 0) e.appellation = S.appellations[r[8]];
-    e.type = TYPES[f & 7];
-    if (r[9]) e.grapes = r[9].map((g) => S.grapes[g]);
-    e.tier = TIERS[(f >> 3) & 3];
-    if ((f >> 7) & 1) e.nv = true;
-    e.from = r[3];
-    e.to = r[4];
-    if (r[10]) e.peak = r[10];
-    const vq = (f >> 8) & 15;
-    if (vq) e.vq = VQ_KEYS[vq - 1];
-    e.conf = CONF[(f >> 5) & 3];
-    entries[i] = e;
-  }
-  return buildIndex(entries, { built: data.built || '' });
+/** Entry object (source schema) for row r of the built file. */
+function decodeRow(r, S) {
+  // [producer#, wine#, flags, from, to, id|idPrefix#, country#, region#, appellation#|-1, grapes#[]|0, peak|0, aliases]
+  // (trailing empty values are left out)
+  const producer = S.producers[r[0]];
+  const wine = S.wines[r[1]];
+  const f = r[2];
+  const idv = r[5];
+  const e = { id: typeof idv === 'string' ? idv : S.idPrefixes[idv] + idSlug(producer, wine), producer, wine };
+  if (r[11]) e.aliases = r[11].slice();
+  e.country = S.countries[r[6]];
+  e.region = S.regions[r[7]];
+  if (r[8] >= 0) e.appellation = S.appellations[r[8]];
+  e.type = TYPES[f & 7];
+  if (r[9]) e.grapes = r[9].map((g) => S.grapes[g]);
+  e.tier = TIERS[(f >> 3) & 3];
+  if ((f >> 7) & 1) e.nv = true;
+  e.from = r[3];
+  e.to = r[4];
+  if (r[10]) e.peak = r[10].slice();
+  const vq = (f >> 8) & 15;
+  if (vq) e.vq = VQ_KEYS[vq - 1];
+  e.conf = CONF[(f >> 5) & 3];
+  return e;
 }
 
 /**
- * Build the match index for entries in the source schema (used by
- * parseWineDb, and directly by tests and the build script).
+ * Index the built JSON (see tools/winedb-build.mjs) for matching. Entry
+ * objects are only created when asked for (db.entry(i), db.entries), which
+ * keeps the load fast. Throws on an unknown format.
  */
+export function parseWineDb(json) {
+  const data = typeof json === 'string' ? JSON.parse(json) : json;
+  if (!data || data.format !== FORMAT || data.v !== FORMAT_VERSION || !Array.isArray(data.rows) || !data.strings) {
+    throw new Error('Unrecognised wine reference file');
+  }
+  const S = data.strings;
+  const rows = data.rows;
+  const n = rows.length;
+  const src = {
+    n,
+    producers: S.producers,
+    producerOf: new Int32Array(n),
+    wines: S.wines,
+    wineOf: new Int32Array(n),
+    places: [],
+    placeOf: new Int32Array(n),
+    flags: new Uint16Array(n),
+    aliases: (i) => rows[i][11] || null,
+    decode: (i) => decodeRow(rows[i], S),
+    trusted: true, // the build already dropped useless aliases
+  };
+  const placeIds = new Map();
+  for (let i = 0; i < n; i++) {
+    const r = rows[i];
+    src.producerOf[i] = r[0];
+    src.wineOf[i] = r[1];
+    src.flags[i] = r[2];
+    const a = r[8] ?? -1;
+    const key = (r[6] * 8192 + r[7]) * 65536 + a + 1;
+    let pl = placeIds.get(key);
+    if (pl === undefined) {
+      pl = src.places.length;
+      src.places.push({ country: S.countries[r[6]], region: S.regions[r[7]], appellation: a >= 0 ? S.appellations[a] : '' });
+      placeIds.set(key, pl);
+    }
+    src.placeOf[i] = pl;
+  }
+  return makeIndex(src, { built: data.built || '' });
+}
+
+/** Index entries already in the source schema (tests, the build script). */
 export function buildIndex(entries, meta = {}) {
   const n = entries.length;
-  const places = new Set(PLACES);
-  const placeCache = new Map();
-  const placeTokens = (s) => {
-    if (!s) return [];
-    let v = placeCache.get(s);
-    if (!v) {
-      v = tokens(s).filter((t) => !STOP.has(t) && !GENERIC.has(t) && t.length > 2 && !isNumeric(t));
-      placeCache.set(s, v);
-      for (const t of v) places.add(t);
-    }
-    return v;
+  const intern = (list, ids, v) => {
+    let k = ids.get(v);
+    if (k === undefined) { k = list.length; list.push(v); ids.set(v, k); }
+    return k;
   };
-  for (const e of entries) { placeTokens(e.region); placeTokens(e.appellation); placeTokens(e.country); }
-  for (const t of NOT_PLACES) places.delete(t);
-
-  const P = new Array(n); // producer words per entry
-  const W = new Array(n); // wine words per entry
-  const A = new Array(n); // alias word lists per entry
-  const ctx = new Array(n); // country / region words per entry
-  const postings = new Map();
-  const add = (t, i) => {
-    let p = postings.get(t);
-    if (!p) { p = []; postings.set(t, p); }
-    if (p[p.length - 1] !== i) p.push(i);
+  const src = {
+    n, producers: [], producerOf: new Int32Array(n), wines: [], wineOf: new Int32Array(n), places: [],
+    placeOf: new Int32Array(n), flags: new Uint16Array(n),
+    aliases: (i) => entries[i].aliases || null,
+    decode: (i) => entries[i],
   };
-  const groups = new Map(); // producer key → entry ids
-  const wineKeys = new Map(); // wine key → count
-
+  const pIds = new Map();
+  const wIds = new Map();
+  const plIds = new Map();
   for (let i = 0; i < n; i++) {
     const e = entries[i];
-    const { all, core } = producerTokens(e.producer);
-    const key = core.join(' ');
-    const allPlace = core.every((t) => places.has(t) || GENERIC.has(t));
-    const compact = core.length > 1 ? core.join('') : '';
-    P[i] = { all, core, key, compact, allPlace, prefixed: all.length > core.length };
-    let g = groups.get(key);
-    if (!g) { g = []; groups.set(key, g); }
-    g.push(i);
-    for (const t of core) add(t, i);
-    if (compact) add(compact, i);
-
-    const wt = wineTokens(e.wine);
-    const grapeFlags = wt.map((t) => GRAPES.has(t));
-    const allGrape = wt.length > 0 && grapeFlags.every(Boolean);
-    W[i] = { toks: wt, soft: allGrape ? wt.map(() => false) : grapeFlags, key: wt.join(' '), hasGrape: grapeFlags.some(Boolean) };
-    for (const t of wt) add(t, i);
-    if (wt.length) wineKeys.set(W[i].key, (wineKeys.get(W[i].key) || 0) + 1);
-
-    const al = [];
-    for (const a of e.aliases || []) {
-      if (aliasUseless(a, e, places)) continue;
-      const sig = tokens(a).filter((t) => !STOP.has(t) && !PRODUCER_WORDS.has(t));
-      al.push(sig);
-      for (const t of sig) add(t, i);
+    src.producerOf[i] = intern(src.producers, pIds, e.producer);
+    src.wineOf[i] = intern(src.wines, wIds, e.wine);
+    const key = `${e.country}|${e.region}|${e.appellation || ''}`;
+    let pl = plIds.get(key);
+    if (pl === undefined) {
+      pl = src.places.length;
+      src.places.push({ country: e.country, region: e.region, appellation: e.appellation || '' });
+      plIds.set(key, pl);
     }
-    A[i] = al;
-    ctx[i] = { country: countryKey(e.country), places: new Set([...placeTokens(e.region), ...placeTokens(e.appellation)]) };
+    src.placeOf[i] = pl;
+    src.flags[i] = TYPES.indexOf(e.type) | (TIERS.indexOf(e.tier) << 3) | (e.nv ? 1 << 7 : 0);
+  }
+  return makeIndex(src, meta);
+}
+
+function makeIndex(src, meta) {
+  const n = src.n;
+  const places = new Set(PLACES);
+  const placeTokens = (s) => {
+    if (!s) return [];
+    const v = tokens(s).filter((t) => !STOP.has(t) && !GENERIC.has(t) && t.length > 2 && !isNumeric(t));
+    for (const t of v) places.add(t);
+    return v;
+  };
+  // { country, places } per distinct country/region/appellation.
+  const placeInfo = src.places.map((p) => {
+    placeTokens(p.country);
+    return { country: countryKey(p.country), places: new Set([...placeTokens(p.region), ...placeTokens(p.appellation)]) };
+  });
+  for (const t of NOT_PLACES) places.delete(t);
+
+  // Producer and wine-name word lists, one per distinct string.
+  const prodInfo = src.producers.map((producer) => {
+    const { all, core } = producerTokens(producer);
+    return {
+      all, core, key: core.join(' '), compact: core.length > 1 ? core.join('') : '', prefixed: all.length > core.length,
+      allPlace: core.every((t) => places.has(t) || GENERIC.has(t)),
+    };
+  });
+  const byKey = new Map(); // folded wine words → shared info
+  const wineInfo = src.wines.map((wine) => {
+    const toks = wineTokens(wine);
+    const key = toks.join(' ');
+    let wi = byKey.get(key);
+    if (!wi) {
+      let hasGrape = false;
+      let allGrape = toks.length > 0;
+      for (const t of toks) { if (GRAPES.has(t)) hasGrape = true; else allGrape = false; }
+      wi = { toks, key, hasGrape, soft: hasGrape && !allGrape ? toks.map((t) => GRAPES.has(t)) : null, count: 0, distinctive: undefined };
+      byKey.set(key, wi);
+    }
+    return wi;
+  });
+
+  const P = new Array(n);
+  const W = new Array(n);
+  const ctx = new Array(n);
+  const A = new Array(n); // alias word lists, or undefined
+  const type = new Uint8Array(n);
+  const tier = new Uint8Array(n);
+  const nv = new Uint8Array(n);
+  const postings = new Map();
+  const add = (t, i) => {
+    const p = postings.get(t);
+    if (!p) postings.set(t, [i]);
+    else if (p[p.length - 1] !== i) p.push(i);
+  };
+  const groups = new Map(); // folded producer → entry ids
+  for (let i = 0; i < n; i++) {
+    const f = src.flags[i];
+    type[i] = f & 7;
+    tier[i] = (f >> 3) & 3;
+    nv[i] = (f >> 7) & 1;
+    ctx[i] = placeInfo[src.placeOf[i]];
+    const pi = prodInfo[src.producerOf[i]];
+    P[i] = pi;
+    const g = groups.get(pi.key);
+    if (g) g.push(i); else groups.set(pi.key, [i]);
+    for (const t of pi.core) add(t, i);
+    if (pi.compact) add(pi.compact, i);
+    const wi = wineInfo[src.wineOf[i]];
+    W[i] = wi;
+    wi.count++;
+    const aliases = src.aliases(i);
+    if (aliases) {
+      const al = [];
+      for (const a of aliases) {
+        const sig = tokens(a).filter((t) => !STOP.has(t) && !PRODUCER_WORDS.has(t));
+        if (!sig.length) continue;
+        if (!src.trusted && aliasUseless(a, { producer: src.producers[src.producerOf[i]], wine: src.wines[src.wineOf[i]] }, places)) continue;
+        al.push(sig);
+        for (const t of sig) add(t, i);
+      }
+      if (al.length) A[i] = al;
+    }
   }
 
-  // Inverse document frequency of each identity word.
-  const idf = new Map();
-  for (const [t, p] of postings) idf.set(t, Math.log(1 + n / p.length));
-  // Wine names that identify one entry on their own ("Grange", "Pavillon Rouge").
-  for (let i = 0; i < n; i++) {
-    const w = W[i];
-    w.distinctive = w.toks.length > 0 && wineKeys.get(w.key) === 1 && w.toks.join('').length >= 6
-      && w.toks.every((t) => !places.has(t) && !GENERIC.has(t) && !GRAPES.has(t) && !isNumeric(t) && !PRODUCER_WORDS.has(t));
-  }
-  // Words of each multi-wine producer's cuvée names.
-  const siblingWords = new Map();
-  for (const [key, ids] of groups) {
-    if (ids.length < 2) continue;
-    const s = new Set();
-    for (const i of ids) for (const t of W[i].toks) if (!GRAPES.has(t)) s.add(t);
-    siblingWords.set(key, s);
-  }
-  // Vocabulary by length, for fuzzy lookups: [token, mask, token, mask, …].
-  const byLen = [];
-  for (const t of postings.keys()) {
-    if (t.length < 5 || isNumeric(t)) continue;
-    (byLen[t.length] ||= []).push(t, charMask(t));
-  }
-  return { entries, n, meta, places, P, W, A, ctx, postings, idf, groups, siblingWords, byLen };
+  // Computed on first use, to keep the load short:
+  // how many entries have each wine-name word,
+  let wineDfCache = null;
+  const wineDf = () => {
+    if (!wineDfCache) {
+      wineDfCache = new Map();
+      for (const wi of byKey.values()) {
+        if (!wi.count) continue;
+        for (const t of new Set(wi.toks)) wineDfCache.set(t, (wineDfCache.get(t) || 0) + wi.count);
+      }
+    }
+    return wineDfCache;
+  };
+  // whether a word is known at all,
+  const known = (t) => postings.has(t) || wineDf().has(t);
+  // inverse document frequency of an identity word,
+  const idfCache = new Map();
+  const idf = {
+    get(t) {
+      let v = idfCache.get(t);
+      if (v === undefined) {
+        const df = (postings.get(t)?.length || 0) + (wineDf().get(t) || 0);
+        v = df ? Math.log(1 + n / df) : 1;
+        idfCache.set(t, v);
+      }
+      return v;
+    },
+  };
+  // whether a wine name identifies one entry on its own ("Grange", "Pavillon Rouge"),
+  const distinctive = (w) => {
+    if (w.distinctive === undefined) {
+      w.distinctive = w.count === 1 && w.toks.join('').length >= 6
+        && w.toks.every((t) => !places.has(t) && !GENERIC.has(t) && !GRAPES.has(t) && !isNumeric(t) && !PRODUCER_WORDS.has(t));
+    }
+    return w.distinctive;
+  };
+  // the words of a multi-wine producer's cuvée names,
+  const sibCache = new Map();
+  const siblingWords = (key) => {
+    let s = sibCache.get(key);
+    if (s === undefined) {
+      const ids = groups.get(key);
+      s = null;
+      if (ids && ids.length > 1) {
+        s = new Set();
+        for (const i of ids) for (const t of W[i].toks) if (!GRAPES.has(t)) s.add(t);
+      }
+      sibCache.set(key, s);
+    }
+    return s;
+  };
+  // entries whose wine name identifies them on its own, by word,
+  let winePostCache = null;
+  const winePostings = () => {
+    if (!winePostCache) {
+      winePostCache = new Map();
+      for (let i = 0; i < n; i++) {
+        if (!distinctive(W[i])) continue;
+        for (const t of W[i].toks) {
+          const p = winePostCache.get(t);
+          if (p) p.push(i); else winePostCache.set(t, [i]);
+        }
+      }
+    }
+    return winePostCache;
+  };
+  // and the vocabulary by length, for fuzzy lookups: [token, mask, token, mask, …].
+  let byLenCache = null;
+  const byLen = () => {
+    if (!byLenCache) {
+      byLenCache = [];
+      const vocab = new Set([...postings.keys(), ...wineDf().keys()]);
+      for (const t of vocab) {
+        if (t.length < 5 || isNumeric(t)) continue;
+        (byLenCache[t.length] ||= []).push(t, charMask(t));
+      }
+    }
+    return byLenCache;
+  };
+
+  const cache = new Array(n);
+  const entry = (i) => cache[i] || (cache[i] = src.decode(i));
+  let all = null;
+  return {
+    n, meta, places, P, W, A, ctx, type, tier, nv, postings, winePostings, known, idf, groups, siblingWords, byLen, distinctive,
+    /** Entry object i (created on first use). */
+    entry,
+    /** All entries (creates every object: for tests and tools, not the app's hot path). */
+    get entries() {
+      if (!all) { all = new Array(n); for (let i = 0; i < n; i++) all[i] = entry(i); }
+      return all;
+    },
+  };
 }
 
 // ---------- Loading ----------
@@ -454,12 +637,14 @@ function expand(query, db) {
   for (const t of query.q) {
     if (sims.has(t)) continue;
     const m = new Map();
-    if (db.postings.has(t)) m.set(t, 1);
+    const isKnown = db.known(t);
+    if (isKnown) m.set(t, 1);
     const k = allowedEdits(t.length);
-    if (k && !isNumeric(t) && !db.postings.has(t)) {
+    if (k && !isNumeric(t) && !isKnown) {
+      const vocab = db.byLen();
       const mask = charMask(t);
       for (let L = t.length - k; L <= t.length + k; L++) {
-        const bucket = db.byLen[L];
+        const bucket = vocab[L];
         if (!bucket) continue;
         const kk = Math.min(k, allowedEdits(L));
         if (!kk) continue;
@@ -569,7 +754,7 @@ function producerScore(i, query, x, db, used, fuzzy) {
 /** Penalty for query words the entry doesn't explain. */
 function leftoverPenalty(i, query, db, used, reasons) {
   const p = db.P[i];
-  const sib = db.siblingWords.get(p.key);
+  const sib = db.siblingWords(p.key);
   const c = db.ctx[i];
   const own = db.W[i].toks;
   let pen = 0;
@@ -590,14 +775,14 @@ function leftoverPenalty(i, query, db, used, reasons) {
 
 /** Score one entry, or null when it can't be this wine. */
 function scoreEntry(i, query, x, db) {
-  const e = db.entries[i];
-  if (typeRejects(query.type, e.type)) return null;
+  const etype = TYPES[db.type[i]];
+  if (typeRejects(query.type, etype)) return null;
   const reasons = [];
   let adj = 0;
-  if (query.type && query.type !== e.type) {
-    const p = TYPE_PENALTY[query.type][e.type];
+  if (query.type && query.type !== etype) {
+    const p = TYPE_PENALTY[query.type][etype];
     adj -= p;
-    reasons.push(`type ${query.type} vs ${e.type} −${p}`);
+    reasons.push(`type ${query.type} vs ${etype} −${p}`);
   } else if (query.type) {
     adj += 0.02;
     reasons.push('type agrees');
@@ -620,7 +805,7 @@ function scoreEntry(i, query, x, db) {
           why: `producer ${P < 1 ? `partly (${P.toFixed(2)})` : 'matched'}${w.toks.length ? `; wine ${r.cov < 1 ? `partly (${r.cov.toFixed(2)})` : 'matched'}` : ' (its only or main wine)'}`,
         };
       } else best = { base: 0, used, fuzzy, P, why: '' };
-    } else if (w.distinctive) {
+    } else if (db.distinctive(w)) {
       // A wine name that identifies one entry on its own ("Grange").
       const r = cover(w.toks, null, query, x, used, query.ident, db.idf, fuzzy);
       if (r.cov > 0.999 || (r.cov >= 0.85 && w.toks.length > 1)) {
@@ -629,7 +814,7 @@ function scoreEntry(i, query, x, db) {
     }
   }
   // Path 2: aliases (alternative full names).
-  for (const al of db.A[i]) {
+  for (const al of db.A[i] || []) {
     const used = new Uint8Array(qlen);
     const fuzzy = [];
     const r = cover(al, null, query, x, used, query.ident, db.idf, fuzzy);
@@ -653,20 +838,25 @@ function scoreEntry(i, query, x, db) {
     if (hit) { adj += 0.02; reasons.push('region agrees'); } else adj -= 0.03;
   }
   const vint = Number(query.vintage);
-  if (e.nv && Number.isInteger(vint) && vint > 1800) adj -= 0.02;
+  if (db.nv[i] && Number.isInteger(vint) && vint > 1800) adj -= 0.02;
   return { score: Math.max(0, Math.min(1, best.base + adj)), reasons, producerScore: best.P };
 }
 
 /** Candidate entry ids: every entry sharing an exact or fuzzy identity word with the query. */
 function candidates(x, db) {
   const seen = new Set();
-  const addAll = (t) => { const p = db.postings.get(t); if (p) for (const i of p) seen.add(i); };
+  const wp = db.winePostings();
+  const addAll = (t) => {
+    const p = db.postings.get(t);
+    if (p) for (const i of p) seen.add(i);
+    const q = wp.get(t);
+    if (q) for (const i of q) seen.add(i);
+  };
   for (const m of x.sims.values()) for (const t of m.keys()) addAll(t);
   for (const j of x.joins) addAll(j.t);
   return seen;
 }
 
-const tierRank = (e) => TIERS.indexOf(e.tier);
 const round = (v) => Math.round(v * 1000) / 1000;
 
 /**
@@ -692,12 +882,12 @@ export function matchWine(fields, db) {
     const s = scoreEntry(i, query, x, db);
     if (s) scored.push({ i, ...s });
   }
-  scored.sort((a, b) => b.score - a.score || tierRank(db.entries[a.i]) - tierRank(db.entries[b.i]));
+  scored.sort((a, b) => b.score - a.score || db.tier[a.i] - db.tier[b.i]);
   const top = scored[0];
   if (top && top.score >= MATCH_THRESHOLD) {
     const alternatives = scored.slice(1, 4).filter((s) => s.score >= MATCH_THRESHOLD && top.score - s.score < 0.05)
-      .map((s) => ({ entry: db.entries[s.i], score: round(s.score) }));
-    return { entry: db.entries[top.i], score: round(top.score), reasons: top.reasons, alternatives };
+      .map((s) => ({ entry: db.entry(s.i), score: round(s.score) }));
+    return { entry: db.entry(top.i), score: round(top.score), reasons: top.reasons, alternatives };
   }
   // The producer is named but not which of its wines: offer the producer's wines.
   let key = null;
@@ -714,15 +904,15 @@ export function matchWine(fields, db) {
   if (key == null) return null;
   const ids = db.groups.get(key);
   const scoreOf = new Map(scored.map((s) => [s.i, s.score]));
-  let list = ids.filter((i) => !typeRejects(query.type, db.entries[i].type));
+  let list = ids.filter((i) => !typeRejects(query.type, TYPES[db.type[i]]));
   if (!list.length) list = ids.slice();
-  list.sort((a, b) => (scoreOf.get(b) || 0) - (scoreOf.get(a) || 0) || tierRank(db.entries[a]) - tierRank(db.entries[b])
-    || db.entries[a].wine.localeCompare(db.entries[b].wine));
-  const producer = db.entries[ids[0]].producer;
+  list.sort((a, b) => (scoreOf.get(b) || 0) - (scoreOf.get(a) || 0) || db.tier[a] - db.tier[b]
+    || db.entry(a).wine.localeCompare(db.entry(b).wine));
+  const producer = db.entry(ids[0]).producer;
   return {
     producerOnly: true,
     producer,
-    candidates: list.map((i) => db.entries[i]),
+    candidates: list.map((i) => db.entry(i)),
     score: round(Math.max(0, best)),
     reasons: [`producer ${producer} matched; which of its ${ids.length} wine${ids.length === 1 ? '' : 's'} is unclear`],
   };
