@@ -185,10 +185,14 @@ test('Claude reader: low confidence and API errors fall back to the form', async
   });
 
   await h.withApp({
-    mocks: claudeMocks([], { status: 401 }),
+    mocks: async (ctx) => {
+      await claudeMocks([], { status: 401 })(ctx);
+      // After an auth error the app may fall back to on-device OCR; keep its CDN offline.
+      await ctx.route('https://cdn.jsdelivr.net/**', (route) => route.fulfill({ status: 503, body: '' }));
+    },
     timeout: 30000,
-    // The browser logs the failed 401 fetch itself.
-    allowConsoleErrors: [/status of 401/],
+    // The browser logs the failed 401 fetch (and the unavailable OCR engine) itself.
+    allowConsoleErrors: [/status of 401/, /status of 503/],
   }, async ({ page }) => {
     await h.openApp(page);
     await h.setSetting(page, '#s-reader', 'claude');
@@ -197,7 +201,7 @@ test('Claude reader: low confidence and API errors fall back to the form', async
     await page.locator('#photo-library').setInputFiles(png);
     const notice = page.locator('#add-form-host p.notice');
     await notice.waitFor({ timeout: 30000 });
-    assert.match(await notice.innerText(), /Couldn’t read the label/);
+    assert.match(await notice.innerText(), /Couldn’t read the label|Used on-device reading instead/);
     assert.ok(await page.locator('#capture-preview img').count(), 'photo is kept');
     await page.locator('#add-form-host [name=producer]').fill('Typed After Error');
     await page.locator('#add-form-host').getByRole('button', { name: 'Add to cellar' }).click();

@@ -183,3 +183,20 @@ test('dark theme renders dark (explicit setting and system preference)', async (
     assert.ok(luminance(bg) < 0.2, `system dark bg ${bg}`);
   });
 });
+
+// BUG (low/medium): importing the same CSV twice silently doubles the cellar. Manual add
+// detects duplicates, but CSV import appends every row as a new wine without asking.
+// Suspected: app.js #import-csv handler (no findDuplicate / merge prompt).
+test('re-importing the same CSV does not silently duplicate every wine', { todo: 'BUG: CSV import has no duplicate detection (app.js import-csv)' }, async () => {
+  await h.withApp(async ({ page, dialogs }) => {
+    await h.openApp(page);
+    await h.loadSample(page);
+    const n = (await h.dbAll(page, 'wines')).length;
+    const { file } = await download(page, '#export-csv');
+    const before = dialogs.log.length;
+    await page.locator('#import-csv').setInputFiles(file);
+    await page.waitForTimeout(800);
+    const after = (await h.dbAll(page, 'wines')).length;
+    assert.ok(after === n || dialogs.log.length > before, `wines ${n} → ${after} with no prompt`);
+  });
+});

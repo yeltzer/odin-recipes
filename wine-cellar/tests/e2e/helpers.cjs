@@ -113,7 +113,7 @@ async function withApp(opts, fn) {
   });
   try {
     await fn({ page, ctx, errors, dialogs, external });
-    assert.deepEqual(errors, [], 'page errors / console errors');
+    assert.deepEqual(errors, [], `page errors / console errors (unmocked: ${external.join(', ')})`);
     assert.deepEqual(external, [], 'unmocked external requests');
   } finally {
     await ctx.close();

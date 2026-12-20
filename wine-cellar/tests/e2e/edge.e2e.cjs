@@ -158,6 +158,21 @@ test('loading the sample twice asks first', async () => {
   });
 });
 
+// Restore runs backups through js/sanitize.js: odd quantities become whole bottle counts.
+test('restore validates quantities in a backup', async () => {
+  await h.withApp(async ({ page }) => {
+    await h.openApp(page);
+    await restore(page, [
+      W({ producer: 'Frac', name: 'A', vintage: Y - 3, quantity: 2.5 }),
+      W({ producer: 'Neg', name: 'B', vintage: Y - 3, quantity: -3 }),
+      W({ producer: 'Str', name: 'C', vintage: Y - 3, quantity: '4' }),
+    ]);
+    const v = await h.kpiValue(page, 'Bottles');
+    assert.match(v, /^\d[\d,]*$/, `integer bottle count, got ${v}`);
+    assert.ok([6, 7].includes(h.num(v)), `bottles ${v}`);
+  });
+});
+
 // ---------- Known bugs (todo) ----------
 
 // BUG: buildPlan/scheduleBottles (windows.js) create one Date per bottle, and the cellar's
@@ -266,22 +281,5 @@ test('desktop: very long location/text does not cause horizontal overflow', { to
     assert.ok(d[0] <= d[1], `detail sheet ${d[0]} > ${d[1]}`);
     ({ sw, iw } = await h.noHorizontalOverflow(page));
     assert.ok(sw <= iw);
-  });
-});
-
-// BUG (low): restoring a backup doesn't validate records (js/sanitize.js exists but isn't used
-// by the restore path): a fractional quantity shows "2.5 bottles" and a string "abc" quantity
-// becomes NaN in places. Suspected: app.js #import-json handler.
-test('restore validates quantities in a backup', { todo: 'BUG: JSON restore not sanitized (app.js import-json)' }, async () => {
-  await h.withApp(async ({ page }) => {
-    await h.openApp(page);
-    await restore(page, [
-      W({ producer: 'Frac', name: 'A', vintage: Y - 3, quantity: 2.5 }),
-      W({ producer: 'Neg', name: 'B', vintage: Y - 3, quantity: -3 }),
-      W({ producer: 'Str', name: 'C', vintage: Y - 3, quantity: '4' }),
-    ]);
-    const v = await h.kpiValue(page, 'Bottles');
-    assert.match(v, /^\d[\d,]*$/, `integer bottle count, got ${v}`);
-    assert.ok([6, 7].includes(h.num(v)), `bottles ${v}`);
   });
 });
