@@ -1,4 +1,9 @@
 // Small dependency-free SVG charts. Colours come from CSS custom properties.
+// Labels and values are escaped here; a caller-supplied `tip` is HTML and must
+// already be escaped by the caller.
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+// Only colour values the app itself produces (CSS variables, hex) reach a style attribute.
+const safeColor = (c) => (/^(var\(--[\w-]+\)|#[0-9a-f]{3,8})$/i.test(String(c)) ? c : 'currentColor');
 const NS = 'http://www.w3.org/2000/svg';
 const el = (tag, attrs = {}, parent) => {
   const e = document.createElementNS(NS, tag);
@@ -44,16 +49,18 @@ function showTip(evt, html) {
   t.style.transform = `translate(${Math.round(x)}px, ${Math.round(y)}px)`;
 }
 function hideTip() { if (tip) tip.style.opacity = '0'; }
-const plain = (html) => html.replace(/<br\s*\/?>/g, ', ').replace(/<[^>]+>/g, '');
+const plain = (html) => html.replace(/<br\s*\/?>/g, ', ').replace(/<[^>]+>/g, '')
+  .replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&amp;/g, '&');
 
 /**
  * Vertical bar chart.
  * data: [{label, value, tone?: 'past'|'now'|undefined, tip?: string}]
  */
-export function barChart(container, data, { height = 220, unit = 'bottles', emptyText = 'Nothing to show yet.' } = {}) {
+export function barChart(container, rawData, { height = 220, unit = 'bottles', emptyText = 'Nothing to show yet.' } = {}) {
   container.innerHTML = '';
+  const data = rawData.map((d) => ({ ...d, value: Number.isFinite(Number(d.value)) ? Math.max(0, Number(d.value)) : 0 }));
   if (!data.length || data.every((d) => !d.value)) {
-    container.innerHTML = `<p class="empty-chart">${emptyText}</p>`;
+    container.innerHTML = `<p class="empty-chart">${esc(emptyText)}</p>`;
     return;
   }
   const width = Math.max(280, container.clientWidth || 600);
@@ -62,6 +69,24 @@ export function barChart(container, data, { height = 220, unit = 'bottles', empt
   // Left margin fits the widest y tick label.
   const m = { top: 22, right: 8, bottom: 28, left: Math.max(30, tickText(max).length * 6.5 + 14) };
   const w = width - m.left - m.right;
+  const n = data.length;
+  const band = w / n;
+  const cx = (i) => i * band + band / 2;
+
+  // X labels: always the first, the last (e.g. "2050+") and highlighted bars (e.g. this year),
+  // then every k-th bar wherever it doesn't collide with one already placed. A forced label
+  // that collides (e.g. "Past" next to this year on a phone) drops to a second row.
+  const labelW = (d) => String(d.label).length * 6.5 + 8;
+  const chosen = new Map(); // index -> row
+  const fits = (i, row) => [...chosen].every(([j, r]) => r !== row || Math.abs(cx(i) - cx(j)) >= (labelW(data[i]) + labelW(data[j])) / 2);
+  const toned = data.map((d, i) => (d.tone ? i : -1)).filter((i) => i >= 0);
+  for (const i of [...new Set([...toned, 0, n - 1])]) {
+    if (fits(i, 0)) chosen.set(i, 0);
+    else if (fits(i, 1)) chosen.set(i, 1);
+  }
+  const every = Math.max(1, Math.ceil(n / Math.max(1, Math.floor(w / 42))));
+  for (let i = 0; i < n; i += every) if (!chosen.has(i) && fits(i, 0)) chosen.set(i, 0);
+  if ([...chosen.values()].includes(1)) m.bottom += 14;
   const h = height - m.top - m.bottom;
   const svg = el('svg', { viewBox: `0 0 ${width} ${height}`, width: '100%', height, role: 'group', class: 'chart', 'aria-label': `Bar chart of ${unit}. Use the arrow keys to read each bar.` }, container);
   const g = el('g', { transform: `translate(${m.left},${m.top})` }, svg);
@@ -75,20 +100,7 @@ export function barChart(container, data, { height = 220, unit = 'bottles', empt
     t.textContent = tickText(Math.round((max * i) / ticks));
   }
 
-  const n = data.length;
-  const band = w / n;
   const bw = Math.max(4, Math.min(44, band - 2 - band * 0.25));
-  const cx = (i) => i * band + band / 2;
-
-  // X labels: always the first, the last (e.g. "2050+") and highlighted bars (e.g. this year),
-  // then every k-th bar wherever it doesn't collide with one already placed.
-  const labelW = (d) => String(d.label).length * 6.5 + 8;
-  const chosen = [];
-  const fits = (i) => chosen.every((j) => Math.abs(cx(i) - cx(j)) >= (labelW(data[i]) + labelW(data[j])) / 2);
-  const forced = [0, n - 1, ...data.map((d, i) => (d.tone ? i : -1)).filter((i) => i >= 0)];
-  for (const i of [...new Set(forced)]) if (fits(i)) chosen.push(i);
-  const every = Math.max(1, Math.ceil(n / Math.max(1, Math.floor(w / 42))));
-  for (let i = 0; i < n; i += every) if (!chosen.includes(i) && fits(i)) chosen.push(i);
 
   // Value labels: the peak and highlighted bars, skipping any that would overlap.
   const maxV = Math.max(...data.map((d) => d.value));
@@ -114,13 +126,15 @@ export function barChart(container, data, { height = 220, unit = 'bottles', empt
       const vt = el('text', { x: x + bw / 2, y: h - bh - 6, class: 'bar-value', 'text-anchor': 'middle', 'aria-hidden': 'true' }, g);
       vt.textContent = d.value.toLocaleString();
     }
-    if (chosen.includes(i)) {
-      const anchor = n > 1 && i === n - 1 && cx(i) + labelW(d) / 2 > w + m.right ? 'end' : 'middle';
-      const lt = el('text', { x: anchor === 'end' ? w + m.right - 2 : x + bw / 2, y: h + 18, class: 'tick', 'text-anchor': anchor, 'aria-hidden': 'true' }, g);
+    if (chosen.has(i)) {
+      const anchor = n > 1 && i === n - 1 && cx(i) + labelW(d) / 2 > w + m.right ? 'end'
+        : i === 0 && cx(i) - labelW(d) / 2 < -m.left ? 'start' : 'middle';
+      const lx = anchor === 'end' ? w + m.right - 2 : anchor === 'start' ? Math.max(-m.left + 2, x) : x + bw / 2;
+      const lt = el('text', { x: lx, y: h + 18 + chosen.get(i) * 14, class: 'tick', 'text-anchor': anchor, 'aria-hidden': 'true' }, g);
       lt.textContent = d.label;
     }
     // Hit target bigger than the mark; one tab stop for the chart, arrow keys between bars.
-    const html = d.tip || `<strong>${d.label}</strong><br>${d.value.toLocaleString()} ${unit}`;
+    const html = d.tip || `<strong>${esc(d.label)}</strong><br>${esc(d.value.toLocaleString())} ${esc(unit)}`;
     const hit = el('rect', { x: i * band, y: 0, width: band, height: h, class: 'hit', tabindex: i === 0 ? 0 : -1, role: 'img', 'aria-label': plain(html) }, g);
     hits.push(hit);
     const at = (touch) => {
@@ -147,8 +161,9 @@ export function barChart(container, data, { height = 220, unit = 'bottles', empt
  * Horizontal proportion bars with direct labels (identity never by colour alone).
  * data: [{label, value, color}]
  */
-export function proportionBars(container, data, { unit = 'bottles' } = {}) {
+export function proportionBars(container, rawData, { unit = 'bottles' } = {}) {
   container.innerHTML = '';
+  const data = rawData.map((d) => ({ ...d, value: Number.isFinite(Number(d.value)) ? Math.max(0, Number(d.value)) : 0 }));
   const total = data.reduce((s, d) => s + d.value, 0);
   if (!total) {
     container.innerHTML = '<p class="empty-chart">Add bottles to see your mix.</p>';
@@ -162,10 +177,11 @@ export function proportionBars(container, data, { unit = 'bottles' } = {}) {
     const li = document.createElement('li');
     const raw = (d.value / total) * 100;
     const pct = raw > 0 && raw < 1 ? '<1' : Math.round(raw);
+    const color = safeColor(d.color);
     li.innerHTML = `
-      <span class="prop-label"><i class="swatch" style="background:${d.color}"></i>${d.label}</span>
-      <span class="prop-track"><span class="prop-fill" style="width:${(d.value / max) * 100}%;background:${d.color}"></span></span>
-      <span class="prop-value">${d.value.toLocaleString()} <small>${pct}%</small></span>`;
+      <span class="prop-label"><i class="swatch" style="background:${color}"></i>${esc(d.label)}</span>
+      <span class="prop-track"><span class="prop-fill" style="width:${(d.value / max) * 100}%;background:${color}"></span></span>
+      <span class="prop-value">${esc(d.value.toLocaleString())} <small>${esc(pct)}%</small></span>`;
     li.title = `${d.label}: ${d.value} ${unit} (${pct}%)`;
     list.appendChild(li);
   }
@@ -174,6 +190,7 @@ export function proportionBars(container, data, { unit = 'bottles' } = {}) {
 
 /** Accessible table alternative for a chart. */
 export function dataTable(container, headers, rows) {
-  container.innerHTML = `<table class="data-table"><thead><tr>${headers.map((h) => `<th>${h}</th>`).join('')}</tr></thead>
-    <tbody>${rows.map((r) => `<tr>${r.map((c) => `<td>${c}</td>`).join('')}</tr>`).join('')}</tbody></table>`;
+  const cell = (c) => esc(typeof c === 'number' ? c.toLocaleString() : c);
+  container.innerHTML = `<table class="data-table"><thead><tr>${headers.map((h) => `<th scope="col">${esc(h)}</th>`).join('')}</tr></thead>
+    <tbody>${rows.map((r) => `<tr>${r.map((c) => `<td>${cell(c)}</td>`).join('')}</tr>`).join('')}</tbody></table>`;
 }
