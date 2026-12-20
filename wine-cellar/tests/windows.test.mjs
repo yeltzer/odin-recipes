@@ -483,3 +483,19 @@ test('exported API is intact', () => {
   assert.equal(PLAN_BUCKETS.length, 5);
   assert.equal(typeof parseLocalDate, 'function');
 });
+
+// Regression: an absurd quantity must not allocate a Date per bottle or hang.
+import { MAX_BOTTLES, bottleCount as _bc, nextOpenDate as _nod, buildPlan as _bp, scheduleBottles as _sb } from '../js/windows.js';
+test('huge quantities are capped and stay fast', () => {
+  const w = { id: 'huge', quantity: 1e9, drinkFrom: 2020, drinkBy: 2040, vintage: 2015 };
+  const today = new Date(2026, 11, 20);
+  assert.equal(_bc(w), MAX_BOTTLES);
+  const t0 = Date.now();
+  const plan = _bp([w], today);
+  const sum = Object.values(plan.totals).reduce((a, b) => a + b, 0);
+  assert.equal(sum, MAX_BOTTLES);
+  for (let i = 0; i < 2000; i++) _nod(w, today); // as in a sort comparator
+  assert.ok(Date.now() - t0 < 2000, `took ${Date.now() - t0} ms`);
+  assert.equal(_sb(w, today).length, MAX_BOTTLES);
+  assert.deepEqual(_nod(w, today), _sb(w, today)[0]);
+});
