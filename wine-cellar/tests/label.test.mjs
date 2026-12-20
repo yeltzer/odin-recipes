@@ -7,6 +7,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { pathToFileURL } from 'node:url';
+import { readFileSync } from 'node:fs';
 import {
   parseLabelText, guessType, claudeToFields, claudeReadLabel, friendlyClaudeError, LabelError,
   snapSize, fitWithin, grayscaleStretch, splitDataUrl, titleCase, imageFileProblem,
@@ -158,6 +159,31 @@ for (const [label, text, expected] of LABELS) {
   test(`parseLabelText: ${label}`, () => like(parse(text), expected, label));
 }
 
+// Real on-device OCR output (Tesseract, six languages) of synthetic label photos: rotated,
+// blurred, JPEG-compressed, unevenly lit. Expected fields are what the label says.
+const OCR_SAMPLES = JSON.parse(readFileSync(new URL('./fixtures/labels/ocr-samples.json', import.meta.url), 'utf8'));
+for (const { label, text, expected } of OCR_SAMPLES) {
+  const want = Object.fromEntries(Object.entries(expected).map(([k, v]) => [k, v ?? undefined]));
+  test(`parseLabelText on OCR output: ${label}`, () => like(parse(text), want, label));
+}
+
+test('parseLabelText: German labels get their umlauts and ß back, other names keep theirs', () => {
+  like(parse('WEINGUT MAXIMIN GRÜNHAUS\nAbtsberg Riesling Spétlese\nMosel\n2019\nQualititswein mit Prädikat\nGuisabfiillung'),
+    { name: 'Abtsberg Riesling Spätlese', varietal: 'Riesling', vintage: 2019, country: 'Germany', type: 'White' }, 'Spétlese');
+  like(parse('EGON MULLER\nScharzhofberger Riesling Spatlese\nMosel\n2019\nQualitatswein mit Pradikat'),
+    { producer: 'Egon Müller', name: 'Scharzhofberger Riesling Spätlese' }, 'no umlauts read');
+  // Outside a German-language context nothing is "corrected".
+  like(parse('Domaine Muller\nAlsace\nRiesling\n2020'), { producer: 'Domaine Muller' }, 'Alsace');
+  like(parse('Chateau Montelena\nNapa Valley\nChardonnay\n2021'), { producer: 'Chateau Montelena' }, 'US château');
+  like(parse('CHATEAU MONTELENA\nCALISTOGA\n2021'), { producer: 'Chateau Montelena' }, 'US château, caps');
+});
+
+test('parseLabelText: the appellation a legal line states beats one inside the house name', () => {
+  like(parse('DOMAINE DE LA ROMANÉE-\nCONTI\nÉCHÉZEAUX\nAPPELLATION ÉCHÉZEAUX GRAND CRU CONTRÔLÉE\n2018'),
+    { producer: 'Domaine de la Romanée-Conti', appellation: 'Échezeaux', name: 'Échezeaux Grand Cru', vintage: 2018 }, 'DRC');
+  like(parse('Denomi-\nnazione di Origine Controllata\nBAROLO\nGiacomo Conterno\n2015'), { appellation: 'Barolo', producer: 'Giacomo Conterno' }, 'word split');
+});
+
 test('parseLabelText: non-label text yields nothing but a default type', () => {
   assert.deepEqual(parse('random photo text\nthe quick brown fox'), { type: 'Red' });
   assert.deepEqual(parse(''), { type: 'Red' });
@@ -265,19 +291,25 @@ test('withTimeout passes results through and rejects late promises with the give
   await assert.rejects(withTimeout(new Promise(() => {}), 10, () => new Error('late')), /late/);
 });
 
-test('ocrLabel fails with a timeout (and stops the half-started worker) when language data never arrives, then retries', async () => {
+test('ocrLabel fails with a timeout (and stops the half-started worker) when language data never arrives, then retries; a blank first pass is read again', async () => {
   const saved = { T: globalThis.Tesseract, W: globalThis.Worker, t: { ...OCR_TIMEOUTS } };
   const spawned = [];
   globalThis.Worker = class { constructor(url) { this.url = url; spawned.push(this); } terminate() { this.terminated = true; } };
   let calls = 0;
+  const psm = [];
+  const recognized = [];
   globalThis.Tesseract = {
     createWorker() {
       calls++;
       new globalThis.Worker('tesseract-worker.js'); // tesseract.js spawns its Web Worker synchronously
       if (calls === 1) return new Promise(() => {}); // a blocked language-data host: never settles
       return Promise.resolve({
-        setParameters: async () => {},
-        recognize: async () => ({ data: { text: 'CHATEAU MONTROSE\nSAINT-ESTEPHE\n2010' } }),
+        setParameters: async (p) => { if (p.tessedit_pageseg_mode) psm.push(p.tessedit_pageseg_mode); },
+        // First pass (auto layout) finds nothing; the single-block retry reads the label.
+        recognize: async (img, opts) => {
+          recognized.push(opts);
+          return { data: { text: recognized.length === 1 ? '' : 'CHATEAU MONTROSE\nSAINT-ESTEPHE\n2010' } };
+        },
         terminate: async () => {},
       });
     },
@@ -294,6 +326,8 @@ test('ocrLabel fails with a timeout (and stops the half-started worker) when lan
     assert.equal(calls, 2);
     assert.equal(res.fields.producer, 'Château Montrose');
     assert.equal(res.fields.vintage, 2010);
+    assert.deepEqual(recognized, [{ rotateAuto: true }, { rotateAuto: true }], 'straightened, and retried when nothing was read');
+    assert.deepEqual(psm, ['3', '6', '3'], 'retry as one text block, then back to auto layout');
   } finally {
     await terminateOcr();
     Object.assign(OCR_TIMEOUTS, saved.t);

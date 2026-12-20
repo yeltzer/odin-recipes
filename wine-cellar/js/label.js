@@ -231,9 +231,14 @@ export async function terminateOcr() {
   }
 }
 
+/** Fewer letters than this from a label photo means the first OCR pass missed the label. */
+const OCR_RETRY_LETTERS = 40;
+const letterCount = (t) => (String(t).match(/\p{L}/gu) || []).length;
+
 /**
  * Read a label photo on-device. `onProgress(fraction, phase)` gets 0..1 and
- * 'loading' (engine download, first ~20%) or 'recognizing'.
+ * 'loading' (engine download, first ~20%), 'recognizing', or 'retrying' (a second,
+ * slower look when the first pass found almost no text; the fraction holds still).
  */
 export async function ocrLabel(dataUrl, onProgress = () => {}) {
   const run = async () => {
@@ -245,9 +250,23 @@ export async function ocrLabel(dataUrl, onProgress = () => {}) {
       ocrProgress(0.02, 'loading');
       const worker = await getOcrWorker();
       const image = await preprocessForOcr(dataUrl).catch(() => dataUrl);
-      const { data } = await worker.recognize(image);
+      // rotateAuto: Tesseract measures the text-line angle and straightens the photo
+      // first. Tilted labels otherwise come back as fragments, or as nothing at all.
+      const { data } = await worker.recognize(image, { rotateAuto: true });
+      let text = data?.text || '';
+      if (letterCount(text) < OCR_RETRY_LETTERS) {
+        // Auto layout sometimes takes a whole label for a picture and reads nothing.
+        // A second pass treating the photo as one block of text usually recovers it.
+        onProgress(shown, 'retrying');
+        await worker.setParameters({ tessedit_pageseg_mode: '6' });
+        try {
+          const retry = (await worker.recognize(image, { rotateAuto: true })).data?.text || '';
+          if (letterCount(retry) > letterCount(text)) text = retry;
+        } finally {
+          await worker.setParameters({ tessedit_pageseg_mode: '3' });
+        }
+      }
       ocrProgress(1, 'recognizing');
-      const text = data?.text || '';
       return { fields: parseLabelText(text), rawText: text };
     } finally {
       ocrProgress = () => {};
@@ -968,10 +987,20 @@ function joinTokens(ts) {
 }
 
 const VOWEL = /[aeiouyàâäéèêëïîôöùûüœæåáíóúñ]/i;
+// Long legal/boilerplate words. OCR that loses the edge of a line leaves their ends
+// ("ATION ECHEZEAUX", "ottigliato all'origine"): such pieces are never a name.
+let LEGAL_LONG = null;
+function isFragment(t) {
+  if (t.k.length < 4 || !(t.lineFirst || t.lineLast)) return false;
+  LEGAL_LONG ||= [...new Set([...NOISE, ...BY_PHRASES].flatMap((e) => e.keys).concat([...LEGAL_WORDS]).filter((k) => k.length >= 7))];
+  return LEGAL_LONG.some((w) => w !== t.k && ((t.lineFirst && w.endsWith(t.k)) || (t.lineLast && w.startsWith(t.k))));
+}
+
 /** Is this word plausibly real (not OCR confetti like "ee", "rnmw", "IiI")? */
 function wordlike(t) {
   const w = t.o;
   if (PARTICLES.has(t.k) || ABBREVIATIONS.has(t.k) || t.initial || t.keepNum) return true;
+  if (isFragment(t)) return false;
   if (/^\d/.test(w)) return false;
   if (w.length < 2) return false;
   if (w.length <= 3) return VOWEL.test(w) && (w === w.toUpperCase() || w === w.toLowerCase() || /^\p{Lu}\p{Ll}+$/u.test(w));
@@ -1076,6 +1105,8 @@ export function parseLabelText(text, now = new Date()) {
     const lt = tokenize(l);
     if (!lt.length) continue;
     lt[lt.length - 1].sep = ' ';
+    lt[0].lineFirst = true;
+    lt[lt.length - 1].lineLast = true;
     const start = tokens.length;
     tokens.push(...lt);
     lines.push({ start, end: tokens.length });
@@ -1249,7 +1280,8 @@ export function parseLabelText(text, now = new Date()) {
   const producerKey = norm(out.producer || '');
   for (const ln of wineEvidence ? lines : []) {
     const lt = lineTokens(ln);
-    if (isProse(lt)) continue;
+    // Nor the small-print address ("…, Vosne-Romanée, Côte-d'Or, France").
+    if (isProse(lt) || lt.filter((t) => t.comma).length >= 2 || lt.some((t) => COMPANY_WORDS.has(t.k))) continue;
     // Skip a repeat of the producer ("SILVER OAK" above "Silver Oak Cellars").
     const run = freeRuns(lt).map(cleanRun).find((r) => r && !(producerKey && producerKey.includes(norm(joinTokens(r)))));
     if (!run) continue;
