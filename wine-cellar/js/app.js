@@ -1,7 +1,7 @@
-import { db, uid, persistStorage, estimateUsage, isQuotaError } from './db.js';
+import { db as rawDb, uid, persistStorage, estimateUsage, isQuotaError } from './db.js';
 import {
   WINE_TYPES, effectiveWindow, estimateWindow, readiness, READINESS_LABELS, buildPlan, PLAN_BUCKETS,
-  quarterLabel, quarterOf, nextOpenDate, bottlesByDrinkBy,
+  quarterLabel, quarterOf, nextOpenDate, bottlesByDrinkBy, parseLocalDate, MAX_BOTTLES,
 } from './windows.js';
 import { resizeImage, resizeImageSet, ocrLabel, claudeReadLabel, BOTTLE_SIZES } from './label.js';
 import { barChart, proportionBars, dataTable, lineChart } from './charts.js';
@@ -16,6 +16,17 @@ import { planToEvents, toICS, ICS_FILENAME, ICS_MIME, ICS_MODES } from './ics.js
 import {
   reconstructSeries, takeSnapshot, upsertSnapshot, sanitizeSnapshots, mergeSnapshots, SNAPSHOTS_KEY,
 } from './valuehistory.js';
+
+// ---------- Cross-tab sync ----------
+// Every successful write tells the app's other open tabs, which reload their
+// copy from the database. Writes that change a record also re-read it first
+// (see freshWine), so a tab that hasn't caught up yet can't overwrite newer data.
+const channel = typeof BroadcastChannel === 'function' ? new BroadcastChannel('cellarbook') : null;
+const announce = () => { try { channel?.postMessage({ type: 'changed', at: Date.now() }); } catch { /* closed */ } };
+const WRITES = ['put', 'putMany', 'delete', 'deleteMany', 'clear', 'setSetting', 'replaceAll', 'deleteWine', 'putWineAndConsumed', 'clearCellar'];
+const db = Object.fromEntries(Object.entries(rawDb).map(([k, f]) => [k, WRITES.includes(k)
+  ? (...args) => f(...args).then((r) => { announce(); return r; })
+  : f]));
 
 // ---------- State ----------
 const state = {
@@ -41,7 +52,9 @@ const moneyShort = (n) => (Math.abs(n) >= 1e6
   ? `${state.settings.currency}${n.toLocaleString(undefined, { notation: 'compact', maximumFractionDigits: 1 })}`
   : money(n));
 const plural = (n, one, many = `${one}s`) => `${Number(n).toLocaleString()} ${n === 1 ? one : many}`;
-const fmtDate = (d) => new Date(d).toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' });
+/** Stored days are local "YYYY-MM-DD": never parse them as UTC (a day early west of Greenwich). */
+const localDate = (d) => parseLocalDate(d) || new Date(NaN);
+const fmtDate = (d) => localDate(d).toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' });
 const isoDay = (d = new Date()) => new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
 
 const TYPE_COLORS = Object.fromEntries(WINE_TYPES.map((t, i) => [t, `var(--type-${i + 1})`]));
@@ -127,10 +140,26 @@ async function init() {
   }, 200));
   setupDialogs();
   setupToast();
+  if (channel) channel.onmessage = debounce(() => reloadState().catch((err) => console.error(err)), 60);
   route();
   if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
     navigator.serviceWorker.register('sw.js').catch(() => {});
   }
+}
+
+/** Reload everything from the database (another tab changed it) and redraw in place. */
+async function reloadState() {
+  const [wines, consumed, racks, snaps] = await Promise.all([
+    db.all('wines'), db.all('consumed'), db.getSetting(RACKS_SETTING, []), db.getSetting(SNAPSHOTS_KEY, []),
+  ]);
+  for (const k of Object.keys(state.settings)) state.settings[k] = await db.getSetting(k, state.settings[k]);
+  if (!ICS_MODES.includes(state.settings.icsMode)) state.settings.icsMode = 'quarterly';
+  state.wines = wines;
+  state.consumed = consumed;
+  state.racks = sanitizeRacks(racks);
+  state.valueSnapshots = sanitizeSnapshots(snaps);
+  applyTheme();
+  rerender();
 }
 
 function debounce(fn, ms) {
@@ -227,18 +256,37 @@ function restoreFocus() {
 }
 function setupDialogs() {
   const wineDlg = $('#dlg-wine');
+  const drinkDlg = $('#dlg-drink');
+  // A backdrop click closes a sheet only if the press also started on the
+  // backdrop, and never as the second click of a double click (a double click
+  // on "Open" would otherwise close the sheet its first click opened).
+  for (const d of [wineDlg, drinkDlg]) {
+    d.addEventListener('pointerdown', (e) => { d.pressedOnBackdrop = onBackdrop(e); });
+  }
   wineDlg.addEventListener('close', () => setTimeout(restoreFocus, 0));
   // Tap outside the detail sheet to close it (not the edit form: that could lose typing).
   wineDlg.addEventListener('click', (e) => {
-    if (onBackdrop(e) && !wineDlg.querySelector('form')) wineDlg.close();
+    if (backdropClick(e) && !wineDlg.querySelector('form')) wineDlg.close();
   });
-  const drinkDlg = $('#dlg-drink');
-  drinkDlg.addEventListener('click', (e) => { if (onBackdrop(e)) drinkDlg.close('cancel'); });
+  // Esc on the edit form: ask before throwing away what was typed.
+  wineDlg.addEventListener('cancel', (e) => {
+    if (!confirmDiscard()) e.preventDefault();
+  });
+  drinkDlg.addEventListener('click', (e) => { if (backdropClick(e)) drinkDlg.close('cancel'); });
+}
+/** True if the wine sheet may close: no edit form with unsaved changes, or the user agreed to discard them. */
+function confirmDiscard() {
+  const form = $('#dlg-wine form.wine-form');
+  return !form?.isDirty?.() || confirm('Discard the changes you made to this wine?');
 }
 function onBackdrop(e) {
   if (e.target !== e.currentTarget || !e.clientX) return false; // keyboard "clicks" have no coordinates
   const r = e.currentTarget.getBoundingClientRect();
   return e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom;
+}
+function backdropClick(e) {
+  const d = e.currentTarget;
+  return onBackdrop(e) && d.pressedOnBackdrop && e.detail < 2;
 }
 
 // ---------- Dashboard ----------
@@ -257,13 +305,13 @@ function renderDashboard() {
   const readyBottles = wines.filter((w) => ['ready', 'peak', 'late', 'past'].includes(readiness(w, now)))
     .reduce((s, w) => s + Number(w.quantity), 0);
   const yearStart = new Date(now.getFullYear(), 0, 1);
-  const openedYear = state.consumed.filter((c) => new Date(c.date) >= yearStart).reduce((s, c) => s + (Number(c.qty) || 1), 0);
+  const openedYear = state.consumed.filter((c) => localDate(c.date) >= yearStart).reduce((s, c) => s + (Number(c.qty) || 1), 0);
 
   $('#kpis').innerHTML = [
     kpi('Bottles', bottles.toLocaleString(), plural(wines.length, 'wine')),
     kpi('Estimated value', moneyShort(value), bottles ? `avg ${money(value / bottles)} a bottle` : '', money(value)),
     kpi('Ready to drink', readyBottles.toLocaleString(), bottles ? `${Math.round((readyBottles / bottles) * 100)}% of cellar` : ''),
-    kpi(`Opened in ${now.getFullYear()}`, openedYear.toLocaleString(), avgRatingText(state.consumed.filter((c) => new Date(c.date) >= yearStart))),
+    kpi(`Opened in ${now.getFullYear()}`, openedYear.toLocaleString(), avgRatingText(state.consumed.filter((c) => localDate(c.date) >= yearStart))),
   ].join('');
 
   $('#btn-ics').hidden = !wines.length;
@@ -302,9 +350,12 @@ function renderPlan(wines, now) {
     later: 'Later',
   };
   const icons = { overdue: '!', thisQ: '●', nextQ: '◐', year: '○', later: '⏸' };
-  // Until the user picks a period, show the most urgent one that has bottles.
-  if (!state.planBucketChosen && !plan.totals[state.planBucket]) {
-    state.planBucket = PLAN_BUCKETS.find((b) => plan.totals[b.key])?.key || 'thisQ';
+  // Until the user picks a period: past-window bottles first (they need
+  // opening now), else this quarter, else the first period with bottles.
+  if (!state.planBucketChosen) {
+    state.planBucket = plan.totals.overdue ? 'overdue'
+      : plan.totals.thisQ ? 'thisQ'
+        : PLAN_BUCKETS.find((b) => plan.totals[b.key])?.key || 'thisQ';
   }
   $('#plan-tiles').innerHTML = PLAN_BUCKETS.map((b) => {
     const sel = state.planBucket === b.key;
@@ -511,7 +562,7 @@ function renderCharts(wines, now) {
     months.push({ d, label: d.toLocaleDateString(undefined, { month: 'short' }), value: 0 });
   }
   for (const c of state.consumed) {
-    const d = new Date(c.date);
+    const d = localDate(c.date);
     const m = months.find((x) => x.d.getFullYear() === d.getFullYear() && x.d.getMonth() === d.getMonth());
     if (m) m.value += (Number(c.qty) || 1);
   }
@@ -853,10 +904,21 @@ function setWine(w) {
   if (i >= 0) state.wines[i] = w; else state.wines.push(w);
 }
 
+/** The wine as stored now (another tab may have changed it), or null. */
+async function freshWine(id) {
+  try {
+    return (await db.get('wines', id)) || null;
+  } catch {
+    return null;
+  }
+}
+
 async function changeQty(id, delta) {
-  const w = state.wines.find((x) => x.id === id);
-  if (!w) return false;
-  const next = { ...w, quantity: Math.max(0, (Number(w.quantity) || 0) + delta), updatedAt: new Date().toISOString() };
+  if (!state.wines.some((x) => x.id === id)) return false;
+  const w = await freshWine(id);
+  if (!w) { await reloadState(); return false; } // deleted in another tab
+  if (delta > 0 && (Number(w.quantity) || 0) >= MAX_BOTTLES) { toast(`At most ${MAX_BOTTLES.toLocaleString()} bottles of one wine.`, true); return false; }
+  const next = { ...w, quantity: Math.min(MAX_BOTTLES, Math.max(0, (Number(w.quantity) || 0) + delta)), updatedAt: new Date().toISOString() };
   // A bottle added goes into the storage map next to its siblings; one taken out frees its slot.
   const placed = delta > 0 ? placeNew(w, delta) : [];
   if (placed.length) next.slots = [...(w.slots || []), ...placed];
@@ -881,7 +943,7 @@ function openWine(id, focusAct = null, { slot = null } = {}) {
   const now = today();
   const win = effectiveWindow(w, now);
   const r = readiness(w, now);
-  const hist = state.consumed.filter((c) => c.wineId === id).sort((a, b) => new Date(b.date) - new Date(a.date));
+  const hist = state.consumed.filter((c) => c.wineId === id).sort((a, b) => localDate(b.date) - localDate(a.date));
   const facts = [
     ['Type', w.type], ['Grape', w.varietal], ['Appellation', w.appellation], ['Region', w.region], ['Country', w.country],
     ['Size', w.sizeMl ? `${w.sizeMl} ml` : ''], ['Location', [w.location, w.bin].filter(Boolean).join(' · ')],
@@ -1114,7 +1176,7 @@ function editWine(id) {
   const dlg = $('#dlg-wine');
   const body = $('#dlg-wine-body');
   body.innerHTML = `<div class="detail-head"><h2 id="dlg-wine-title">Edit ${esc(wineTitle(w))}</h2><button class="icon-btn close" type="button" aria-label="Close" data-close>×</button></div>`;
-  body.querySelector('[data-close]').onclick = () => dlg.close();
+  body.querySelector('[data-close]').onclick = () => { if (confirmDiscard()) dlg.close(); };
   body.appendChild(wineForm(w, '', () => { dlg.close(); rerender(); openWine(id); }, () => openWine(id)));
   if (!dlg.open) dlg.showModal();
   body.querySelector('input[name=producer]').focus();
@@ -1127,8 +1189,11 @@ const sizeOptions = (current) => {
   return sizes.map((s) => `<option value="${s}" ${s === cur ? 'selected' : ''}>${s}</option>`).join('');
 };
 
-function wineForm(w, message, onSaved, onCancel = null) {
+const maxVintage = () => today().getFullYear() + 1;
+
+function wineForm(w, message, onSavedCb, onCancel = null) {
   const form = document.createElement('form');
+  const onSaved = (...a) => { formSaved = true; return onSavedCb(...a); };
   form.className = 'wine-form panel';
   const v = (k, d = '') => esc(w[k] ?? d);
   const photo0 = safePhoto(w);
@@ -1137,13 +1202,13 @@ function wineForm(w, message, onSaved, onCancel = null) {
     <div class="form-grid">
       <label class="span-2">Producer <input name="producer" value="${v('producer')}" placeholder="Château Montrose" autocomplete="off" /></label>
       <label class="span-2">Wine / cuvée <input name="name" value="${v('name')}" placeholder="Saint-Estèphe" autocomplete="off" /></label>
-      <label>Vintage <input name="vintage" type="number" min="1900" max="2100" value="${v('vintage')}" placeholder="NV" /></label>
+      <label>Vintage <input name="vintage" type="number" min="1900" max="${maxVintage()}" value="${v('vintage')}" placeholder="NV" /></label>
       <label>Type <select name="type">${WINE_TYPES.map((t) => `<option ${t === (w.type || 'Red') ? 'selected' : ''}>${esc(t)}</option>`).join('')}</select></label>
       <label>Grape(s) <input name="varietal" value="${v('varietal')}" list="dl-grapes" /></label>
       <label>Appellation <input name="appellation" value="${v('appellation')}" /></label>
       <label>Region <input name="region" value="${v('region')}" /></label>
       <label>Country <input name="country" value="${v('country')}" /></label>
-      <label>Bottles <input name="quantity" type="number" min="0" value="${v('quantity', 1)}" required /></label>
+      <label>Bottles <input name="quantity" type="number" min="0" max="${MAX_BOTTLES}" step="1" value="${v('quantity', 1)}" required /></label>
       <label>Size (ml) <select name="sizeMl">${sizeOptions(w.sizeMl)}</select></label>
       <label>Location <input name="location" value="${v('location')}" placeholder="Wine fridge, Basement rack A" list="dl-locs" /></label>
       <label>Bin / slot <input name="bin" value="${v('bin')}" placeholder="Row 3, slot 4" /></label>
@@ -1211,6 +1276,20 @@ function wineForm(w, message, onSaved, onCancel = null) {
   const touched = new Set();
   form.addEventListener('input', (e) => { if (e.target.name) touched.add(e.target.name); });
   form.addEventListener('change', (e) => { if (e.target.name) touched.add(e.target.name); });
+  let formSaved = false;
+  form.isDirty = () => !formSaved && touched.size > 0;
+  // A clear message for a vintage in the future (a typo, or a misread label).
+  const vintageCheck = () => {
+    const y = Number(form.vintage.value);
+    form.vintage.setCustomValidity(form.vintage.value !== '' && y > maxVintage()
+      ? `Vintage can’t be later than ${maxVintage()}. Leave it blank for a non-vintage wine.` : '');
+  };
+  form.vintage.addEventListener('input', vintageCheck);
+  const qtyCheck = () => {
+    form.quantity.setCustomValidity(Number(form.quantity.value) > MAX_BOTTLES
+      ? `At most ${MAX_BOTTLES.toLocaleString()} bottles of one wine.` : '');
+  };
+  form.quantity.addEventListener('input', qtyCheck);
   /**
    * Merge a (second) label scan into this add form: fill empty fields only, and
    * the type and size pickers only if the user hasn't changed them.
@@ -1252,6 +1331,9 @@ function wineForm(w, message, onSaved, onCancel = null) {
     try { await submit(); } finally { saving = false; }
   });
   async function submit() {
+    vintageCheck();
+    qtyCheck();
+    if (!form.reportValidity()) return; // a scan can fill a field after the browser's own check
     const data = readForm(form);
     if (!data.producer && !data.name) {
       toast('Add a producer or wine name', true);
@@ -1271,11 +1353,12 @@ function wineForm(w, message, onSaved, onCancel = null) {
         <button type="button" class="btn" data-separate>Save as a separate entry</button></div>`;
       box.hidden = false;
       box.querySelector('[data-merge]').onclick = async () => {
-        const merged = { ...dup, quantity: (Number(dup.quantity) || 0) + n, updatedAt: now };
-        if (!safePhoto(dup) && photo) merged.photo = photo;
+        const cur = await freshWine(dup.id) || dup;
+        const merged = { ...cur, quantity: Math.min(MAX_BOTTLES, (Number(cur.quantity) || 0) + n), updatedAt: now };
+        if (!safePhoto(cur) && photo) merged.photo = photo;
         // New bottles go next to the ones already in the map.
-        const placed = placeNew(dup, n);
-        if (placed.length) merged.slots = [...trimSlotsToQuantity(dup), ...placed];
+        const placed = placeNew(cur, merged.quantity - (Number(cur.quantity) || 0));
+        if (placed.length) merged.slots = [...trimSlotsToQuantity(cur), ...placed];
         try {
           await db.put('wines', merged);
         } catch (err) {
@@ -1291,6 +1374,8 @@ function wineForm(w, message, onSaved, onCancel = null) {
       box.querySelector('[data-merge]').focus();
       return;
     }
+    // Editing: start from the stored record, in case another tab changed it.
+    if (w.id) w = (await freshWine(w.id)) || w;
     const saved = {
       ...w, ...data,
       id: w.id || uid(),
@@ -1388,8 +1473,13 @@ function setupDrinkDialog() {
     const fromSlot = drinkSlot;
     drinkTarget = null; // a stale target can never be logged by a later close
     drinkSlot = null;
-    const w = state.wines.find((x) => x.id === id);
-    if (dlg.returnValue !== 'ok' || !w) { setTimeout(restoreFocus, 0); return; }
+    const known = state.wines.find((x) => x.id === id);
+    const w = dlg.returnValue === 'ok' && known ? await freshWine(id) : null;
+    if (!w || !(Number(w.quantity) > 0)) {
+      if (known && dlg.returnValue === 'ok') { toast('That wine changed in another tab. Nothing was logged.', true); await reloadState(); }
+      setTimeout(restoreFocus, 0);
+      return;
+    }
     const f = $('#drink-form');
     const qty = Math.max(1, Math.min(Math.floor(Number(f.qty.value)) || 1, Number(w.quantity) || 1));
     const entry = {
@@ -1418,7 +1508,7 @@ function setupDrinkDialog() {
     const freedText = freed.length ? ` Freed ${slotSummary(findWineSlots({ quantity: freed.length, slots: freed }, state.racks))}.` : '';
     toast(`${what}. ${num(opened.quantity)} left.${freedText}`, false, async () => {
       if (!state.consumed.some((c) => c.id === entry.id)) return; // already returned from History
-      const cur = state.wines.find((x) => x.id === entry.wineId);
+      const cur = state.wines.some((x) => x.id === entry.wineId) && await freshWine(entry.wineId);
       if (!cur) return;
       const back = returnToCellar(cur, entry);
       try {
@@ -1451,7 +1541,7 @@ function paintStars() {
  */
 function returnToCellar(w, entry) {
   const n = Number(entry.qty) || 1;
-  const back = { ...w, quantity: (Number(w.quantity) || 0) + n, updatedAt: new Date().toISOString() };
+  const back = { ...w, quantity: Math.min(MAX_BOTTLES, (Number(w.quantity) || 0) + n), updatedAt: new Date().toISOString() };
   if (Array.isArray(entry.slots) && entry.slots.length) {
     const occ = occupancy(state.racks, state.wines);
     const free = entry.slots.filter((s) => !occ.has(slotKey(s)));
@@ -1481,7 +1571,7 @@ function openDrink(id, slot = null) {
 
 // ---------- History ----------
 function renderHistory() {
-  const list = [...state.consumed].sort((a, b) => new Date(b.date) - new Date(a.date));
+  const list = [...state.consumed].sort((a, b) => localDate(b.date) - localDate(a.date));
   const drank = list.filter((c) => (c.reason || 'drank') === 'drank');
   const total = list.reduce((s, c) => s + (Number(c.qty) || 1), 0);
   const top = [...drank].filter((c) => clampRating(c.rating)).sort((a, b) => clampRating(b.rating) - clampRating(a.rating))[0];
@@ -1495,7 +1585,7 @@ function renderHistory() {
     kpi('Favourite', top ? `${clampRating(top.rating)}★` : '—', top ? top.wineLabel : ''),
   ].join('');
   const ids = new Set(state.wines.map((w) => w.id));
-  const day = (d, o) => esc(new Date(d).toLocaleDateString(undefined, o));
+  const day = (d, o) => esc(localDate(d).toLocaleDateString(undefined, o));
   $('#history-list').innerHTML = list.length ? list.map((c) => {
     const exists = ids.has(c.wineId);
     return `
@@ -1516,7 +1606,7 @@ function renderHistory() {
     const c = state.consumed.find((x) => x.id === b.dataset.undo);
     const n = Number(c?.qty) || 1;
     if (!c || !confirm(`Put ${n === 1 ? 'this bottle' : `these ${n} bottles`} of ${c.wineLabel || 'wine'} back in the cellar and delete this history entry?`)) return;
-    const w = state.wines.find((x) => x.id === c.wineId);
+    const w = state.wines.some((x) => x.id === c.wineId) ? await freshWine(c.wineId) : null;
     const back = w && returnToCellar(w, c);
     try {
       if (back) await db.putWineAndConsumed(back, c, { removeEntry: true });
@@ -1622,6 +1712,19 @@ function setupSettings() {
       return;
     }
     if (!records.length) { toast('No wines found in that file. Check it has a header row and a producer or wine column.', true); return; }
+    // Rows matching a wine already in the cellar (producer + wine + vintage + size),
+    // e.g. the same file imported twice. Skipping them is the default.
+    const dups = records.filter((r) => findDuplicate(r));
+    if (dups.length) {
+      const what = `${plural(dups.length, 'wine')} in this file ${dups.length === 1 ? 'is' : 'are'} already in your cellar.`;
+      if (confirm(`${what}\n\nOK: skip ${dups.length === 1 ? 'it' : 'them'}${records.length > dups.length ? ` and import the other ${plural(records.length - dups.length, 'wine')}` : ' (nothing new to import)'}.\nCancel: more choices.`)) {
+        records = records.filter((r) => !dups.includes(r));
+        if (!records.length) { toast('Nothing new to import: every wine in that file is already in your cellar.'); return; }
+      } else if (!confirm(`Import all ${plural(records.length, 'wine')} anyway, as separate entries next to the ones you have?\n\nOK: import duplicates too.\nCancel: import nothing.`)) {
+        toast('Import cancelled');
+        return;
+      }
+    }
     try {
       await db.putMany('wines', records); // all rows or none
     } catch (err) {

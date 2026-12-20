@@ -175,11 +175,10 @@ test('restore validates quantities in a backup', async () => {
 
 // ---------- Known bugs (todo) ----------
 
-// BUG: buildPlan/scheduleBottles (windows.js) create one Date per bottle, and the cellar's
-// "open soonest" sort calls nextOpenDate inside the sort comparator. Render time grows with
-// the number of BOTTLES: 1M ≈ 0.9 s, 10M ≈ 8 s, and a typo like 1,000,000,000 runs the tab
-// out of memory and crashes it. The wine is saved before the crash, so every later boot
-// crashes too: the app is bricked until site data is cleared.
+// Regression: buildPlan/scheduleBottles (windows.js) used to create one Date per bottle, so a
+// typo like 1,000,000,000 ran the tab out of memory and bricked the app. Quantities are now
+// capped at 99,999 per wine: the form refuses more, and restores/imports clamp to the cap.
+const MAX_BOTTLES = 99999;
 async function addHuge(page, qty) {
   await h.openApp(page);
   await h.nav(page, 'add');
@@ -187,34 +186,34 @@ async function addHuge(page, qty) {
   await page.locator('#add-form-host [name=producer]').fill('Typo Estate');
   await page.locator('#add-form-host [name=quantity]').fill(String(qty));
   await page.locator('#add-form-host button[type=submit]').click();
-  await page.waitForFunction(() => !document.getElementById('view-cellar').hidden, null, { timeout: 15000 });
 }
-test('a large bottle count renders fast (cost must not scale with bottles)', async () => {
+test('the add form refuses more than 99,999 bottles of one wine', async () => {
   await h.withApp({ timeout: 20000 }, async ({ page }) => {
-    await addHuge(page, 3000000);
-    const t0 = Date.now();
-    await h.nav(page, 'dashboard');
-    const ms = Date.now() - t0;
-    assert.equal(h.num(await h.kpiValue(page, 'Bottles')), 3e6);
-    assert.ok(ms < 1000, `dashboard with one 3,000,000-bottle wine took ${ms}ms`);
+    await addHuge(page, 1000000000);
+    await page.waitForTimeout(300);
+    assert.equal(await page.locator('#view-add').isVisible(), true, 'stays on the form');
+    assert.equal(await page.locator('#add-form-host [name=quantity]').evaluate((i) => !i.validity.valid), true);
+    assert.equal(await page.locator('#add-form-host [name=quantity]').getAttribute('max'), String(MAX_BOTTLES));
+    assert.equal((await h.dbAll(page, 'wines')).length, 0);
   });
 });
-// Regression for the out-of-memory crash (windows.js now caps bottles per wine).
-test('an enormous quantity (1e9) does not crash the app',
-  async () => {
-    await h.withApp({ timeout: 20000 }, async ({ page }) => {
-      await addHuge(page, 1000000000);
-      await h.nav(page, 'dashboard');
-      assert.equal(h.num(await h.kpiValue(page, 'Bottles')), 1e9);
-    });
+test('a huge bottle count in a backup is capped and renders fast', async () => {
+  await h.withApp({ timeout: 20000 }, async ({ page }) => {
+    await h.openApp(page);
+    await restore(page, [W({ producer: 'Typo Estate', quantity: 3000000 }), W({ producer: 'Bigger Typo', quantity: 1e9 })]);
+    const t0 = Date.now();
+    await h.nav(page, 'cellar');
+    await h.nav(page, 'dashboard');
+    const ms = Date.now() - t0;
+    assert.equal(h.num(await h.kpiValue(page, 'Bottles')), 2 * MAX_BOTTLES);
+    assert.ok(ms < 1500, `cellar + dashboard with two capped wines took ${ms}ms`);
   });
+});
 
-// BUG: dates are stored as local "YYYY-MM-DD" but read back with new Date('YYYY-MM-DD'),
-// which is UTC midnight. West of UTC (all of the Americas) every logged date shows one day
-// early, a bottle opened on 1 Jan counts toward last year's "Opened in" KPI, and the
-// "Bottles opened" chart puts the 1st of a month in the previous month.
-// Suspected: app.js renderHistory, fmtDate, openWine mini-history, renderDashboard openedYear, renderCharts.
-test('history dates are correct west of UTC', { todo: 'BUG: YYYY-MM-DD parsed as UTC → off by one day in the Americas (app.js)' }, async () => {
+// Regression: dates are stored as local "YYYY-MM-DD" and were read back with
+// new Date('YYYY-MM-DD') (UTC midnight), one day early west of UTC. app.js now uses
+// parseLocalDate for every stored day.
+test('history dates are correct west of UTC', async () => {
   const ctx = await h.browser.newContext({ timezoneId: 'America/Los_Angeles', locale: 'en-US', serviceWorkers: 'block' });
   try {
     await ctx.route((u) => !/^(127\.0\.0\.1|localhost)$/.test(u.hostname), (r) => r.fulfill({ status: 200, contentType: 'text/css', body: '' }));
@@ -241,11 +240,10 @@ test('history dates are correct west of UTC', { todo: 'BUG: YYYY-MM-DD parsed as
   }
 });
 
-// BUG: no cross-tab sync. Each tab keeps its own in-memory copy and writes whole records,
-// so a stale tab silently overwrites changes made in another tab (lost update).
-// Suspected: app.js changeQty / drink dialog close handler write state copies (db.put of a stale object);
-// no 'storage'/BroadcastChannel/visibilitychange refresh.
-test('two tabs: a stale tab does not overwrite the other tab\'s changes', { todo: 'BUG: lost update across tabs (app.js changeQty/db.put of stale state)' }, async () => {
+// Regression: each tab kept its own copy and wrote whole records, so a stale tab overwrote
+// another tab's changes. app.js now re-reads the record before writing and tells other tabs
+// to reload (BroadcastChannel 'cellarbook').
+test('two tabs: a stale tab does not overwrite the other tab\'s changes', async () => {
   await h.withApp(async ({ page, ctx }) => {
     await h.openApp(page);
     await h.loadSample(page);
