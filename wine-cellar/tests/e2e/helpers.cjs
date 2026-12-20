@@ -59,8 +59,6 @@ async function teardown() {
   stopServer();
 }
 
-const FONT_HOSTS = new Set(['fonts.googleapis.com', 'fonts.gstatic.com']);
-
 /**
  * Run `fn` with a fresh context + page. Options:
  *  serviceWorkers: 'block' (default) | 'allow'
@@ -86,11 +84,11 @@ async function withApp(opts, fn) {
   const external = []; // unmocked external requests (always a failure)
   const dialogs = { log: [], answers: [] }; // answers: queue of true/false for confirm()
 
-  // Route every non-local request: fonts get an empty stylesheet, anything else
-  // must be mocked by the test (registered later, so it takes precedence).
+  // Route every non-local request: it must be mocked by the test (registered
+  // later, so it takes precedence). The app self-hosts its fonts and code, so a
+  // page load contacts no other host.
   await ctx.route((url) => !/^(127\.0\.0\.1|localhost)$/.test(url.hostname) && !url.protocol.startsWith('data') && !url.protocol.startsWith('blob'), async (route) => {
     const u = new URL(route.request().url());
-    if (FONT_HOSTS.has(u.hostname)) return route.fulfill({ status: 200, contentType: 'text/css', body: '' });
     external.push(`${route.request().method()} ${u.href}`);
     return route.abort('blockedbyclient');
   });

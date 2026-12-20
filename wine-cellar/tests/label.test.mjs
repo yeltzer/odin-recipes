@@ -336,6 +336,33 @@ test('ocrLabel fails with a timeout (and stops the half-started worker) when lan
   }
 });
 
+test('ocrLabel fails promptly (not after the timeout) when a language download fails', async () => {
+  const saved = { T: globalThis.Tesseract, t: { ...OCR_TIMEOUTS } };
+  let opts;
+  globalThis.Tesseract = {
+    createWorker(langs, oem, o) {
+      opts = o;
+      // tesseract.js reports the failed fetch to errorHandler and never settles createWorker.
+      setTimeout(() => o.errorHandler('Error: Network error while fetching eng.traineddata.gz. Response code: 503'), 5);
+      return new Promise(() => {});
+    },
+  };
+  OCR_TIMEOUTS.firstStartMs = OCR_TIMEOUTS.cachedStartMs = 60_000;
+  try {
+    const t0 = Date.now();
+    await assert.rejects(ocrLabel('data:image/jpeg;base64,AAAA'),
+      (err) => err instanceof LabelError && err.code === 'offline' && /language data/.test(err.message));
+    assert.ok(Date.now() - t0 < 5000, 'failed without waiting for the start-up timeout');
+    assert.match(opts.workerPath, /\/vendor\/tesseract\.js-5\.1\.1\/worker\.min\.js$/, 'worker is the vendored copy');
+    assert.match(opts.corePath, /\/vendor\/tesseract\.js-core-5\.1\.1$/, 'core is the vendored copy');
+    assert.equal(opts.workerBlobURL, false);
+  } finally {
+    await terminateOcr();
+    Object.assign(OCR_TIMEOUTS, saved.t);
+    globalThis.Tesseract = saved.T;
+  }
+});
+
 test('splitDataUrl accepts Claude image types only', () => {
   assert.deepEqual(splitDataUrl('data:image/jpeg;base64,AAAA'), { mediaType: 'image/jpeg', data: 'AAAA' });
   assert.equal(splitDataUrl('data:image/jpg;base64,AAAA').mediaType, 'image/jpeg');
@@ -504,13 +531,26 @@ test('claudeReadLabel turns refusals, truncation and SDK errors into LabelErrors
   await assert.rejects(claudeReadLabel('nope', 'k', 'm', { sdk: fakeSdk().sdk }), (e) => e.code === 'image');
 });
 
-// ---------- Optional: the real SDK, offline, with a canned fetch ----------
+// ---------- The real SDK, offline, with a canned fetch ----------
+// Always against the vendored bundle the app loads (vendor/anthropic-sdk-1.23.0); also
+// against an npm install of the SDK when ANTHROPIC_SDK_DIR is set.
+
+test('vendored @anthropic-ai/sdk bundle: request body/headers and error classes', async () => {
+  const { CLAUDE_SDK_URL } = await import('../js/label.js');
+  assert.match(CLAUDE_SDK_URL, /^file:.*\/vendor\/anthropic-sdk-1\.23\.0\/sdk\.bundle\.mjs$/);
+  const { default: Anthropic } = await import(CLAUDE_SDK_URL);
+  const { betaJSONSchemaOutputFormat } = await import(new URL('../vendor/anthropic-sdk-1.23.0/json-schema.bundle.mjs', import.meta.url).href);
+  await checkRealSdk({ Anthropic, betaJSONSchemaOutputFormat });
+});
 
 const SDK_DIR = process.env.ANTHROPIC_SDK_DIR;
 test('real @anthropic-ai/sdk: request body/headers and error classes (set ANTHROPIC_SDK_DIR)', { skip: !SDK_DIR && 'ANTHROPIC_SDK_DIR not set' }, async () => {
   const { default: Anthropic } = await import(pathToFileURL(`${SDK_DIR}/index.mjs`).href);
   const { betaJSONSchemaOutputFormat } = await import(pathToFileURL(`${SDK_DIR}/helpers/beta/json-schema.mjs`).href);
-  const sdk = { Anthropic, betaJSONSchemaOutputFormat };
+  await checkRealSdk({ Anthropic, betaJSONSchemaOutputFormat });
+});
+
+async function checkRealSdk(sdk) {
   const seen = [];
   const reply = (status, body, headers = {}) => async (url, init) => {
     seen.push({ url: String(url), init });
@@ -557,4 +597,4 @@ test('real @anthropic-ai/sdk: request body/headers and error classes (set ANTHRO
     content: [], usage: { input_tokens: 10, output_tokens: 0 },
   });
   await assert.rejects(claudeReadLabel('data:image/jpeg;base64,QUJD', 'sk-test', undefined, { sdk, fetch: refusal }), (e) => e.code === 'refusal');
-});
+}

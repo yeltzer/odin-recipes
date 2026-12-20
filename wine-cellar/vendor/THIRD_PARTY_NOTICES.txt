@@ -1,0 +1,104 @@
+Cellarbook: third-party software and fonts
+==========================================
+
+Cellarbook includes the third-party components below. Each is distributed
+under its own licence; the full licence texts are in the files named here
+(paths are relative to the wine-cellar/ folder). The files are unmodified
+copies of the upstream releases; their SHA-256 hashes are listed in
+wine-cellar/README.md ("Third-party code and licences").
+
+Nothing executable is downloaded at run time. The only third-party download
+is data: the Tesseract language files (see "Language data" at the end).
+
+
+1. Anthropic TypeScript SDK (@anthropic-ai/sdk) 1.23.0
+   Files:    vendor/anthropic-sdk-1.23.0/sdk.bundle.mjs
+             vendor/anthropic-sdk-1.23.0/json-schema.bundle.mjs
+   Source:   https://esm.sh/@anthropic-ai/sdk@1.23.0/es2022/sdk.bundle.mjs
+             https://esm.sh/@anthropic-ai/sdk@1.23.0/es2022/helpers/beta/json-schema.bundle.mjs
+             (esm.sh's self-contained ES2022 bundles of the npm package)
+   Licence:  Apache License 2.0 - vendor/anthropic-sdk-1.23.0/LICENSE
+             Earlier versions and contributions merged before 1.0.0 were MIT
+             licensed - vendor/anthropic-sdk-1.23.0/LICENSE-MIT
+   Copyright Anthropic, PBC.
+
+   The bundle also contains:
+   - @opentelemetry/api (Apache License 2.0)
+       vendor/anthropic-sdk-1.23.0/licenses/opentelemetry-api-LICENSE.txt
+   - standardwebhooks (MIT, as declared in its package.json; the package ships
+       no licence text)
+   - @stablelib/base64 (MIT), Copyright (C) 2016 Dmitry Chestnykh
+       vendor/anthropic-sdk-1.23.0/licenses/stablelib-base64-LICENSE.txt
+   - fast-sha256 (The Unlicense, public domain)
+       vendor/anthropic-sdk-1.23.0/licenses/fast-sha256-LICENSE.txt
+   - code derived from qs (BSD 3-Clause), Copyright (c) 2014, Nathan LaFreniere
+       and other contributors
+       vendor/anthropic-sdk-1.23.0/licenses/qs-LICENSE.txt
+   - esm.sh's Node.js compatibility shims (MIT)
+       vendor/anthropic-sdk-1.23.0/licenses/esm.sh-LICENSE.txt
+       vendor/anthropic-sdk-1.23.0/licenses/unenv-LICENSE.txt
+   - buffer (MIT), Copyright (c) Feross Aboukhadijeh, and other contributors
+       vendor/anthropic-sdk-1.23.0/licenses/buffer-LICENSE.txt
+   - ieee754 (BSD 3-Clause), Copyright 2008 Fair Oaks Labs, Inc.
+       vendor/anthropic-sdk-1.23.0/licenses/ieee754-LICENSE.txt
+
+
+2. tesseract.js 5.1.1
+   Files:    vendor/tesseract.js-5.1.1/tesseract.min.js
+             vendor/tesseract.js-5.1.1/worker.min.js
+   Source:   https://registry.npmjs.org/tesseract.js/-/tesseract.js-5.1.1.tgz (dist/)
+   Licence:  Apache License 2.0 - vendor/tesseract.js-5.1.1/LICENSE.txt
+   Bundled notices (regenerator-runtime, MIT; buffer, MIT; ieee754,
+   BSD-3-Clause; zlib.js, MIT): vendor/tesseract.js-5.1.1/*.LICENSE.txt
+   Its dependencies idb-keyval and wasm-feature-detect are Apache License 2.0;
+   bmp-js, is-url and is-electron are MIT.
+
+
+3. tesseract.js-core 5.1.1 (Tesseract OCR compiled to WebAssembly)
+   Files:    vendor/tesseract.js-core-5.1.1/tesseract-core-lstm.wasm.js
+             vendor/tesseract.js-core-5.1.1/tesseract-core-simd-lstm.wasm.js
+   Source:   https://registry.npmjs.org/tesseract.js-core/-/tesseract.js-core-5.1.1.tgz
+   Licence:  Apache License 2.0 - vendor/tesseract.js-core-5.1.1/LICENSE.txt
+
+   The WebAssembly build contains these libraries (licence texts in
+   vendor/tesseract.js-core-5.1.1/licenses/):
+   - Tesseract OCR (Apache License 2.0)             tesseract-LICENSE.txt
+   - Leptonica (BSD 2-Clause style),
+       Copyright (C) 2001-2020 Leptonica              leptonica-LICENSE.txt
+   - libjpeg 9a, the Independent JPEG Group's
+       software ("This software is based in part on
+       the work of the Independent JPEG Group")      libjpeg-README.txt
+   - libpng (libpng licence)                        libpng-LICENSE.txt
+   - libtiff (libtiff licence)                      libtiff-LICENSE.txt
+   - zlib (zlib licence)                            zlib-LICENSE.txt
+   - giflib (MIT)                                   giflib-COPYING.txt
+   - libwebp (BSD 3-Clause)                         libwebp-COPYING.txt
+   - openlibm (MIT/BSD-style, see file)             openlibm-LICENSE.txt
+   The licence texts were taken from each project's upstream repository
+   (the libraries tesseract.js-core 5.1.1 builds from, per its .gitmodules).
+
+
+4. Archivo typeface
+   Files:    fonts/archivo-latin.woff2, fonts/archivo-latin-ext.woff2,
+             fonts/archivo-vietnamese.woff2 (variable: weight 400-800,
+             width 62-100%; the subsets Google Fonts serves, archivo v25)
+   Source:   https://fonts.gstatic.com/s/archivo/v25/
+   Licence:  SIL Open Font License 1.1 - fonts/OFL.txt
+   Copyright 2020 The Archivo Project Authors
+   (https://github.com/Omnibus-Type/Archivo)
+
+
+Language data (downloaded, not bundled)
+---------------------------------------
+On-device text recognition downloads language data on first use from
+https://cdn.jsdelivr.net/npm/@tesseract.js-data/<lang>/4.0.0_best_int
+(eng, fra, ita, spa, deu, por). The data comes from tesseract-ocr/tessdata_best
+(Copyright Google and the Tesseract authors) under the Apache License 2.0:
+vendor/tessdata_best-LICENSE.txt
+
+
+Trademarks
+----------
+Claude and Anthropic are trademarks of Anthropic, PBC. Cellarbook is not
+affiliated with or endorsed by Anthropic. Other names are trademarks of their
+respective owners.

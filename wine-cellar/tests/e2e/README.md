@@ -15,8 +15,8 @@ The files are named `*.e2e.cjs`, so the unit-test command (`node --test wine-cel
 ## How the tests work
 
 - Every test runs in a fresh browser context, so it starts with an empty IndexedDB.
-- A test fails if the page throws an error, logs a console error, or requests any external host the test hasn't mocked. Google Fonts are answered with an empty stylesheet.
-- The real Anthropic API is never called. `photo.e2e.cjs` mocks `api.anthropic.com` with `page.route`. By default it loads the real SDK from esm.sh when esm.sh is reachable, and falls back to a small stub SDK otherwise. `E2E_SDK=real` or `E2E_SDK=stub` forces one or the other.
+- A test fails if the page throws an error, logs a console error, or requests any external host the test hasn't mocked. The app self-hosts its fonts and libraries, so a normal page load contacts no other host.
+- The real Anthropic API is never called. `photo.e2e.cjs` mocks `api.anthropic.com` with `page.route`, and the request is built by the app's vendored SDK (`vendor/anthropic-sdk-1.23.0`).
 - Label photos are PNGs rendered by the browser into a temp folder.
 - Service workers are blocked, except in the offline test in `mobile.e2e.cjs`.
 
@@ -35,4 +35,5 @@ A test marked `{ todo: '…' }` documents an open app bug. It still runs, but it
 | `photo.e2e.cjs` | add by photo with the reader off, Claude reader (mocked): prefill, low confidence, API error |
 | `data.e2e.cjs` | CSV export/import round trip, JSON backup/erase/restore, settings persistence, dark theme |
 | `mobile.e2e.cjs` | 390×844 phone layout with no horizontal overflow, offline boot through the service worker |
+| `privacy.e2e.cjs` | self-hosted font and vendored SDK under the CSP, privacy policy (theme, offline), `eraseEverything()` in a real browser |
 | `edge.e2e.cjs` | emoji/RTL/long/HTML text, 0-quantity wines, 500 wines performance, known-bug repros |

@@ -2,46 +2,18 @@
 // Add-by-photo: reader "off" (photo only) and the Claude reader with api.anthropic.com mocked.
 // The real API is never called: every external request not mocked here is aborted and fails the test.
 //
-// The SDK itself comes from esm.sh. By default the suite uses the real SDK when esm.sh is
-// reachable (so the request the app builds is the real one) and falls back to a tiny stub SDK
-// that posts the same request with fetch. Force one with E2E_SDK=real or E2E_SDK=stub.
+// The SDK is the app's vendored copy (vendor/anthropic-sdk-1.23.0), served locally like the
+// rest of the app, so the request checked here is the one the real SDK builds.
 const { test, before, after } = require('node:test');
 const assert = require('node:assert/strict');
 const h = require('./helpers.cjs');
 
 let png;
-let sdkMode = process.env.E2E_SDK || '';
 before(async () => {
   await h.setup();
   png = await h.makeLabelPng('CHÂTEAU MOCK\nPauillac\n2015');
-  if (!sdkMode) {
-    try {
-      const r = await fetch('https://esm.sh/@anthropic-ai/sdk@1.23.0', { method: 'HEAD', signal: AbortSignal.timeout(5000) });
-      sdkMode = r.ok ? 'real' : 'stub';
-    } catch { sdkMode = 'stub'; }
-  }
 });
 after(h.teardown);
-
-const STUB_SDK = `
-export default class Anthropic {
-  constructor({ apiKey }) {
-    this.beta = { messages: { parse: async ({ betas, ...body }) => {
-      const r = await fetch('https://api.anthropic.com/v1/messages?beta=true', {
-        method: 'POST',
-        headers: { 'content-type': 'application/json', 'x-api-key': apiKey, 'anthropic-version': '2023-06-01',
-          'anthropic-beta': (betas || []).join(','), 'anthropic-dangerous-direct-browser-access': 'true' },
-        body: JSON.stringify(body),
-      });
-      if (!r.ok) throw new Error(r.status + ' ' + (await r.text()));
-      const m = await r.json();
-      const t = m.content.find((c) => c.type === 'text');
-      return { ...m, parsed_output: t ? JSON.parse(t.text) : null };
-    } } };
-  }
-}
-export const betaJSONSchemaOutputFormat = (schema) => ({ type: 'json_schema', schema });
-`;
 
 const LABEL = {
   producer: 'Château Mock', wine_name: 'Grand Vin', vintage: 2015, wine_type: 'Red',
@@ -54,15 +26,9 @@ const CORS = {
   'access-control-allow-methods': 'POST, OPTIONS', 'access-control-expose-headers': '*',
 };
 
-/** Mocks for esm.sh (real or stub SDK) and api.anthropic.com; returns the captured API calls. */
+/** Mocks api.anthropic.com; returns the captured API calls. */
 function claudeMocks(calls, { status = 200, label = LABEL } = {}) {
   return async (ctx) => {
-    await ctx.route('https://esm.sh/**', async (route) => {
-      if (sdkMode === 'real') {
-        try { return await route.fulfill({ response: await route.fetch() }); } catch { /* fall through to stub */ }
-      }
-      return route.fulfill({ status: 200, contentType: 'application/javascript', headers: CORS, body: STUB_SDK });
-    });
     await ctx.route('https://api.anthropic.com/**', async (route) => {
       const req = route.request();
       if (req.method() === 'OPTIONS') return route.fulfill({ status: 204, headers: CORS });
@@ -114,7 +80,6 @@ test('add by photo with reader off attaches the photo', async () => {
 });
 
 test('Claude reader (mocked API) prefills the form from the label', async (t) => {
-  t.diagnostic(`SDK: ${sdkMode}`);
   const calls = [];
   await h.withApp({ mocks: claudeMocks(calls), timeout: 30000 }, async ({ page }) => {
     await h.openApp(page);
