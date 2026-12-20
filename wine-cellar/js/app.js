@@ -794,9 +794,8 @@ async function readLabel(dataUrl) {
         else message = fields.confidence === 'low' ? 'Low confidence. Please check the details.' : 'Label read. Check the details and save.';
       } catch (err) {
         if (!OCR_FALLBACK.has(err?.code)) throw err;
-        const why = ['auth', 'billing'].includes(err.code)
-          ? `${err.message}.`
-          : `Claude couldn’t be reached (${err.message.replace(/\. .*$/, '').toLowerCase()}).`;
+        // Auth/billing: the whole message (it says to check Settings). Otherwise just its first sentence.
+        const why = `${['auth', 'billing'].includes(err.code) ? err.message : err.message.replace(/\. .*$/s, '')}.`;
         fields = await runOcr();
         message = `${why} Used on-device reading instead. ${ocrMessage(fields)}`;
       }
