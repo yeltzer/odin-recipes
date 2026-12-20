@@ -18,6 +18,8 @@ To use it on your phone (camera, home-screen install, offline), host the folder 
 
 Tests (Node 18+): `node --test wine-cellar/tests/*.test.mjs`
 
+The Claude request is unit-tested against a stand-in SDK. To also run it against the real `@anthropic-ai/sdk` (still offline, with a canned fetch), install the SDK anywhere and point the test at it: `ANTHROPIC_SDK_DIR=/path/to/node_modules/@anthropic-ai/sdk node --test wine-cellar/tests/label.test.mjs`.
+
 ## Research: what existing apps do
 
 I looked at the main cellar apps as of late 2026 to decide what to build.
@@ -34,9 +36,9 @@ I looked at the main cellar apps as of late 2026 to decide what to build.
 
 | Seen in | Feature | In Cellarbook |
 |---|---|---|
-| Vivino, CellarTracker, newer AI apps | **Add by photographing the label** | **Add → Take photo.** Two readers. **Claude vision** (with your own API key) identifies producer, cuvée, vintage, grapes and region, and also suggests a producer- and vintage-specific drinking window and a typical value. **On-device OCR** (free, no key) reads the text and matches vintage, grape, appellation, region, country and bottle size against built-in vocabularies. You always review the details before saving. |
+| Vivino, CellarTracker, newer AI apps | **Add by photographing the label** | **Add → Take photo.** Two readers. **Claude vision** (with your own API key) identifies producer, cuvée, vintage, grapes and region, and also suggests a producer- and vintage-specific drinking window and a typical value. **On-device OCR** (free, no key; reads English, French, Italian, Spanish, German and Portuguese labels) reads the text and matches vintage, grape, appellation, region, country and bottle size against built-in vocabularies. You always review the details before saving. |
 | All | **Inventory**: quantity, size, location / bin, price, value, score, notes | **Cellar** view: search, filter by type, readiness and location, six sort orders, +/− bottle buttons, and a "show finished" option. |
-| CellarTracker, InVintory | **Drinking windows**, estimated or set by you | Every wine gets an estimate from about 60 style rules (Barolo, classified Bordeaux, Mosel Spätlese, Vouvray, NV Champagne…), adjusted for price tier and large formats. Type your own window or accept Claude's to override it. The detail view draws the window on a timeline with *peak* and *now* markers. |
+| CellarTracker, InVintory | **Drinking windows**, estimated or set by you | Every wine gets an estimate from about 145 style rules (Barolo, classified Bordeaux, Mosel Spätlese, Vouvray, NV Champagne…), adjusted for price tier and large formats. Type your own window or accept Claude's to override it. The detail view draws the window on a timeline with *peak* and *now* markers. |
 | CellarTracker (drink-up reminders), InVintory (entering prime) | **When to drink** | **Dashboard → Drink plan.** Each wine's remaining bottles are spread across what's left of its window. For example, 12 bottles with three years left works out to about one a quarter. The result is grouped into **Past window**, **This quarter**, **Next quarter**, **Following 6 months** and **Later**, with "open one" buttons. |
 | CellarTracker | **Readiness status** | Badges for *Hold*, *Nearly ready*, *Ready*, *At peak*, *Drink soon* and *Past window*. Each has an icon and a label, so the status isn't shown by colour alone. |
 | All | **Take bottles out**, with tasting notes | **Open** on any bottle logs *drank, gifted, sold* or *spoiled*, with date, 1–5 stars, occasion and notes. An Undo toast appears, and every history entry can be returned to the cellar. |
@@ -58,9 +60,18 @@ Each scan is one request to `claude-opus-5-5` (you can change the model in Setti
 - `effort: "low"`, since reading a label is a simple task;
 - server-side refusal fallbacks (`fallbacks: "default"`).
 
-A scan costs roughly a cent.
+A scan costs roughly a cent. If Claude can't be used (key rejected, no credit, rate limit, overloaded, network or server error, timeout), the app falls back to on-device reading and says why.
 
 Calling the API from a browser exposes the key to anyone with access to that browser. That's fine for a personal app on your own device, but don't deploy it with a shared key.
+
+## Security and your data
+
+- **Everything is escaped.** Wine names, notes, history entries and anything imported or read from a label are inserted into the page as text, never as HTML. Label photos are shown only if they are plain base64 JPEG/PNG/WebP/GIF data URLs.
+- **Imports are validated.** A JSON backup or CSV file is checked field by field (`js/sanitize.js`): types, number ranges, text length, dates, ids and photos. Records that can't be read are skipped and counted.
+- **Restoring is all-or-nothing.** A backup replaces the cellar in a single database transaction. If anything fails, your current data is left exactly as it was. Opening a bottle, undoing it and deleting a wine also update the bottle count and history together.
+- **Storage.** After your first save the app asks the browser to keep its data persistent. **Settings → Your data** shows how much space it uses. If storage is full, you get a clear message and nothing is half-saved.
+- **Content-Security-Policy.** `index.html` allows scripts only from this site, jsDelivr (the OCR engine and its language data) and esm.sh (the Anthropic SDK), and network requests only to this site, jsDelivr and `api.anthropic.com`.
+- **Exports.** CSV exports guard against spreadsheet formula injection. Your cellar, your history (History → Export CSV) and a full JSON backup can each be exported.
 
 ## Files
 
@@ -72,11 +83,17 @@ wine-cellar/
   js/windows.js         drinking-window estimates, readiness, quarterly drink plan (pure, tested)
   js/label.js           photo resize, on-device OCR, Claude vision, label-text parser
   js/charts.js          dependency-free SVG charts with tooltips + table views
-  js/csv.js             CSV import/export (CellarTracker/Vivino/InVintory column aliases)
-  js/db.js              IndexedDB storage
+  js/csv.js             CSV import/export (CellarTracker/Vivino/InVintory column aliases, encodings)
+  js/sanitize.js        validation for backups, CSV rows and label output
+  js/db.js              IndexedDB storage (atomic multi-store writes, persistence, usage)
   js/sample.js          sample cellar for trying the app
   sw.js, manifest.webmanifest, icons/   offline + install
-  tests/logic.test.mjs  unit tests (node --test)
+  tests/                unit tests (node --test):
+    windows.test.mjs, windows-tz.test.mjs   drinking windows, readiness, drink plan, time zones
+    label.test.mjs                          label-text parser, Claude request and error handling
+    csv.test.mjs                            CSV import/export
+    data-sanitize.test.mjs, data-db.test.mjs   validation and storage
+    logic.test.mjs                          windows and label parsing basics
 ```
 
 ## Research sources
