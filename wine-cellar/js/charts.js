@@ -194,3 +194,108 @@ export function dataTable(container, headers, rows) {
   container.innerHTML = `<table class="data-table"><thead><tr>${headers.map((h) => `<th scope="col">${esc(h)}</th>`).join('')}</tr></thead>
     <tbody>${rows.map((r) => `<tr>${r.map((c) => `<td>${cell(c)}</td>`).join('')}</tr>`).join('')}</tbody></table>`;
 }
+
+/**
+ * Line chart: up to 4 series on ONE shared y axis (never dual axes), each
+ * labelled directly at its last point (no legend). The first series can be
+ * drawn as an area. One hit column per x value: hover/tap/focus shows a
+ * tooltip listing every series; arrow keys move between points.
+ * data:   [{ label, tip?, values: { [seriesKey]: number } }]
+ *         (`tip` is HTML and must already be escaped by the caller)
+ * series: [{ key, label, cls, area? }]  (cls sets the colour in CSS)
+ */
+export function lineChart(container, data, {
+  series, height = 220, format = (v) => v.toLocaleString(), emptyText = 'Nothing to show yet.', name = 'Line chart',
+} = {}) {
+  container.innerHTML = '';
+  const val = (d, s) => { const v = Number(d.values?.[s.key]); return Number.isFinite(v) ? Math.max(0, v) : 0; };
+  const vals = data.flatMap((d) => series.map((s) => val(d, s)));
+  if (data.length < 2 || vals.every((v) => !v)) {
+    container.innerHTML = `<p class="empty-chart">${esc(emptyText)}</p>`;
+    return;
+  }
+  const width = Math.max(280, container.clientWidth || 600);
+  const max = niceMax(Math.max(...vals));
+  const labelW = (s) => String(s).length * 6.5 + 8;
+  // Right margin fits the direct labels (a short line stub + the series name).
+  const m = { top: 14, right: Math.max(...series.map((s) => labelW(s.label))) + 22, bottom: 28, left: Math.max(30, labelW(format(max)) + 6) };
+  const w = width - m.left - m.right;
+  const h = height - m.top - m.bottom;
+  const svg = el('svg', { viewBox: `0 0 ${width} ${height}`, width: '100%', height, role: 'group', class: 'chart chart-line', 'aria-label': `${name}. Use the arrow keys to read each point.` }, container);
+  const g = el('g', { transform: `translate(${m.left},${m.top})` }, svg);
+  const n = data.length;
+  const x = (i) => (i * w) / (n - 1);
+  const y = (v) => h - ((Number(v) || 0) / max) * h;
+
+  // Recessive grid, one money axis.
+  for (let i = 0; i <= 4; i++) {
+    const yy = h - (h * i) / 4;
+    el('line', { x1: 0, x2: w, y1: yy, y2: yy, class: i === 0 ? 'axis' : 'grid', 'aria-hidden': 'true' }, g);
+    el('text', { x: -8, y: yy + 4, class: 'tick', 'text-anchor': 'end', 'aria-hidden': 'true' }, g).textContent = format((max * i) / 4);
+  }
+  // X labels: first and last always, then every k-th that doesn't collide.
+  const chosen = [];
+  const fits = (i) => chosen.every((j) => Math.abs(x(i) - x(j)) >= (labelW(data[i].label) + labelW(data[j].label)) / 2);
+  for (const i of [0, n - 1]) if (fits(i)) chosen.push(i);
+  const every = Math.max(1, Math.ceil(n / Math.max(1, Math.floor(w / 48))));
+  for (let i = 0; i < n; i += every) if (!chosen.includes(i) && fits(i)) chosen.push(i);
+  for (const i of chosen) {
+    const anchor = i === 0 ? 'start' : i === n - 1 ? 'end' : 'middle';
+    el('text', { x: x(i), y: h + 18, class: 'tick', 'text-anchor': anchor, 'aria-hidden': 'true' }, g).textContent = data[i].label;
+  }
+
+  // Lines (and the optional area), then direct labels at the right edge,
+  // nudged apart so they never overlap. Label text stays in the text colour;
+  // the stub beside it carries the series style (colour and dash).
+  const ends = [];
+  for (const s of series) {
+    const pts = data.map((d, i) => `${x(i).toFixed(1)},${y(val(d, s)).toFixed(1)}`);
+    if (s.area) el('path', { d: `M0,${h} L${pts.join(' L')} L${w},${h} Z`, class: `area ${s.cls}`, 'aria-hidden': 'true' }, g);
+    el('path', { d: `M${pts.join(' L')}`, class: `line ${s.cls}`, 'aria-hidden': 'true' }, g);
+    ends.push({ s, y: y(val(data[n - 1], s)) });
+  }
+  ends.sort((a, b) => a.y - b.y);
+  for (let i = 1; i < ends.length; i++) if (ends[i].y - ends[i - 1].y < 14) ends[i].y = ends[i - 1].y + 14;
+  const overflow = ends.length ? ends[ends.length - 1].y - (h + 4) : 0;
+  if (overflow > 0) ends.forEach((e) => { e.y -= overflow; });
+  for (const e of ends) {
+    el('line', { x1: w + 6, x2: w + 18, y1: e.y, y2: e.y, class: `line line-stub ${e.s.cls}`, 'aria-hidden': 'true' }, g);
+    el('text', { x: w + 22, y: e.y + 4, class: 'line-label', 'aria-hidden': 'true' }, g).textContent = e.s.label;
+  }
+
+  // Hover guide + point marker, and one hit column per point.
+  const guide = el('line', { x1: 0, x2: 0, y1: 0, y2: h, class: 'guide', 'aria-hidden': 'true' }, g);
+  const dots = series.map((s) => el('circle', { r: 4, cx: 0, cy: 0, class: `dot ${s.cls}`, 'aria-hidden': 'true' }, g));
+  const band = w / (n - 1);
+  const hits = [];
+  data.forEach((d, i) => {
+    const html = d.tip || `<strong>${esc(d.label)}</strong>${series.map((s) => `<br>${esc(s.label)}: ${esc(format(val(d, s)))}`).join('')}`;
+    const hit = el('rect', { x: Math.max(0, x(i) - band / 2), y: 0, width: i === 0 || i === n - 1 ? band / 2 : band, height: h, class: 'hit', tabindex: i === n - 1 ? 0 : -1, role: 'img', 'aria-label': plain(html) }, g);
+    hits.push(hit);
+    const show = (evt) => {
+      guide.setAttribute('x1', x(i)); guide.setAttribute('x2', x(i)); guide.classList.add('on');
+      series.forEach((s, k) => { dots[k].setAttribute('cx', x(i)); dots[k].setAttribute('cy', y(val(d, s))); dots[k].classList.add('on'); });
+      showTip(evt, html);
+    };
+    const hide = () => { guide.classList.remove('on'); dots.forEach((c) => c.classList.remove('on')); hideTip(); };
+    const at = (touch) => {
+      const b = hit.getBoundingClientRect();
+      const top = Math.min(...series.map((s) => y(val(d, s))));
+      return { clientX: b.left + (i === 0 ? 0 : i === n - 1 ? b.width : b.width / 2), clientY: b.top + (top / h) * b.height, touch };
+    };
+    hit.addEventListener('pointermove', (e) => { if (e.pointerType === 'mouse') show(e); });
+    hit.addEventListener('pointerdown', (e) => { if (e.pointerType !== 'mouse') show(at(true)); });
+    hit.addEventListener('pointerleave', (e) => { if (e.pointerType === 'mouse') hide(); });
+    hit.addEventListener('focus', () => show(at(false)));
+    hit.addEventListener('blur', hide);
+    hit.addEventListener('keydown', (e) => {
+      const to = { ArrowRight: i + 1, ArrowLeft: i - 1, Home: 0, End: n - 1 }[e.key];
+      if (e.key === 'Escape') { hide(); return; }
+      if (to === undefined || to < 0 || to >= n) return;
+      e.preventDefault();
+      hit.tabIndex = -1;
+      hits[to].tabIndex = 0;
+      hits[to].focus();
+    });
+  });
+}
