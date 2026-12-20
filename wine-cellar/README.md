@@ -44,10 +44,13 @@ I looked at the main cellar apps as of late 2026 to decide what to build.
 | All | **Take bottles out**, with tasting notes | **Open** on any bottle logs *drank, gifted, sold* or *spoiled*, with date, 1–5 stars, occasion and notes. An Undo toast appears, and every history entry can be returned to the cellar. |
 | InVintory | **Analytics** | KPI tiles (bottles, estimated value, ready-to-drink share, opened this year with average rating). A *cellar mix* chart by type. A *when windows close* chart by year. *Bottles opened* over the last 12 months. Every chart has a table view. |
 | VinoCell | **Food pairing** | **What to open tonight.** Pick a dish (steak, fish, pasta, spicy, cheese…) and it suggests ready bottles that match, the most urgent first. |
+| InVintory (VinLocate), VinoCell | **Cellar map**: where each bottle is | **Cellar → Map.** Draw your racks, fridges, shelves and boxes as grids. New bottles are placed automatically (next to bottles of the same wine, or in a unit named like their location), opening one frees its slot, and Undo puts it back. **Find in map** on any wine highlights its bottles. "Create units from my locations" turns the locations you've typed into units in one step. Every slot is a labelled button, with arrow-key navigation. |
+| CellarTracker, InVintory | **Reminders** | **Drink plan → Add to calendar** downloads an `.ics` file of the plan for your phone's calendar: one reminder a quarter listing what to open, or one per bottle (Settings → Display). Apple Calendar and Outlook update reminders you imported before; Google Calendar's import adds them again. |
+| InVintory | **Value over time** | **Dashboard → Value over time.** Your cellar's value and what you paid, by month, for the last 24 months. Earlier months are estimated from purchase dates and your history; from now on a snapshot is recorded each month. Has a table view. |
 | InVintory, VinoCell | **Import / export** | CSV import understands CellarTracker-style columns (`BeginConsume`, `EndConsume`, vintage `1001` = NV, and so on), Vivino and InVintory exports, and plain spreadsheets. Also CSV export and full JSON backup and restore. |
 | Native apps | **Mobile, offline** | A responsive layout with a bottom tab bar on phones, camera capture, and an installable PWA that works offline. Light and dark themes. |
 
-Not included yet: shared or multi-user cellars, a 3D rack map, a community tasting-note database, barcode lookup, and push notifications. The dashboard covers what notifications would.
+Not included yet: shared or multi-user cellars, a 3D rack view (the map is a flat grid), moving a single bottle to a chosen slot, a community tasting-note database, barcode lookup, and push notifications. The dashboard and calendar reminders cover what notifications would.
 
 ## Label reading with Claude
 
@@ -68,7 +71,9 @@ Calling the API from a browser exposes the key to anyone with access to that bro
 
 - **Everything is escaped.** Wine names, notes, history entries and anything imported or read from a label are inserted into the page as text, never as HTML. Label photos are shown only if they are plain base64 JPEG/PNG/WebP/GIF data URLs.
 - **Imports are validated.** A JSON backup or CSV file is checked field by field (`js/sanitize.js`): types, number ranges, text length, dates, ids and photos. Records that can't be read are skipped and counted.
-- **Restoring is all-or-nothing.** A backup replaces the cellar in a single database transaction. If anything fails, your current data is left exactly as it was. Opening a bottle, undoing it and deleting a wine also update the bottle count and history together.
+- **Restoring is all-or-nothing.** A backup replaces the cellar in a single database transaction. If anything fails, your current data is left exactly as it was (storage units and value history, which are saved alongside, are put back). Opening a bottle, undoing it and deleting a wine also update the bottle count and history together.
+- **Backups are complete.** A JSON backup holds your wines, history, storage units, each bottle's slot and the monthly value history. Slots are checked against the units on restore, so none points at a missing unit or is claimed twice.
+- **Several tabs.** Each change is announced to the app's other open tabs, which reload. Changes re-read the stored wine first, so an out-of-date tab can't overwrite a newer change.
 - **Storage.** After your first save the app asks the browser to keep its data persistent. **Settings → Your data** shows how much space it uses. If storage is full, you get a clear message and nothing is half-saved.
 - **Content-Security-Policy.** `index.html` allows scripts only from this site, jsDelivr (the OCR engine and its language data) and esm.sh (the Anthropic SDK), and network requests only to this site, jsDelivr and `api.anthropic.com`.
 - **Exports.** CSV exports guard against spreadsheet formula injection. Your cellar, your history (History → Export CSV) and a full JSON backup can each be exported.
@@ -79,12 +84,17 @@ Calling the API from a browser exposes the key to anyone with access to that bro
 wine-cellar/
   index.html            app shell (5 views + dialogs)
   css/styles.css        theme, light/dark, layout
+  css/features.css      List/Map toggle, calendar button, value chart
+  css/racks.css         storage map and unit editor
   js/app.js             UI, routing, dashboard, cellar, history, settings
   js/windows.js         drinking-window estimates, readiness, quarterly drink plan (pure, tested)
   js/label.js           photo resize, on-device OCR, Claude vision, label-text parser
-  js/charts.js          dependency-free SVG charts with tooltips + table views
+  js/charts.js          dependency-free SVG charts (bar, line, proportion) with tooltips + table views
+  js/racks.js           storage map: units, slots, auto-placement, grid renderer, editor (pure helpers tested)
+  js/ics.js             drink plan → iCalendar reminders (pure, tested)
+  js/valuehistory.js    cellar value by month, snapshots, stats (pure, tested)
   js/csv.js             CSV import/export (CellarTracker/Vivino/InVintory column aliases, encodings)
-  js/sanitize.js        validation for backups, CSV rows and label output
+  js/sanitize.js        validation for backups, CSV rows and label output (uses racks.js, valuehistory.js)
   js/db.js              IndexedDB storage (atomic multi-store writes, persistence, usage)
   js/sample.js          sample cellar for trying the app
   sw.js, manifest.webmanifest, icons/   offline + install
@@ -93,6 +103,9 @@ wine-cellar/
     label.test.mjs                          label-text parser, Claude request and error handling
     csv.test.mjs                            CSV import/export
     data-sanitize.test.mjs, data-db.test.mjs   validation and storage
+    data-integration.test.mjs               backups with units, slots and value history; quantity cap
+    racks.test.mjs, ics.test.mjs, valuehistory.test.mjs   storage map, calendar export, value history
+    e2e/                                    browser end-to-end suite (run.sh; Playwright)
     logic.test.mjs                          windows and label parsing basics
 ```
 
