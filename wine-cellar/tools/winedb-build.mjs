@@ -61,10 +61,16 @@ export function dedupe(items) {
     const prev = byIdent.get(k);
     if (!prev) { byIdent.set(k, it); continue; }
     const keepNew = CONF_RANK[it.e.conf] > CONF_RANK[prev.e.conf];
-    const [keep, drop] = keepNew ? [it, prev] : [prev, it];
+    let [keep, drop] = keepNew ? [it, prev] : [prev, it]; // eslint-disable-line prefer-const
     drops.push(`${drop.where} ${drop.e.id} (${drop.e.conf}) duplicates ${keep.where} ${keep.e.id} (${keep.e.conf}): dropped`);
+    // The dropped entry's aliases still help matching.
+    if (drop.e.aliases) {
+      const merged = [...(keep.e.aliases || []), ...drop.e.aliases].filter((a, i, all) => all.indexOf(a) === i).slice(0, 12);
+      keep = { ...keep, e: { ...keep.e, aliases: merged } };
+    }
     byIdent.set(k, keep);
   }
+  const pos = new Map(items.map((it, i) => [it.where, i]));
   const kept = [...byIdent.values()].sort((a, b) => order(a) - order(b));
   const ids = new Set();
   const idRenames = [];
@@ -91,7 +97,7 @@ export function dedupe(items) {
     return out;
   });
   return { entries, drops, aliasDrops, idRenames };
-  function order(it) { return items.indexOf(it); }
+  function order(it) { return pos.get(it.where); }
 }
 
 /** Interned string table, most frequent first (smaller numbers in the rows). */
@@ -128,7 +134,9 @@ export function encode(entries, built = new Date().toISOString().slice(0, 10)) {
       e.peak || 0,
       e.aliases && e.aliases.length ? e.aliases : 0,
     ];
-    while (r.length > 6 && (r[r.length - 1] === 0 || r[r.length - 1] === -1)) r.pop();
+    // Leave out trailing empty values: -1 for the appellation, 0 for the lists.
+    while (r.length > 9 && r[r.length - 1] === 0) r.pop();
+    if (r.length === 9 && r[8] === -1) r.pop();
     return r;
   });
   return {

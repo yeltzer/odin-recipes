@@ -124,18 +124,28 @@ const BOILERPLATE = words('grand vin mis en bouteille au chateau domaine proprie
   + 'product produce produced producer of by bottled imported importer contains sulfites sulphites '
   + 'alc vol ml cl l lt ltr liter litre litres liters bottle bouteille flasche botella '
   + 'france italy spain usa australia germany portugal argentina chile austria nz new zealand south africa '
-  + 'vintage annata anada millesime jahrgang year wine vin vino wein estate');
+  + 'vintage annata anada millesime jahrgang year wine vin vino wein estate port porto sherry madeira');
 
 // Grape words: ignored in name matching unless the wine is named by its grapes.
-const GRAPES = words('cabernet sauvignon merlot shiraz syrah pinot noir grigio gris blanc meunier chardonnay '
+const GRAPES = words('cabernet sauvignon merlot shiraz syrah pinot chardonnay '
   + 'riesling chenin semillon viognier marsanne roussanne grenache garnacha tempranillo nebbiolo sangiovese '
   + 'barbera dolcetto malbec carmenere zinfandel primitivo gamay mourvedre monastrell mataro petit verdot '
-  + 'franc gewurztraminer gruner veltliner albarino alvarinho verdejo torrontes muscat moscato '
-  + 'touriga nacional tinta roriz aglianico corvina glera trebbiano vermentino fiano greco furmint '
-  + 'pinotage cinsault carignan carinena mencia graciano petite sirah durif tannat blaufrankisch zweigelt '
-  + 'sylvaner silvaner muller thurgau assyrtiko xinomavro nero avola montepulciano lambrusco '
+  + 'gewurztraminer gruner veltliner albarino alvarinho verdejo torrontes muscat moscato '
+  + 'touriga tinta aglianico corvina glera trebbiano vermentino fiano greco furmint '
+  + 'pinotage cinsault carignan carinena mencia graciano petite durif tannat blaufrankisch zweigelt '
+  + 'sylvaner silvaner muller assyrtiko xinomavro nero montepulciano lambrusco '
   + 'cortese arneis garganega verdicchio picpoul colombard macabeo xarello parellada '
-  + 'palomino pedro ximenez sercial verdelho bual malmsey cab sauv chard');
+  + 'palomino pedro sercial verdelho bual malmsey cab sauv chard');
+
+// Second words of grape names ("Sauvignon Blanc", "Pinot Noir"): grape words only after a grape.
+const GRAPE_SECOND = words('blanc noir gris grigio franc meunier verdot sirah nacional roriz thurgau ximenez avola bianco');
+
+/** Which words of a wine name are grape names. "Pavillon Blanc" has none; "Sauvignon Blanc" is all grape. */
+function grapeFlags(toks) {
+  const g = toks.map((t) => GRAPES.has(t));
+  for (let k = 1; k < toks.length; k++) if (!g[k] && GRAPE_SECOND.has(toks[k]) && g[k - 1]) g[k] = true;
+  return g;
+}
 
 // Place words always treated as places (the data adds its regions and appellations at load).
 const PLACES = ('france italy spain usa america australia germany portugal argentina chile austria '
@@ -389,10 +399,10 @@ function makeIndex(src, meta) {
     const key = toks.join(' ');
     let wi = byKey.get(key);
     if (!wi) {
-      let hasGrape = false;
-      let allGrape = toks.length > 0;
-      for (const t of toks) { if (GRAPES.has(t)) hasGrape = true; else allGrape = false; }
-      wi = { toks, key, hasGrape, soft: hasGrape && !allGrape ? toks.map((t) => GRAPES.has(t)) : null, count: 0, distinctive: undefined };
+      const g = grapeFlags(toks);
+      const hasGrape = g.some(Boolean);
+      const allGrape = toks.length > 0 && g.every(Boolean);
+      wi = { toks, key, hasGrape, soft: hasGrape && !allGrape ? g : null, count: 0, distinctive: undefined };
       byKey.set(key, wi);
     }
     return wi;
@@ -620,9 +630,12 @@ function makeQuery(fields) {
   push(fields.varietal);
   const places = new Set();
   for (const s of [fields.region, fields.appellation]) for (const t of tokens(s)) if (!STOP.has(t)) places.add(t);
+  const content = [];
+  for (let k = 0; k < ident; k++) if (!STOP.has(q[k])) content.push(k);
   return {
     q,
     ident,
+    content,
     places,
     country: fields.country ? countryKey(fields.country) : '',
     type: queryType(fields.type),
@@ -719,10 +732,11 @@ function producerScore(i, query, x, db, used, fuzzy) {
     // order ("Château Margaux", "Ch. Margaux"), or that name alone as the producer.
     if (!p.prefixed && query.prodCore !== p.key) return 0;
     const need = p.prefixed ? p.all : p.core;
-    for (let s = 0; s + need.length <= lim; s++) {
+    const pos = query.content; // identity word positions without articles
+    for (let s = 0; s + need.length <= pos.length; s++) {
       let ok = true;
-      for (let k = 0; k < need.length && ok; k++) ok = !used[s + k] && simOf(x, query.q[s + k], need[k]) > 0;
-      if (ok) { for (let k = 0; k < need.length; k++) used[s + k] = 1; return 1; }
+      for (let k = 0; k < need.length && ok; k++) ok = !used[pos[s + k]] && simOf(x, query.q[pos[s + k]], need[k]) > 0;
+      if (ok) { for (let k = 0; k < need.length; k++) used[pos[s + k]] = 1; return 1; }
     }
     return 0;
   }
@@ -764,8 +778,15 @@ function leftoverPenalty(i, query, db, used, reasons) {
     const t = query.q[k];
     if (STOP.has(t) || BOILERPLATE.has(t) || PRODUCER_WORDS.has(t) || isYear(t) || isSizeOrAlc(t) || c.places.has(t)) continue;
     if (p.core.includes(t) || own.includes(t)) continue; // repeated
-    if (sib && sib.has(t)) { pen += 0.25; reasons.push(`"${t}" names another wine of this producer −0.25`); continue; }
-    if (GRAPES.has(t) || GENERIC.has(t) || db.places.has(t)) { pen += 0.02; continue; }
+    const weak = GRAPES.has(t) || GENERIC.has(t) || db.places.has(t);
+    if (sib && sib.has(t)) {
+      // A word of another of this producer's wines: probably that wine.
+      const cost = weak ? 0.1 : 0.35;
+      pen += cost;
+      reasons.push(`"${t}" names another wine of this producer −${cost}`);
+      continue;
+    }
+    if (weak) { pen += 0.02; continue; }
     if (t.length <= 2) { pen += 0.01; continue; }
     sig += 0.06;
   }
@@ -789,7 +810,7 @@ function scoreEntry(i, query, x, db) {
   }
 
   const qlen = query.q.length;
-  let best = null;
+  const paths = [];
   // Path 1: producer + wine name.
   {
     const used = new Uint8Array(qlen);
@@ -799,17 +820,16 @@ function scoreEntry(i, query, x, db) {
     if (P > 0) {
       // Grape words of a wine name may come from the varietal field too.
       const r = cover(w.toks, w.soft, query, x, used, w.hasGrape ? qlen : query.ident, db.idf, fuzzy);
-      if (r.cov >= 0.75) {
-        best = {
-          base: 0.5 * P + 0.5 * r.cov - 0.03 * r.softMissing, used, fuzzy, P,
-          why: `producer ${P < 1 ? `partly (${P.toFixed(2)})` : 'matched'}${w.toks.length ? `; wine ${r.cov < 1 ? `partly (${r.cov.toFixed(2)})` : 'matched'}` : ' (its only or main wine)'}`,
-        };
-      } else best = { base: 0, used, fuzzy, P, why: '' };
+      paths.push({
+        base: 0.5 * P + 0.5 * r.cov - 0.03 * r.softMissing, used, fuzzy, P,
+        partial: r.cov < 0.75, // too little of the wine name: never a match, only a pick-list order
+        why: `producer ${P < 1 ? `partly (${P.toFixed(2)})` : 'matched'}${w.toks.length ? `; wine ${r.cov < 1 ? `partly (${r.cov.toFixed(2)})` : 'matched'}` : ' (its only or main wine)'}`,
+      });
     } else if (db.distinctive(w)) {
       // A wine name that identifies one entry on its own ("Grange").
       const r = cover(w.toks, null, query, x, used, query.ident, db.idf, fuzzy);
       if (r.cov > 0.999 || (r.cov >= 0.85 && w.toks.length > 1)) {
-        best = { base: 0.78 * r.cov, used, fuzzy, P: 0, why: 'distinctive wine name matched without the producer' };
+        paths.push({ base: 0.78 * r.cov, used, fuzzy, P: 0, why: 'distinctive wine name matched without the producer' });
       }
     }
   }
@@ -818,14 +838,20 @@ function scoreEntry(i, query, x, db) {
     const used = new Uint8Array(qlen);
     const fuzzy = [];
     const r = cover(al, null, query, x, used, query.ident, db.idf, fuzzy);
-    if (r.cov < 0.85) continue;
-    if (!best || r.cov > best.base + 1e-9) best = { base: r.cov, used, fuzzy, P: best ? best.P : 0, why: 'alias matched' };
+    if (r.cov >= 0.85) paths.push({ base: r.cov, used, fuzzy, P: paths.length ? paths[0].P : 0, why: 'alias matched' });
   }
-  if (!best) return null;
-  if (best.base <= 0) return { score: 0, reasons: [], producerScore: best.P };
+  if (!paths.length) return null;
+  let best = null;
+  for (const pth of paths) {
+    const why = [];
+    pth.value = pth.base - leftoverPenalty(i, query, db, pth.used, why);
+    pth.notes = why;
+    if (!best || (best.partial && !pth.partial) || (!!best.partial === !!pth.partial && pth.value > best.value)) best = pth;
+  }
   reasons.unshift(best.why);
   if (best.fuzzy.length) reasons.push(`read through OCR noise: ${best.fuzzy.join(', ')}`);
-  adj -= leftoverPenalty(i, query, db, best.used, reasons);
+  reasons.push(...best.notes);
+  adj += best.value - best.base;
 
   const c = db.ctx[i];
   if (query.country) {
@@ -839,7 +865,8 @@ function scoreEntry(i, query, x, db) {
   }
   const vint = Number(query.vintage);
   if (db.nv[i] && Number.isInteger(vint) && vint > 1800) adj -= 0.02;
-  return { score: Math.max(0, Math.min(1, best.base + adj)), reasons, producerScore: best.P };
+  const value = Math.max(0, Math.min(1, best.base + adj));
+  return { score: best.partial ? 0 : value, rank: value, reasons, producerScore: best.P };
 }
 
 /** Candidate entry ids: every entry sharing an exact or fuzzy identity word with the query. */
@@ -893,7 +920,7 @@ export function matchWine(fields, db) {
   let key = null;
   let best = -1;
   for (const s of scored) {
-    if (s.producerScore >= PRODUCER_NAMED && s.score > best) { best = s.score; key = db.P[s.i].key; }
+    if (s.producerScore >= PRODUCER_NAMED && s.rank > best) { best = s.rank; key = db.P[s.i].key; }
   }
   if (key == null) {
     // Every wine of the producer may have been ruled out (type, name): check the producer alone.
@@ -903,9 +930,9 @@ export function matchWine(fields, db) {
   }
   if (key == null) return null;
   const ids = db.groups.get(key);
-  const scoreOf = new Map(scored.map((s) => [s.i, s.score]));
-  let list = ids.filter((i) => !typeRejects(query.type, TYPES[db.type[i]]));
-  if (!list.length) list = ids.slice();
+  const scoreOf = new Map(scored.map((s) => [s.i, s.rank]));
+  const list = ids.filter((i) => !typeRejects(query.type, TYPES[db.type[i]]));
+  if (!list.length) return null; // every wine of the producer contradicts the type
   list.sort((a, b) => (scoreOf.get(b) || 0) - (scoreOf.get(a) || 0) || db.tier[a] - db.tier[b]
     || db.entry(a).wine.localeCompare(db.entry(b).wine));
   const producer = db.entry(ids[0]).producer;
@@ -913,7 +940,7 @@ export function matchWine(fields, db) {
     producerOnly: true,
     producer,
     candidates: list.map((i) => db.entry(i)),
-    score: round(Math.max(0, best)),
+    score: round(Math.min(Math.max(0, best), MATCH_THRESHOLD - 0.001)),
     reasons: [`producer ${producer} matched; which of its ${ids.length} wine${ids.length === 1 ? '' : 's'} is unclear`],
   };
 }
