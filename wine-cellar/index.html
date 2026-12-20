@@ -104,6 +104,14 @@
           <label class="search"><span class="sr-only">Search</span>
             <input id="f-search" type="search" placeholder="Search producer, wine, grape, region…" autocomplete="off" />
           </label>
+          <select id="f-sort" aria-label="Sort">
+            <option value="urgency">Sort: open soonest</option>
+            <option value="drinkBy">Sort: window closes</option>
+            <option value="producer">Sort: producer A–Z</option>
+            <option value="vintage">Sort: vintage (oldest)</option>
+            <option value="value">Sort: value (highest)</option>
+            <option value="added">Sort: recently added</option>
+          </select>
           <select id="f-type" aria-label="Type"><option value="">All types</option></select>
           <select id="f-ready" aria-label="Readiness">
             <option value="">Any readiness</option>
@@ -116,14 +124,6 @@
             <option value="too-young">Hold</option>
           </select>
           <select id="f-loc" aria-label="Location"><option value="">All locations</option></select>
-          <select id="f-sort" aria-label="Sort">
-            <option value="urgency">Sort: open soonest</option>
-            <option value="drinkBy">Sort: window closes</option>
-            <option value="producer">Sort: producer A–Z</option>
-            <option value="vintage">Sort: vintage (oldest)</option>
-            <option value="value">Sort: value (highest)</option>
-            <option value="added">Sort: recently added</option>
-          </select>
           <label class="check"><input type="checkbox" id="f-group" /> Group by location</label>
           <label class="check"><input type="checkbox" id="f-gone" /> Show finished</label>
         </div>
@@ -167,6 +167,7 @@
             <p class="eyebrow" id="history-count"></p>
             <h1 id="history-title">Tasting history</h1>
           </div>
+          <button class="btn" id="export-history" type="button" hidden>Export CSV</button>
         </div>
         <div class="kpis" id="history-kpis"></div>
         <ul class="history-list" id="history-list"></ul>
@@ -210,13 +211,15 @@
 
         <section class="panel">
           <h2>Your data</h2>
-          <p class="muted small">Everything is stored in this browser. Export a backup regularly. CSV import accepts files exported from CellarTracker, Vivino, InVintory or a spreadsheet.</p>
+          <p class="muted small">Everything is stored in this browser. Export a backup regularly. CSV import accepts files exported from CellarTracker, Vivino, InVintory or a spreadsheet. Imported files are checked field by field, and restoring a backup replaces your cellar in one step: if anything goes wrong, your current data is left as it was.</p>
           <div class="btn-row">
             <button class="btn" id="export-csv" type="button">Export CSV</button>
+            <button class="btn" id="export-history-csv" type="button">Export history CSV</button>
             <label class="btn">Import CSV<input type="file" accept=".csv,.tsv,.txt,text/csv" id="import-csv" hidden /></label>
             <button class="btn" id="export-json" type="button">Full backup (JSON)</button>
             <label class="btn">Restore backup<input type="file" accept=".json,application/json" id="import-json" hidden /></label>
           </div>
+          <p class="muted small" id="storage-usage" hidden></p>
           <div class="btn-row">
             <button class="btn btn-ghost" id="load-sample" type="button">Load sample cellar</button>
             <button class="btn btn-danger" id="clear-all" type="button">Erase all data</button>
