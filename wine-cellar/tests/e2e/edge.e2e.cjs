@@ -189,7 +189,7 @@ async function addHuge(page, qty) {
   await page.locator('#add-form-host button[type=submit]').click();
   await page.waitForFunction(() => !document.getElementById('view-cellar').hidden, null, { timeout: 15000 });
 }
-test('a large bottle count renders fast (cost must not scale with bottles)', { todo: 'BUG: per-bottle scheduling (windows.js scheduleBottles/buildPlan; app.js sort comparator)' }, async () => {
+test('a large bottle count renders fast (cost must not scale with bottles)', async () => {
   await h.withApp({ timeout: 20000 }, async ({ page }) => {
     await addHuge(page, 3000000);
     const t0 = Date.now();
@@ -199,9 +199,8 @@ test('a large bottle count renders fast (cost must not scale with bottles)', { t
     assert.ok(ms < 1000, `dashboard with one 3,000,000-bottle wine took ${ms}ms`);
   });
 });
-// Slow (≈1 min while the tab dies), so it only runs with E2E_SLOW=1.
+// Regression for the out-of-memory crash (windows.js now caps bottles per wine).
 test('an enormous quantity (1e9) does not crash the app',
-  process.env.E2E_SLOW ? { todo: 'BUG: tab crashes (out of memory)' } : { skip: 'slow crash repro; set E2E_SLOW=1 (BUG: tab crashes)' },
   async () => {
     await h.withApp({ timeout: 20000 }, async ({ page }) => {
       await addHuge(page, 1000000000);

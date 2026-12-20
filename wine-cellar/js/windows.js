@@ -343,9 +343,13 @@ function acquiredYear(w, today) {
 }
 
 /** Whole bottles in stock: "3" → 3, 2.7 → 2, -1/""/junk → 0. */
+/** Upper bound on bottles of one wine. Larger values are treated as this many,
+ * so a typo like 1,000,000,000 can't make the plan allocate a date per bottle. */
+export const MAX_BOTTLES = 99999;
+
 export function bottleCount(w) {
   const n = Math.floor(Number(w && w.quantity));
-  return Number.isFinite(n) && n > 0 ? n : 0;
+  return Number.isFinite(n) && n > 0 ? Math.min(n, MAX_BOTTLES) : 0;
 }
 
 // ---------- Estimation ----------
@@ -549,8 +553,8 @@ function openedThisQuarter(consumed, today) {
   return map;
 }
 
-function scheduleWith(w, today, opened) {
-  const n = bottleCount(w);
+function scheduleWith(w, today, opened, limit = Infinity) {
+  const n = Math.min(bottleCount(w), limit);
   if (!n) return [];
   const win = effectiveWindow(w, today);
   if (isPast(win, today)) return Array.from({ length: n }, () => new Date(today)); // overdue: all now
@@ -558,14 +562,14 @@ function scheduleWith(w, today, opened) {
   // quarter (or the window's opening, if later). Bottles already opened this
   // quarter are added back and then dropped from the front of the schedule, so
   // opening this quarter's bottle clears it rather than pulling the next one in.
-  const total = n + opened;
+  const total = bottleCount(w) + opened;
   const winStart = new Date(win.from, 0, 1);
   const winEnd = windowEndExclusive(win.to);
   const qStart = quarterStart(quarterOf(today));
   const start = winStart > qStart ? winStart : qStart;
   const step = (winEnd - start) / total;
   const out = [];
-  for (let k = opened; k < total; k++) {
+  for (let k = opened; k < opened + n; k++) {
     const d = new Date(start.getTime() + step * (k + 0.5));
     out.push(d < today ? new Date(today) : d);
   }
@@ -637,7 +641,10 @@ export function buildPlan(wines, today = new Date(), opts = {}) {
 
 /** Next suggested opening date for a single wine (first scheduled bottle). */
 export function nextOpenDate(w, today = new Date(), opts = {}) {
-  const d = scheduleBottles(w, today, opts);
+  // Only the first date is needed: don't build the whole schedule (this runs
+  // inside sort comparators).
+  const opened = openedThisQuarter(opts.consumed, today).get(w.id) || 0;
+  const d = scheduleWith(w, today, opened, 1);
   return d.length ? d[0] : null;
 }
 
