@@ -506,8 +506,11 @@ main { max-width: 1080px; margin: 0 auto; padding: 2rem clamp(1rem, 4vw, 2.5rem)
 button.win-src { cursor: pointer; font-family: inherit; }
 button.win-src:hover { background: var(--surface-2); }
 /* Compact marker for cellar list rows ("est."). */
-.win-est { font-size: 0.75rem; color: var(--text-2); font-style: italic; margin-left: 0.25rem; white-space: nowrap; }
+.win-est { color: var(--text-2); font-style: italic; white-space: nowrap; }
 
+.lookup-row { display: flex; flex-wrap: wrap; align-items: center; gap: 0.35rem 0.75rem; margin: 0.6rem 0 0; }
+.lookup-row small { font-size: 0.8125rem; }
+.window-field .win-prov { margin-top: 0.5rem; }
 .win-prov { display: flex; flex-wrap: wrap; align-items: center; gap: 0.4rem 0.6rem; margin: 0.35rem 0 0; }
 .win-prov .muted { font-size: 0.8125rem; }
 .win-sources { margin: 0.5rem 0 0; font-size: 0.875rem; }

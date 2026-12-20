@@ -167,3 +167,38 @@ test('__proto__ keys from JSON.parse are dropped, not merged', () => {
   assert.equal(w.polluted, undefined);
   assert.equal({}.polluted, undefined);
 });
+
+test('window provenance fields: source enum, app name, web sources and check date', () => {
+  const src = {
+    id: 'w1', producer: 'Montrose', drinkFrom: 2025, drinkBy: 2060, windowSource: 'web', windowCheckedAt: '2026-12-20T10:00:00Z',
+    windowImportedFrom: `CellarTracker${'x'.repeat(60)}`,
+    windowSources: [
+      { title: 'Review', url: 'https://example.com/a', publisher: 'Critic' },
+      { title: 'XSS', url: 'javascript:alert(1)', publisher: 'x' },
+      { title: 'Data', url: 'data:text/html,<b>x</b>' },
+      { title: 'Long', url: `https://example.com/${'a'.repeat(600)}` },
+      { title: 'Space', url: 'https://exa mple.com/' },
+      { title: 'T'.repeat(300), url: 'http://shop.example.org/x?y=1', publisher: 'P'.repeat(200) },
+      'junk', null, [1],
+      ...Array.from({ length: 15 }, (_, i) => ({ title: `n${i}`, url: `https://e.com/${i}` })),
+    ],
+  };
+  const w = sanitizeWine(src, { now: '2026-12-20T00:00:00.000Z' });
+  assert.equal(w.windowSource, 'web');
+  assert.equal(w.windowCheckedAt, '2026-12-20');
+  assert.equal(w.windowImportedFrom.length, 40);
+  assert.equal(w.windowSources.length, 10);
+  assert.deepEqual(w.windowSources.slice(0, 2).map((s) => s.url), ['https://example.com/a', 'http://shop.example.org/x?y=1']);
+  assert.equal(w.windowSources[1].title.length, 200);
+  assert.equal(w.windowSources[1].publisher.length, 80);
+  for (const s of w.windowSources) assert.deepEqual(Object.keys(s).sort(), ['publisher', 'title', 'url']);
+  for (const v of ['import', 'claude', 'manual', '']) assert.equal(sanitizeWine({ ...src, windowSource: v }).windowSource, v);
+  assert.equal(sanitizeWine({ ...src, windowSource: 'rules' }).windowSource, '');
+  assert.equal(sanitizeWine({ ...src, windowCheckedAt: 'yesterday' }).windowCheckedAt, '');
+  assert.deepEqual(sanitizeWine({ ...src, windowSources: 'nope' }).windowSources, []);
+  // Round trip: a sanitised record sanitises to itself.
+  assert.deepEqual(sanitizeWine(w, { now: '2026-12-20T00:00:00.000Z' }), w);
+  // A backup round-trips them.
+  const backup = sanitizeBackup({ app: 'cellarbook', version: 1, wines: [w], consumed: [] });
+  assert.deepEqual(backup.wines[0], w);
+});

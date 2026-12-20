@@ -7,7 +7,7 @@
 // Bump VERSION whenever SHELL changes. Only caches with our own prefix are
 // ever deleted: on a shared origin (e.g. GitHub Pages) other apps' caches live
 // next to ours.
-const VERSION = 'v3';
+const VERSION = 'v4';
 const PREFIX = 'cellarbook-';
 const SHELL_CACHE = `${PREFIX}shell-${VERSION}`;
 const RUNTIME_CACHE = `${PREFIX}runtime-${VERSION}`;
@@ -15,7 +15,7 @@ const SHELL = [
   './', './index.html', './css/styles.css', './manifest.webmanifest',
   './icons/icon.svg', './icons/icon-192.png', './icons/icon-512.png',
   './js/app.js', './js/db.js', './js/windows.js', './js/label.js', './js/charts.js', './js/csv.js', './js/sample.js',
-  './js/sanitize.js', './js/racks.js', './js/ics.js', './js/valuehistory.js', './css/racks.css', './css/features.css',
+  './js/sanitize.js', './js/racks.js', './js/ics.js', './js/valuehistory.js', './js/lookup.js', './css/racks.css', './css/features.css',
 ];
 const FONT_HOSTS = ['fonts.googleapis.com', 'fonts.gstatic.com'];
 const NAV_TIMEOUT_MS = 4000;

@@ -469,6 +469,15 @@ export async function lookupWindow(wine, {
   const timer = setTimeout(() => { timedOut = true; ctrl.abort(); }, timeoutMs);
   const onAbort = () => ctrl.abort();
   signal?.addEventListener('abort', onAbort, { once: true });
+  if (signal?.aborted) ctrl.abort(); // cancelled while the SDK was loading
+
+  // Settles as soon as the lookup is cancelled or times out, even if the
+  // transport hasn't noticed the abort yet (or the SDK is between retries).
+  const aborted = new Promise((_, reject) => {
+    const fail = () => reject(Object.assign(new Error('Request was aborted.'), { name: 'AbortError' }));
+    if (ctrl.signal.aborted) fail(); else ctrl.signal.addEventListener('abort', fail, { once: true });
+  });
+  aborted.catch(() => {});
 
   const messages = [{ role: 'user', content: buildLookupPrompt(wine, today) }];
   const responses = [];
@@ -487,7 +496,7 @@ export async function lookupWindow(wine, {
         messages: [...messages],
         ...(container ? { container } : {}),
       };
-      const res = await client.beta.messages.create(params, { signal: ctrl.signal });
+      const res = await Promise.race([client.beta.messages.create(params, { signal: ctrl.signal }), aborted]);
       responses.push(res);
       if (res?.container?.id) container = res.container.id;
       try {
