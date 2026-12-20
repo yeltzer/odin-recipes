@@ -22,6 +22,11 @@ const $$ = (s, root = document) => [...root.querySelectorAll(s)];
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const today = () => new Date();
 const money = (n) => (n || n === 0 ? `${state.settings.currency}${Math.round(n).toLocaleString()}` : '—');
+/** Compact money for tiles: $1,234,567 → $1.2M (the full figure goes in a tooltip). */
+const moneyShort = (n) => (Math.abs(n) >= 1e6
+  ? `${state.settings.currency}${n.toLocaleString(undefined, { notation: 'compact', maximumFractionDigits: 1 })}`
+  : money(n));
+const plural = (n, one, many = `${one}s`) => `${Number(n).toLocaleString()} ${n === 1 ? one : many}`;
 const fmtDate = (d) => new Date(d).toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' });
 const isoDay = (d = new Date()) => new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
 
@@ -55,13 +60,21 @@ async function init() {
   setupAdd();
   setupSettings();
   setupDrinkDialog();
+  setupPicks();
   $$('[data-toggle-table]').forEach((b) => b.addEventListener('click', () => {
     const id = b.dataset.toggleTable;
     const t = $(`#table-${id}`);
     t.hidden = !t.hidden;
     b.textContent = t.hidden ? 'Show table' : 'Hide table';
+    b.setAttribute('aria-expanded', String(!t.hidden));
   }));
-  window.addEventListener('resize', debounce(() => currentView() === 'dashboard' && renderDashboard(), 200));
+  // Mobile browsers fire resize when the URL bar shows/hides while scrolling;
+  // only redraw the charts when their width actually changed.
+  window.addEventListener('resize', debounce(() => {
+    if (currentView() === 'dashboard' && $('#chart-timeline').clientWidth !== lastChartWidth) renderCharts(inCellar(), today());
+  }, 200));
+  setupDialogs();
+  setupToast();
   route();
   if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
     navigator.serviceWorker.register('sw.js').catch(() => {});
@@ -74,27 +87,101 @@ function debounce(fn, ms) {
 }
 
 // ---------- Routing ----------
+const VIEWS = ['dashboard', 'cellar', 'add', 'history', 'settings'];
+let lastView = null;
 function currentView() {
-  return (location.hash.replace('#', '') || 'dashboard').split('/')[0];
+  const v = (location.hash.replace('#', '') || 'dashboard').split('/')[0];
+  return VIEWS.includes(v) ? v : 'dashboard';
 }
 function setupNav() {
   window.addEventListener('hashchange', route);
 }
-function route() {
-  const view = currentView();
-  const valid = ['dashboard', 'cellar', 'add', 'history', 'settings'];
-  const v = valid.includes(view) ? view : 'dashboard';
-  $$('.view').forEach((s) => { s.hidden = s.id !== `view-${v}`; });
-  $$('.tabs a').forEach((a) => a.setAttribute('aria-current', a.dataset.view === v ? 'page' : 'false'));
+/** Navigate; re-renders even when already on that view (no hashchange fires then). */
+function go(view) {
+  if (currentView() === view) rerender();
+  else location.hash = `#${view}`;
+}
+function renderView(v) {
   if (v === 'dashboard') renderDashboard();
   if (v === 'cellar') renderCellar();
   if (v === 'add') renderAdd();
   if (v === 'history') renderHistory();
   if (v === 'settings') renderSettings();
-  window.scrollTo(0, 0);
 }
+function route() {
+  const v = currentView();
+  const changed = v !== lastView;
+  const first = lastView === null;
+  lastView = v;
+  // Back/forward or a tab change while a sheet is open: close it (cancel, nothing logged).
+  $$('dialog[open]').forEach((d) => d.close());
+  $$('.view').forEach((s) => { s.hidden = s.id !== `view-${v}`; });
+  $$('.tabs a').forEach((a) => {
+    if (a.dataset.view === v) a.setAttribute('aria-current', 'page');
+    else a.removeAttribute('aria-current');
+  });
+  renderView(v);
+  if (changed) {
+    window.scrollTo(0, 0);
+    // Land keyboard and screen-reader users at the new view's heading.
+    if (!first) {
+      const h = $(`#view-${v} h1`);
+      if (h) { h.tabIndex = -1; h.focus({ preventScroll: true }); }
+    }
+  }
+}
+/** Re-render the current view in place: keeps scroll position and keyboard focus. */
 function rerender() {
-  route();
+  const sel = focusSelector(document.activeElement);
+  renderView(currentView());
+  if (sel && !document.querySelector('dialog[open]')) focusSel(sel);
+}
+
+// ---------- Focus helpers ----------
+// Lists are re-rendered with innerHTML, so focus is remembered as a selector, not a node.
+const FOCUS_KEYS = ['open', 'drink', 'inc', 'dec', 'bucket', 'food', 'undo'];
+function focusSelector(el) {
+  if (!el || el === document.body || el.closest('dialog')) return null;
+  if (el.id) return `#${CSS.escape(el.id)}`;
+  for (const k of FOCUS_KEYS) {
+    const host = el.closest(`[data-${k}]`);
+    if (host) {
+      const scope = host.parentElement?.closest('[id]');
+      return `${scope ? `#${CSS.escape(scope.id)} ` : ''}[data-${k}="${CSS.escape(host.dataset[k])}"]`;
+    }
+  }
+  return null;
+}
+function focusSel(sel) {
+  const el = sel && document.querySelector(sel);
+  if (el && !el.disabled && el.getClientRects().length) { el.focus({ preventScroll: true }); return true; }
+  return false;
+}
+let focusReturn = null;
+/** Call before showModal(): remembers where focus goes back to when the sheet closes. */
+function rememberOpener() {
+  focusReturn = focusSelector(document.activeElement) || focusReturn;
+}
+function restoreFocus() {
+  if (document.querySelector('dialog[open]')) return;
+  const a = document.activeElement;
+  if (a && a !== document.body && a.isConnected) return; // the browser's own restore worked
+  if (!focusSel(focusReturn)) $(`#view-${currentView()} h1`)?.focus({ preventScroll: true });
+}
+function setupDialogs() {
+  const wineDlg = $('#dlg-wine');
+  wineDlg.addEventListener('close', () => setTimeout(restoreFocus, 0));
+  // Tap outside the detail sheet to close it (not the edit form: that could lose typing).
+  wineDlg.addEventListener('click', (e) => {
+    if (onBackdrop(e) && !wineDlg.querySelector('form')) wineDlg.close();
+  });
+  const drinkDlg = $('#dlg-drink');
+  drinkDlg.addEventListener('click', (e) => { if (onBackdrop(e)) drinkDlg.close('cancel'); });
+}
+function onBackdrop(e) {
+  if (e.target !== e.currentTarget || !e.clientX) return false; // keyboard "clicks" have no coordinates
+  const r = e.currentTarget.getBoundingClientRect();
+  return e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom;
 }
 
 // ---------- Dashboard ----------
@@ -116,8 +203,8 @@ function renderDashboard() {
   const openedYear = state.consumed.filter((c) => new Date(c.date) >= yearStart).reduce((s, c) => s + Number(c.qty || 1), 0);
 
   $('#kpis').innerHTML = [
-    kpi('Bottles', bottles.toLocaleString(), `${wines.length} wines`),
-    kpi('Estimated value', money(value), bottles ? `avg ${money(value / bottles)} a bottle` : ''),
+    kpi('Bottles', bottles.toLocaleString(), plural(wines.length, 'wine')),
+    kpi('Estimated value', moneyShort(value), bottles ? `avg ${money(value / bottles)} a bottle` : '', money(value)),
     kpi('Ready to drink', readyBottles.toLocaleString(), bottles ? `${Math.round((readyBottles / bottles) * 100)}% of cellar` : ''),
     kpi(`Opened in ${now.getFullYear()}`, openedYear.toLocaleString(), avgRatingText(state.consumed.filter((c) => new Date(c.date) >= yearStart))),
   ].join('');
@@ -135,8 +222,9 @@ function renderDashboard() {
   renderCharts(wines, now);
 }
 
-function kpi(label, value, sub) {
-  return `<div class="kpi"><span class="kpi-label">${esc(label)}</span><span class="kpi-value">${esc(value)}</span><span class="kpi-sub">${esc(sub || '')}</span></div>`;
+function kpi(label, value, sub, full = '') {
+  const title = full && full !== value ? ` title="${esc(full)}"` : '';
+  return `<div class="kpi"><span class="kpi-label">${esc(label)}</span><span class="kpi-value"${title}>${esc(value)}${title ? `<span class="sr-only"> (${esc(full)})</span>` : ''}</span><span class="kpi-sub" title="${esc(sub || '')}">${esc(sub || '')}</span></div>`;
 }
 function avgRatingText(list) {
   const rated = list.filter((c) => c.rating);
@@ -155,46 +243,88 @@ function renderPlan(wines, now) {
     later: 'Later',
   };
   const icons = { overdue: '!', thisQ: '●', nextQ: '◐', year: '○', later: '⏸' };
-  // Default to the most urgent non-empty bucket the first time.
-  if (!plan.totals[state.planBucket]) {
+  // Until the user picks a period, show the most urgent one that has bottles.
+  if (!state.planBucketChosen && !plan.totals[state.planBucket]) {
     state.planBucket = PLAN_BUCKETS.find((b) => plan.totals[b.key])?.key || 'thisQ';
   }
-  $('#plan-tiles').innerHTML = PLAN_BUCKETS.map((b) => `
-    <button class="plan-tile tone-${b.key}" role="tab" data-bucket="${b.key}" aria-selected="${state.planBucket === b.key}">
+  $('#plan-tiles').innerHTML = PLAN_BUCKETS.map((b) => {
+    const sel = state.planBucket === b.key;
+    return `<button class="plan-tile tone-${b.key}" type="button" role="tab" id="plan-tab-${b.key}" aria-controls="plan-list"
+      data-bucket="${b.key}" aria-selected="${sel}" tabindex="${sel ? 0 : -1}">
       <span class="plan-icon" aria-hidden="true">${icons[b.key]}</span>
       <span class="plan-label">${esc(labels[b.key])}</span>
-      <span class="plan-count">${plan.totals[b.key]}<small> ${plan.totals[b.key] === 1 ? 'bottle' : 'bottles'}</small></span>
-    </button>`).join('');
-  $$('#plan-tiles .plan-tile').forEach((t) => t.addEventListener('click', () => {
-    state.planBucket = t.dataset.bucket;
-    renderPlan(inCellar(), today());
-  }));
+      <span class="plan-count">${plan.totals[b.key].toLocaleString()}<small> ${plan.totals[b.key] === 1 ? 'bottle' : 'bottles'}</small></span>
+    </button>`;
+  }).join('');
+  const select = (key, focus) => {
+    state.planBucket = key;
+    state.planBucketChosen = true;
+    $$('#plan-tiles .plan-tile').forEach((t) => {
+      const on = t.dataset.bucket === key;
+      t.setAttribute('aria-selected', String(on));
+      t.tabIndex = on ? 0 : -1;
+      if (on && focus) t.focus();
+    });
+    renderPlanList(plan, now);
+  };
+  $$('#plan-tiles .plan-tile').forEach((t) => {
+    t.addEventListener('click', () => select(t.dataset.bucket));
+    t.addEventListener('keydown', (e) => {
+      const keys = PLAN_BUCKETS.map((b) => b.key);
+      const i = keys.indexOf(t.dataset.bucket);
+      const to = { ArrowRight: i + 1, ArrowDown: i + 1, ArrowLeft: i - 1, ArrowUp: i - 1, Home: 0, End: keys.length - 1 }[e.key];
+      if (to === undefined) return;
+      e.preventDefault();
+      select(keys[(to + keys.length) % keys.length], true);
+    });
+  });
+  renderPlanList(plan, now);
+}
 
+function renderPlanList(plan, now) {
+  const list = $('#plan-list');
+  list.setAttribute('aria-labelledby', `plan-tab-${state.planBucket}`);
   const items = plan.buckets[state.planBucket];
   if (!items.length) {
-    $('#plan-list').innerHTML = '<p class="muted empty-inline">Nothing scheduled here.</p>';
+    const hint = {
+      overdue: 'Nothing is past its window. Nice work.',
+      thisQ: 'Nothing needs opening this quarter.',
+      nextQ: 'Nothing is scheduled for next quarter.',
+      year: 'Nothing is scheduled for these months.',
+      later: 'Nothing to cellar long-term yet.',
+    }[state.planBucket];
+    list.innerHTML = `<p class="muted empty-inline">${hint}</p>`;
     return;
   }
-  $('#plan-list').innerHTML = `<ul class="plan-items">${items.map((it) => planItem(it, now)).join('')}</ul>`;
-  bindWineRows($('#plan-list'));
+  list.innerHTML = `<ul class="plan-items">${items.map((it) => planItem(it, now)).join('')}</ul>`;
+  bindWineRows(list);
 }
 
 function planItem({ wine: w, count, due, window: win }, now) {
   const r = readiness(w, now);
-  let why;
-  if (state.planBucket === 'overdue') why = `Window closed ${win.to}. Open these first.`;
-  else if (win.to - now.getFullYear() <= 1) why = `Window closes ${win.to}`;
-  else why = `${w.quantity} left · window ${win.from}–${win.to} · about one every ${spacing(w, win, now)}`;
-  const dueText = state.planBucket === 'later' ? `next one around ${due.toLocaleDateString(undefined, { month: 'short', year: 'numeric' })}` : '';
+  const y = now.getFullYear();
+  const monthYear = (d) => d.toLocaleDateString(undefined, { month: 'short', year: 'numeric' });
+  const parts = [];
+  if (state.planBucket === 'overdue') {
+    parts.push(`Window closed ${win.to}`, 'open as soon as you can');
+  } else {
+    parts.push(`Window ${win.from}–${win.to}`);
+    if (win.to === y) parts.push('closes this year');
+    else if (win.to === y + 1) parts.push('closes next year');
+    else if (w.quantity > 1) parts.push(`about one every ${spacing(w, win, now)}`);
+    if (state.planBucket === 'later') parts.push(`next one around ${monthYear(due)}`);
+    else if (state.planBucket !== 'thisQ' && win.from > y) parts.push(`ready from ${win.from}`);
+  }
+  const period = { overdue: 'now', thisQ: 'this quarter', nextQ: 'next quarter', year: 'in the following 6 months', later: 'later' }[state.planBucket];
   return `<li class="plan-item" data-id="${w.id}">
     ${thumb(w)}
     <button class="row-main" data-open="${w.id}">
       <span class="row-title">${esc(wineTitle(w))} <span class="vintage">${vintageLabel(w)}</span></span>
-      <span class="row-sub">${esc(why)}${dueText ? ` · ${esc(dueText)}` : ''}</span>
+      <span class="row-sub">${esc(parts.join(' · '))}</span>
     </button>
     ${badge(r)}
-    <span class="plan-qty" title="Bottles to open in this period"><strong>${count}</strong> of ${w.quantity}</span>
-    <button class="btn btn-sm" data-drink="${w.id}">Open one</button>
+    <span class="plan-qty"><strong>${count.toLocaleString()}</strong> of ${Number(w.quantity).toLocaleString()}<span class="sr-only"> bottles to open ${period}</span></span>
+    <button class="btn btn-sm" data-drink="${w.id}">Open one<span class="sr-only"> bottle of ${esc(wineTitle(w))}</span></button>
   </li>`;
 }
 
@@ -240,9 +370,19 @@ const PAIRING = {
 };
 const URGENCY = { past: 6, late: 5, peak: 4, ready: 3, approaching: 0.5, 'too-young': -10 };
 
+function setupPicks() {
+  // Built once so a click doesn't rebuild the chip the keyboard focus is on.
+  $('#food-chips').innerHTML = FOODS.map(([k, label]) => `<button class="chip" type="button" aria-pressed="${state.food === k}" data-food="${k}">${label}</button>`).join('');
+  $('#food-chips').addEventListener('click', (e) => {
+    const c = e.target.closest('[data-food]');
+    if (!c) return;
+    state.food = c.dataset.food;
+    $$('#food-chips .chip').forEach((x) => x.setAttribute('aria-pressed', String(x === c)));
+    renderPicks(inCellar(), today());
+  });
+}
+
 function renderPicks(wines, now) {
-  $('#food-chips').innerHTML = FOODS.map(([k, label]) => `<button class="chip" aria-pressed="${state.food === k}" data-food="${k}">${label}</button>`).join('');
-  $$('#food-chips .chip').forEach((c) => c.addEventListener('click', () => { state.food = c.dataset.food; renderPicks(inCellar(), today()); }));
   const rule = PAIRING[state.food];
   const scored = wines.map((w) => {
     const r = readiness(w, now);
@@ -267,13 +407,15 @@ function renderPicks(wines, now) {
           <span class="row-sub">${esc([w.varietal || w.type, w.location].filter(Boolean).join(' · '))}</span>
           <span class="row-sub">${badge(r)} <span class="muted">${esc(note.replace(READINESS_LABELS[r], '').replace(/^ · /, ''))}</span></span>
         </button>
-        <button class="btn btn-sm" data-drink="${w.id}">Open</button>
+        <button class="btn btn-sm" data-drink="${w.id}">Open<span class="sr-only"> ${esc(wineTitle(w))}</span></button>
       </li>`).join('')
     : `<li class="muted empty-inline">${wines.length ? 'Nothing ready that suits this. Try another pairing.' : 'Add bottles to get suggestions.'}</li>`;
   bindWineRows($('#picks'));
 }
 
+let lastChartWidth = 0;
 function renderCharts(wines, now) {
+  lastChartWidth = $('#chart-timeline').clientWidth;
   // Composition by type
   const mix = WINE_TYPES.map((t) => ({
     label: t,
@@ -319,7 +461,7 @@ function renderCharts(wines, now) {
 // ---------- Cellar ----------
 function setupCellarFilters() {
   $('#f-type').innerHTML += WINE_TYPES.map((t) => `<option>${t}</option>`).join('');
-  ['#f-search', '#f-type', '#f-ready', '#f-loc', '#f-sort', '#f-gone'].forEach((s) => $(s).addEventListener('input', renderCellarList));
+  ['#f-search', '#f-type', '#f-ready', '#f-loc', '#f-sort', '#f-gone', '#f-group'].forEach((s) => $(s).addEventListener('input', renderCellarList));
 }
 
 function renderCellar() {
@@ -359,10 +501,35 @@ function renderCellarList() {
   list.sort((a, b) => { const x = key(a); const y = key(b); return x < y ? -1 : x > y ? 1 : 0; });
 
   const bottles = state.wines.reduce((s, w) => s + Math.max(0, Number(w.quantity)), 0);
-  $('#cellar-count').textContent = `${bottles} bottles · ${state.wines.filter((w) => w.quantity > 0).length} wines`;
+  $('#cellar-count').textContent = `${plural(bottles, 'bottle')} · ${plural(state.wines.filter((w) => w.quantity > 0).length, 'wine')}`;
 
-  $('#wine-list').innerHTML = list.length ? list.map((w) => wineRow(w, now)).join('')
-    : `<li class="empty">${state.wines.length ? 'No wines match these filters.' : 'No bottles yet. <a href="#add">Add your first one</a>.'}</li>`;
+  let html;
+  if (!list.length) {
+    html = `<li class="empty">${state.wines.length
+      ? 'No wines match these filters. <button type="button" class="btn-text" data-clear-filters>Clear filters</button>'
+      : 'No bottles yet. <a href="#add">Add your first one</a>.'}</li>`;
+  } else if ($('#f-group').checked) {
+    const groups = new Map();
+    for (const w of list) {
+      const k = w.location || '';
+      if (!groups.has(k)) groups.set(k, []);
+      groups.get(k).push(w);
+    }
+    const keys = [...groups.keys()].sort((a, b) => (!a) - (!b) || a.localeCompare(b));
+    html = keys.map((k) => {
+      const ws = groups.get(k);
+      const n = ws.reduce((s, w) => s + Math.max(0, Number(w.quantity) || 0), 0);
+      return `<li class="group-head"><h2>${esc(k || 'No location')} <span>${n} bottle${n === 1 ? '' : 's'} · ${ws.length} wine${ws.length === 1 ? '' : 's'}</span></h2></li>
+        ${ws.map((w) => wineRow(w, now)).join('')}`;
+    }).join('');
+  } else {
+    html = list.map((w) => wineRow(w, now)).join('');
+  }
+  $('#wine-list').innerHTML = html;
+  $('#wine-list [data-clear-filters]')?.addEventListener('click', () => {
+    $('#f-search').value = ''; $('#f-type').value = ''; $('#f-ready').value = ''; $('#f-loc').value = '';
+    renderCellarList();
+  });
   bindWineRows($('#wine-list'));
 }
 
@@ -381,11 +548,11 @@ function wineRow(w, now) {
     </button>
     ${gone ? '<span class="badge badge-gone">Finished</span>' : badge(r)}
     <div class="qty" role="group" aria-label="Bottles of ${esc(wineTitle(w))}">
-      <button class="qty-btn" data-dec="${w.id}" aria-label="Remove a bottle" ${gone ? 'disabled' : ''}>−</button>
-      <span class="qty-n">${w.quantity || 0}</span>
-      <button class="qty-btn" data-inc="${w.id}" aria-label="Add a bottle">+</button>
+      <button class="qty-btn" type="button" data-dec="${w.id}" aria-label="Take a bottle out" title="Take a bottle out" ${gone ? 'disabled' : ''}>−</button>
+      <span class="qty-n">${(Number(w.quantity) || 0).toLocaleString()}<span class="sr-only"> in cellar</span></span>
+      <button class="qty-btn" type="button" data-inc="${w.id}" aria-label="Add a bottle" title="Add a bottle">+</button>
     </div>
-    <button class="btn btn-sm" data-drink="${w.id}" ${gone ? 'disabled' : ''}>Open</button>
+    <button class="btn btn-sm" type="button" data-drink="${w.id}" ${gone ? 'disabled' : ''}>Open<span class="sr-only"> ${esc(wineTitle(w))}</span></button>
   </li>`;
 }
 
@@ -407,7 +574,7 @@ async function changeQty(id, delta) {
 }
 
 // ---------- Wine detail ----------
-function openWine(id) {
+function openWine(id, focusAct = null) {
   const w = state.wines.find((x) => x.id === id);
   if (!w) return;
   const now = today();
@@ -429,36 +596,40 @@ function openWine(id) {
         <h2 id="dlg-wine-title">${esc(wineTitle(w))}</h2>
         <p>${badge(r)} <strong>${w.quantity || 0}</strong> in cellar</p>
       </div>
-      <button class="icon-btn close" aria-label="Close" data-close>×</button>
+      <button class="icon-btn close" type="button" aria-label="Close" data-close>×</button>
     </div>
     ${windowBar(w, win, now)}
     <p class="muted small">${esc(win.basis)}${w.windowNote ? ` — ${esc(w.windowNote)}` : ''}</p>
     <dl class="facts">${facts.map(([k, v]) => `<dt>${k}</dt><dd>${esc(v)}</dd>`).join('')}</dl>
     ${w.notes ? `<p class="notes">${esc(w.notes)}</p>` : ''}
-    ${hist.length ? `<h3>Opened</h3><ul class="mini-history">${hist.map((c) => `<li><span>${fmtDate(c.date)}</span> ${c.rating ? `<span class="stars-ro">${'★'.repeat(c.rating)}${'☆'.repeat(5 - c.rating)}</span>` : ''} <span class="muted">${esc(reasonLabel(c.reason))}${c.qty > 1 ? ` ×${c.qty}` : ''}</span>${c.notes ? `<p>${esc(c.notes)}</p>` : ''}</li>`).join('')}</ul>` : ''}
+    ${hist.length ? `<h3>Opened</h3><ul class="mini-history">${hist.map((c) => `<li><span>${fmtDate(c.date)}</span> ${c.rating ? starsRo(c.rating) : ''} <span class="muted">${esc(reasonLabel(c.reason))}${c.qty > 1 ? ` ×${c.qty}` : ''}</span>${c.notes ? `<p>${esc(c.notes)}</p>` : ''}</li>`).join('')}</ul>` : ''}
     <div class="btn-row">
-      <button class="btn btn-primary" data-act="drink" ${w.quantity > 0 ? '' : 'disabled'}>Open a bottle</button>
-      <button class="btn" data-act="edit">Edit</button>
-      <button class="btn" data-act="add">+1 bottle</button>
-      <button class="btn btn-danger btn-ghost" data-act="delete">Delete</button>
+      <button class="btn btn-primary" type="button" data-act="drink" ${w.quantity > 0 ? '' : 'disabled'}>Open a bottle</button>
+      <button class="btn" type="button" data-act="edit">Edit</button>
+      <button class="btn" type="button" data-act="add">+1 bottle</button>
+      <button class="btn btn-danger btn-ghost" type="button" data-act="delete">Delete</button>
     </div>`;
   const dlg = $('#dlg-wine');
   body.querySelector('[data-close]').onclick = () => dlg.close();
   body.querySelector('[data-act="drink"]').onclick = () => { dlg.close(); openDrink(id); };
-  body.querySelector('[data-act="add"]').onclick = async () => { await changeQty(id, 1); openWine(id); };
+  body.querySelector('[data-act="add"]').onclick = async () => { await changeQty(id, 1); openWine(id, 'add'); };
   body.querySelector('[data-act="edit"]').onclick = () => { dlg.close(); editWine(id); };
   body.querySelector('[data-act="delete"]').onclick = async () => {
-    if (!confirm(`Delete ${wineTitle(w)} and its history?`)) return;
+    const notes = hist.length ? ` and its ${hist.length} history ${hist.length === 1 ? 'entry' : 'entries'}` : '';
+    if (!confirm(`Delete ${wineTitle(w)} ${vintageLabel(w)}${notes}? This can’t be undone.\n\nTo log bottles you drank, use “Open a bottle” instead.`)) return;
     await db.delete('wines', id);
     for (const c of hist) await db.delete('consumed', c.id);
     state.wines = state.wines.filter((x) => x.id !== id);
     state.consumed = state.consumed.filter((c) => c.wineId !== id);
     dlg.close();
     rerender();
-    toast('Deleted');
+    toast(`Deleted ${wineTitle(w)}`);
   };
-  if (!dlg.open) dlg.showModal();
+  if (!dlg.open) { rememberOpener(); dlg.showModal(); }
+  if (focusAct) body.querySelector(`[data-act="${focusAct}"]`)?.focus();
 }
+
+const starsRo = (n) => `<span class="stars-ro" role="img" aria-label="${n} of 5 stars">${'★'.repeat(n)}${'☆'.repeat(5 - n)}</span>`;
 
 function windowBar(w, win, now) {
   const start = Math.min(Number(w.vintage) || win.from - 1, win.from - 1, now.getFullYear());
@@ -516,7 +687,13 @@ function setupAdd() {
   };
   $('#photo-camera').addEventListener('change', onFile);
   $('#photo-library').addEventListener('change', onFile);
-  $('#manual-entry').addEventListener('click', () => { showForm({}); $('#add-form-host input[name=producer]')?.focus(); });
+  $('#manual-entry').addEventListener('click', () => {
+    // Keep whatever is already in the form (e.g. what a label scan found); just take the user there.
+    if (!$('#add-form-host form')) showForm({});
+    const f = $('#add-form-host input[name=producer]');
+    f?.focus({ preventScroll: true });
+    f?.scrollIntoView({ block: 'center', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
+  });
 }
 
 async function readLabel(dataUrl) {
@@ -554,26 +731,28 @@ async function readLabel(dataUrl) {
 function showForm(w, message = '') {
   const host = $('#add-form-host');
   host.innerHTML = '';
-  host.appendChild(wineForm(w, message, async (saved) => {
+  host.appendChild(wineForm(w, message, async (saved, msg) => {
     pendingPhoto = null;
     $('#capture-preview').innerHTML = $('#capture-preview').dataset.empty;
-    host.innerHTML = '';
-    toast(`Added ${wineTitle(saved)}`);
-    location.hash = '#cellar';
+    host.innerHTML = ''; // the next visit to Add starts with a fresh form
+    toast(msg || `Added ${wineTitle(saved)}`);
+    go('cellar');
   }));
+  if (message) host.querySelector('.notice')?.scrollIntoView({ block: 'nearest' });
 }
 
 function editWine(id) {
   const w = state.wines.find((x) => x.id === id);
   const dlg = $('#dlg-wine');
   const body = $('#dlg-wine-body');
-  body.innerHTML = `<div class="detail-head"><h2 id="dlg-wine-title">Edit wine</h2><button class="icon-btn close" aria-label="Close" data-close>×</button></div>`;
+  body.innerHTML = `<div class="detail-head"><h2 id="dlg-wine-title">Edit ${esc(wineTitle(w))}</h2><button class="icon-btn close" type="button" aria-label="Close" data-close>×</button></div>`;
   body.querySelector('[data-close]').onclick = () => dlg.close();
-  body.appendChild(wineForm(w, '', () => { dlg.close(); rerender(); openWine(id); }));
-  dlg.showModal();
+  body.appendChild(wineForm(w, '', () => { dlg.close(); rerender(); openWine(id); }, () => openWine(id)));
+  if (!dlg.open) dlg.showModal();
+  body.querySelector('input[name=producer]').focus();
 }
 
-function wineForm(w, message, onSaved) {
+function wineForm(w, message, onSaved, onCancel = null) {
   const form = document.createElement('form');
   form.className = 'wine-form panel';
   const v = (k, d = '') => esc(w[k] ?? d);
@@ -609,14 +788,18 @@ function wineForm(w, message, onSaved) {
     </div>
     <datalist id="dl-locs">${[...new Set(state.wines.map((x) => x.location).filter(Boolean))].map((l) => `<option value="${esc(l)}">`).join('')}</datalist>
     <datalist id="dl-grapes">${['Cabernet Sauvignon', 'Merlot', 'Pinot Noir', 'Syrah', 'Nebbiolo', 'Sangiovese', 'Tempranillo', 'Grenache', 'Malbec', 'Zinfandel', 'Chardonnay', 'Sauvignon Blanc', 'Riesling', 'Chenin Blanc', 'Pinot Grigio'].map((g) => `<option value="${g}">`).join('')}</datalist>
+    <div class="dup-notice notice" role="alert" hidden></div>
     <div class="btn-row end">
+      ${onCancel ? '<button class="btn btn-ghost" type="button" data-cancel>Cancel</button>' : ''}
       <button class="btn btn-primary" type="submit">${w.id ? 'Save changes' : 'Add to cellar'}</button>
     </div>`;
+  form.querySelector('[data-cancel]')?.addEventListener('click', onCancel);
 
+  // A promise, so saving straight after picking a photo still waits for the resize.
   let newPhoto = null;
-  form.photoFile?.addEventListener('change', async (e) => {
+  form.photoFile?.addEventListener('change', (e) => {
     const file = e.target.files?.[0];
-    if (file) newPhoto = await resizeImage(file, 640, 0.78);
+    newPhoto = file ? resizeImage(file, 640, 0.78).catch((err) => { toast(err.message || String(err), true); return null; }) : null;
   });
   const estEl = form.querySelector('.window-est');
   const updateEst = () => {
@@ -634,15 +817,48 @@ function wineForm(w, message, onSaved) {
   form.addEventListener('input', debounce(updateEst, 150));
   updateEst();
 
+  form.addEventListener('input', () => { form.querySelector('.dup-notice').hidden = true; });
+  let saving = false;
   form.addEventListener('submit', async (e) => {
     e.preventDefault();
+    if (saving) return; // double-click / double Enter
+    saving = true;
+    try { await submit(); } finally { saving = false; }
+  });
+  async function submit() {
     const data = readForm(form);
-    if (!data.producer && !data.name) { toast('Add a producer or wine name', true); return; }
+    if (!data.producer && !data.name) {
+      toast('Add a producer or wine name', true);
+      form.producer.focus();
+      return;
+    }
+    const photo = (await newPhoto) || w.photo || null;
     const now = new Date().toISOString();
+    // Same producer + wine + vintage + size already in the cellar? Offer to add bottles to it.
+    const dup = !w.id && !form.dataset.allowDuplicate && findDuplicate(data);
+    if (dup) {
+      const box = form.querySelector('.dup-notice');
+      const n = Number(data.quantity) || 1;
+      box.innerHTML = `<p>You already have <strong>${esc(wineTitle(dup))} ${vintageLabel(dup)}</strong>
+        (${dup.quantity || 0} in cellar${dup.location ? `, ${esc(dup.location)}` : ''}).</p>
+        <div class="btn-row"><button type="button" class="btn btn-primary" data-merge>Add ${n} bottle${n === 1 ? '' : 's'} to it</button>
+        <button type="button" class="btn" data-separate>Save as a separate entry</button></div>`;
+      box.hidden = false;
+      box.querySelector('[data-merge]').onclick = async () => {
+        dup.quantity = (Number(dup.quantity) || 0) + n;
+        if (!dup.photo && photo) dup.photo = photo;
+        dup.updatedAt = now;
+        await db.put('wines', dup);
+        onSaved(dup, `Added ${n} to ${wineTitle(dup)}: ${dup.quantity} in cellar`);
+      };
+      box.querySelector('[data-separate]').onclick = () => { form.dataset.allowDuplicate = '1'; form.requestSubmit(); };
+      box.querySelector('[data-merge]').focus();
+      return;
+    }
     const saved = {
       ...w, ...data,
       id: w.id || uid(),
-      photo: newPhoto || w.photo || null,
+      photo,
       ...(w.drinkFrom === data.drinkFrom && w.drinkBy === data.drinkBy
         ? { windowNote: w.windowNote || '', windowSource: w.windowSource || '' }
         : { windowNote: '', windowSource: data.drinkFrom !== '' && data.drinkBy !== '' ? 'manual' : '' }),
@@ -654,8 +870,14 @@ function wineForm(w, message, onSaved) {
     const i = state.wines.findIndex((x) => x.id === saved.id);
     if (i >= 0) state.wines[i] = saved; else state.wines.push(saved);
     onSaved(saved);
-  });
+  }
   return form;
+}
+
+const norm = (s) => String(s ?? '').trim().toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[’']/g, "'").replace(/\s+/g, ' ');
+function findDuplicate(data) {
+  return state.wines.find((x) => norm(x.producer) === norm(data.producer) && norm(x.name) === norm(data.name)
+    && String(x.vintage || '') === String(data.vintage || '') && Number(x.sizeMl || 750) === Number(data.sizeMl || 750));
 }
 
 function readForm(form) {
@@ -673,20 +895,41 @@ function readForm(form) {
 let drinkTarget = null;
 function setupDrinkDialog() {
   const stars = $('#drink-stars');
-  stars.innerHTML = [1, 2, 3, 4, 5].map((n) => `<button type="button" class="star" data-n="${n}" aria-label="${n} star${n > 1 ? 's' : ''}">★</button>`).join('');
-  stars.addEventListener('click', (e) => {
-    const n = Number(e.target.dataset.n);
-    if (!n) return;
-    const form = $('#drink-form');
-    form.rating.value = Number(form.rating.value) === n ? '' : n;
+  // A radio group: Tab lands on it once, arrow keys pick the rating, clicking the
+  // chosen star again clears it.
+  stars.setAttribute('role', 'radiogroup');
+  stars.setAttribute('aria-labelledby', 'drink-stars-legend');
+  stars.innerHTML = [1, 2, 3, 4, 5].map((n) => `<button type="button" class="star" role="radio" data-n="${n}" aria-label="${n} star${n > 1 ? 's' : ''}">★</button>`).join('');
+  const form = $('#drink-form');
+  const setRating = (n, focus) => {
+    form.rating.value = n || '';
     paintStars();
+    if (focus) $(`#drink-stars .star[data-n="${Math.max(1, n)}"]`).focus();
+  };
+  stars.addEventListener('click', (e) => {
+    const n = Number(e.target.closest('.star')?.dataset.n);
+    if (!n) return;
+    setRating(Number(form.rating.value) === n ? 0 : n);
   });
+  stars.addEventListener('keydown', (e) => {
+    const cur = Number(form.rating.value) || 0;
+    const to = { ArrowRight: cur + 1, ArrowUp: cur + 1, ArrowLeft: cur - 1, ArrowDown: cur - 1, Home: 1, End: 5 }[e.key];
+    if (to === undefined) {
+      if (/^[0-5]$/.test(e.key)) { e.preventDefault(); setRating(Number(e.key), true); }
+      return;
+    }
+    e.preventDefault();
+    setRating(Math.min(5, Math.max(0, to)), true);
+  });
+  $('#drink-cancel').addEventListener('click', () => $('#dlg-drink').close('cancel'));
   $('#dlg-drink').addEventListener('close', async () => {
     const dlg = $('#dlg-drink');
-    if (dlg.returnValue !== 'ok' || !drinkTarget) return;
+    const id = drinkTarget;
+    drinkTarget = null; // a stale target can never be logged by a later close
+    const w = state.wines.find((x) => x.id === id);
+    if (dlg.returnValue !== 'ok' || !w) { setTimeout(restoreFocus, 0); return; }
     const f = $('#drink-form');
-    const w = state.wines.find((x) => x.id === drinkTarget);
-    const qty = Math.min(Number(f.qty.value) || 1, Number(w.quantity) || 1);
+    const qty = Math.max(1, Math.min(Math.floor(Number(f.qty.value)) || 1, Number(w.quantity) || 1));
     const entry = {
       id: uid(), wineId: w.id, date: f.date.value || isoDay(), qty, reason: f.reason.value,
       rating: Number(f.rating.value) || null, notes: f.notes.value.trim(), occasion: f.occasion.value.trim(),
@@ -698,18 +941,29 @@ function setupDrinkDialog() {
     await db.put('consumed', entry);
     state.consumed.push(entry);
     rerender();
-    toast(`${reasonLabel(entry.reason)}: ${wineTitle(w)}. ${w.quantity} left.`, false, async () => {
-      w.quantity += qty;
+    restoreFocus();
+    const what = `${reasonLabel(entry.reason)}${qty > 1 ? ` ${qty} bottles of` : ':'} ${wineTitle(w)}`;
+    toast(`${what}. ${w.quantity} left.`, false, async () => {
+      if (!state.consumed.some((c) => c.id === entry.id)) return; // already returned from History
+      w.quantity = Number(w.quantity) + qty;
+      w.updatedAt = new Date().toISOString();
       await db.put('wines', w);
       await db.delete('consumed', entry.id);
       state.consumed = state.consumed.filter((c) => c.id !== entry.id);
       rerender();
+      toast(`Put back: ${wineTitle(w)}. ${w.quantity} in cellar.`);
     });
   });
 }
 function paintStars() {
   const n = Number($('#drink-form').rating.value) || 0;
-  $$('#drink-stars .star').forEach((s) => s.setAttribute('aria-pressed', Number(s.dataset.n) <= n));
+  $$('#drink-stars .star').forEach((s) => {
+    const k = Number(s.dataset.n);
+    s.classList.toggle('on', k <= n);
+    s.textContent = k <= n ? '★' : '☆';
+    s.setAttribute('aria-checked', String(k === n));
+    s.tabIndex = k === Math.max(1, n) ? 0 : -1;
+  });
 }
 function openDrink(id) {
   const w = state.wines.find((x) => x.id === id);
@@ -718,12 +972,15 @@ function openDrink(id) {
   const f = $('#drink-form');
   f.reset();
   f.date.value = isoDay();
+  f.date.max = isoDay();
   f.qty.max = w.quantity;
   f.rating.value = '';
   paintStars();
   $('#drink-wine').textContent = `${wineTitle(w)} ${vintageLabel(w)} · ${w.quantity} in cellar`;
-  $('#dlg-drink').returnValue = '';
-  $('#dlg-drink').showModal();
+  const dlg = $('#dlg-drink');
+  dlg.returnValue = '';
+  rememberOpener();
+  dlg.showModal();
 }
 
 // ---------- History ----------
@@ -733,33 +990,36 @@ function renderHistory() {
   const total = list.reduce((s, c) => s + Number(c.qty || 1), 0);
   const top = [...drank].filter((c) => c.rating).sort((a, b) => b.rating - a.rating)[0];
   const spent = drank.reduce((s, c) => s + (Number(c.price) || 0) * Number(c.qty || 1), 0);
-  $('#history-count').textContent = `${total} bottles out of the cellar`;
+  $('#history-count').textContent = `${plural(total, 'bottle')} out of the cellar`;
   $('#history-kpis').innerHTML = [
     kpi('Bottles drunk', drank.reduce((s, c) => s + Number(c.qty || 1), 0), ''),
     kpi('Average rating', avgRatingText(drank).replace('avg ', '') || '—', `${drank.filter((c) => c.rating).length} rated`),
     kpi('Value enjoyed', money(spent), ''),
-    kpi('Favourite', top ? '★'.repeat(top.rating) : '—', top ? top.wineLabel : ''),
+    kpi('Favourite', top ? `${top.rating}★` : '—', top ? top.wineLabel : ''),
   ].join('');
   $('#history-list').innerHTML = list.length ? list.map((c) => `
     <li class="history-item">
       <div class="h-date"><span>${new Date(c.date).toLocaleDateString(undefined, { day: 'numeric' })}</span><small>${new Date(c.date).toLocaleDateString(undefined, { month: 'short', year: 'numeric' })}</small></div>
       <div class="h-body">
-        <button class="row-title linkish" data-open="${c.wineId}">${esc(c.wineLabel || 'Wine')}</button>
-        <div class="row-sub">${esc(reasonLabel(c.reason))}${c.qty > 1 ? ` ×${c.qty}` : ''}${c.occasion ? ` · ${esc(c.occasion)}` : ''} ${c.rating ? `<span class="stars-ro" aria-label="${c.rating} of 5 stars">${'★'.repeat(c.rating)}${'☆'.repeat(5 - c.rating)}</span>` : ''}</div>
+        ${state.wines.some((w) => w.id === c.wineId)
+          ? `<button class="row-title linkish" type="button" data-open="${c.wineId}">${esc(c.wineLabel || 'Wine')}</button>`
+          : `<span class="row-title">${esc(c.wineLabel || 'Wine')}</span> <span class="muted small">(deleted)</span>`}
+        <div class="row-sub">${esc(reasonLabel(c.reason))}${c.qty > 1 ? ` ×${c.qty}` : ''}${c.occasion ? ` · ${esc(c.occasion)}` : ''} ${c.rating ? starsRo(c.rating) : ''}</div>
         ${c.notes ? `<p class="h-notes">${esc(c.notes)}</p>` : ''}
       </div>
-      <button class="icon-btn" data-undo="${c.id}" title="Undo: return to cellar" aria-label="Return this bottle to the cellar">↩</button>
+      ${state.wines.some((w) => w.id === c.wineId) ? `<button class="icon-btn" type="button" data-undo="${c.id}" title="Return to cellar" aria-label="Return ${esc(c.wineLabel || 'this bottle')} to the cellar">↩</button>` : ''}
     </li>`).join('') : '<li class="empty">Bottles you open, gift or sell will appear here with your notes and ratings.</li>';
   $$('#history-list [data-open]').forEach((b) => b.addEventListener('click', () => state.wines.some((w) => w.id === b.dataset.open) && openWine(b.dataset.open)));
   $$('#history-list [data-undo]').forEach((b) => b.addEventListener('click', async () => {
     const c = state.consumed.find((x) => x.id === b.dataset.undo);
-    if (!c || !confirm('Return this bottle to the cellar and delete the entry?')) return;
+    const n = Number(c?.qty || 1);
+    if (!c || !confirm(`Put ${n === 1 ? 'this bottle' : `these ${n} bottles`} of ${c.wineLabel || 'wine'} back in the cellar and delete this history entry?`)) return;
     const w = state.wines.find((x) => x.id === c.wineId);
-    if (w) { w.quantity = Number(w.quantity) + Number(c.qty || 1); await db.put('wines', w); }
+    if (w) { w.quantity = Number(w.quantity) + n; w.updatedAt = new Date().toISOString(); await db.put('wines', w); }
     await db.delete('consumed', c.id);
     state.consumed = state.consumed.filter((x) => x.id !== c.id);
-    renderHistory();
-    toast('Returned to cellar');
+    rerender();
+    toast(`Returned to cellar: ${c.wineLabel || 'wine'}`);
   }));
 }
 
@@ -784,6 +1044,7 @@ function setupSettings() {
   bind('#s-model', 'model');
   bind('#s-currency', 'currency');
   bind('#s-theme', 'theme', applyTheme);
+  matchMedia('(prefers-color-scheme: dark)').addEventListener('change', applyTheme);
 
   $('#export-csv').addEventListener('click', () => download(`cellar-${isoDay()}.csv`, toCSV(state.wines), 'text/csv'));
   $('#export-json').addEventListener('click', () => download(`cellar-backup-${isoDay()}.json`,
@@ -799,7 +1060,7 @@ function setupSettings() {
     await db.putMany('wines', records);
     state.wines.push(...records);
     toast(`Imported ${records.length} wines`);
-    location.hash = '#cellar';
+    go('cellar');
   });
   $('#import-json').addEventListener('change', async (e) => {
     const file = e.target.files[0];
@@ -816,7 +1077,7 @@ function setupSettings() {
       state.wines = data.wines;
       state.consumed = data.consumed || [];
       toast('Backup restored');
-      location.hash = '#dashboard';
+      go('dashboard');
     } catch (err) {
       toast(`Couldn’t restore: ${err.message}`, true);
     }
@@ -829,11 +1090,12 @@ function setupSettings() {
     state.wines = [];
     state.consumed = [];
     toast('All data erased');
-    location.hash = '#dashboard';
+    go('dashboard');
   });
 }
 
 async function loadSample() {
+  if (state.wines.length && !confirm(`Add ${SAMPLE_WINES.length} sample wines to your existing cellar? You can delete them one by one later.`)) return;
   const now = new Date().toISOString();
   const wines = SAMPLE_WINES.map((w) => ({ ...w, id: uid(), createdAt: now, updatedAt: now }));
   const consumed = SAMPLE_CONSUMED(wines);
@@ -842,12 +1104,14 @@ async function loadSample() {
   state.wines.push(...wines);
   state.consumed.push(...consumed);
   toast(`Loaded ${wines.length} sample wines`);
-  if (currentView() === 'dashboard') rerender(); else location.hash = '#dashboard';
+  go('dashboard');
 }
 
 function applyTheme() {
   const t = state.settings.theme;
   if (t) document.documentElement.dataset.theme = t; else delete document.documentElement.dataset.theme;
+  const dark = t ? t === 'dark' : matchMedia('(prefers-color-scheme: dark)').matches;
+  $('meta[name="theme-color"]')?.setAttribute('content', dark ? '#141010' : '#6e1f33');
 }
 
 function download(name, content, type) {
@@ -860,13 +1124,38 @@ function download(name, content, type) {
 
 // ---------- Toast ----------
 let toastTimer;
+let toastMs = 3000;
 function toast(msg, isError = false, undo = null) {
   const t = $('#toast');
   t.className = `toast show ${isError ? 'error' : ''}`;
   t.innerHTML = `<span>${esc(msg)}</span>${undo ? '<button class="btn-text" type="button">Undo</button>' : ''}`;
-  if (undo) t.querySelector('button').onclick = () => { undo(); t.className = 'toast'; };
+  if (undo) {
+    t.querySelector('button').onclick = () => {
+      t.className = 'toast';
+      clearTimeout(toastTimer);
+      undo();
+    };
+  }
+  toastMs = undo ? 8000 : isError ? 5000 : 3000;
+  armToast();
+}
+function armToast() {
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => { t.className = 'toast'; }, undo ? 6000 : 3000);
+  toastTimer = setTimeout(() => {
+    const t = $('#toast');
+    if (t.contains(document.activeElement)) document.activeElement.blur();
+    t.className = 'toast';
+  }, toastMs);
+}
+function setupToast() {
+  const t = $('#toast');
+  // Hovering or focusing the toast keeps it up (time to reach Undo); leaving restarts the timer.
+  // Only toasts with an action pause, and only for a mouse (a touch "hover" never ends cleanly).
+  const hasAction = () => t.classList.contains('show') && t.querySelector('button');
+  t.addEventListener('pointerenter', (e) => { if (e.pointerType === 'mouse' && hasAction()) clearTimeout(toastTimer); });
+  t.addEventListener('focusin', () => { if (hasAction()) clearTimeout(toastTimer); });
+  t.addEventListener('pointerleave', (e) => { if (e.pointerType === 'mouse' && hasAction()) armToast(); });
+  t.addEventListener('focusout', () => { if (hasAction()) armToast(); });
 }
 
 init().catch((err) => {
