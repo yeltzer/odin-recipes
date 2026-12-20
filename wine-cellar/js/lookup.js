@@ -130,7 +130,10 @@ export const RECORD_TOOL = Object.freeze({
   },
 });
 
-export const WEB_SEARCH_TOOL = Object.freeze({ type: 'web_search_20260318', name: 'web_search', max_uses: MAX_SEARCHES });
+// The basic web search variant on purpose: newer variants filter results with
+// server-side code, which can deliver them outside web_search_tool_result blocks.
+// Sources are verified against the URLs in those blocks, so they must arrive there.
+export const WEB_SEARCH_TOOL = Object.freeze({ type: 'web_search_20250305', name: 'web_search', max_uses: MAX_SEARCHES });
 
 const text = (v, max) => (typeof v === 'string' ? v.replace(/\s+/g, ' ').trim().slice(0, max) : '');
 

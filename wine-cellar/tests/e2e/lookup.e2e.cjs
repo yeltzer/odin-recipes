@@ -131,7 +131,7 @@ test('lookup → use window → "Published sources (2)" badge → survives a rel
     const { body, headers } = calls[0];
     assert.equal(body.fallbacks, 'default');
     assert.match(headers['anthropic-beta'], /server-side-fallback-2026-07-01/);
-    assert.equal(body.tools[0].type, 'web_search_20260318');
+    assert.equal(body.tools[0].type, 'web_search_20250305');
     assert.equal(body.tools[1].name, 'record_drinking_window');
     assert.match(body.messages[0].content, /"producer": "Giacomo Conterno"/);
     assert.doesNotMatch(body.messages[0].content, /Basement rack|260/); // no location or price
