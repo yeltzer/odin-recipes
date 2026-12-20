@@ -169,10 +169,9 @@ test('deleting a wine removes its history entries too', async () => {
   });
 });
 
-// BUG (low): Esc closes the edit sheet and throws away unsaved edits without asking.
-// A backdrop tap is deliberately ignored while the form is open, but Esc (the dialog's
-// 'cancel' event) isn't. Suspected: app.js setupDialogs / editWine (no 'cancel' handler).
-test('Esc in the edit form does not silently discard typed changes', { todo: 'BUG: Esc discards edits (app.js setupDialogs/editWine)' }, async () => {
+// Regression: Esc closed the edit sheet and threw away unsaved edits. The dialog's
+// 'cancel' event now asks first when the form has changes.
+test('Esc in the edit form does not silently discard typed changes', async () => {
   await h.withApp(async ({ page, dialogs }) => {
     await h.openApp(page);
     await h.loadSample(page);

@@ -29,9 +29,11 @@ test('boots empty, then sample cellar fills KPIs and the 5 plan tiles', async ()
     assert.deepEqual(tiles.map((t) => t.key), ['overdue', 'thisQ', 'nextQ', 'year', 'later']);
     assert.equal(tiles.reduce((s, t) => s + t.count, 0), sample.bottles, 'plan tile counts sum to total bottles');
     assert.equal(tiles.filter((t) => t.selected).length, 1, 'exactly one tile selected');
-    // Default tile is "This quarter" unless it is empty, then the first tile with bottles.
-    const thisQ = tiles.find((t) => t.key === 'thisQ');
-    assert.equal(tiles.find((t) => t.selected).key, thisQ.count ? 'thisQ' : tiles.find((t) => t.count > 0).key);
+    // Default tile: "Past window" if it has bottles (they need opening now), else
+    // "This quarter", else the first tile with bottles.
+    const by = Object.fromEntries(tiles.map((t) => [t.key, t.count]));
+    const expected = by.overdue ? 'overdue' : by.thisQ ? 'thisQ' : tiles.find((t) => t.count > 0).key;
+    assert.equal(tiles.find((t) => t.selected).key, expected);
     // The sample is designed so the dashboard has something to show in several buckets.
     assert.ok(tiles.filter((t) => t.count > 0).length >= 3, `buckets with bottles: ${JSON.stringify(tiles)}`);
     // Charts & picks rendered
