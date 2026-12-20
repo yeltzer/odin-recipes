@@ -302,6 +302,9 @@ main { max-width: 1120px; margin: 0 auto; padding: 1.4rem clamp(1rem, 4vw, 2.5re
 
 /* ---------- Cellar list ---------- */
 .filters { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; margin-bottom: 0.8rem; }
+/* A long location or type name must not widen the select (and the page). */
+.filters > * { min-width: 0; }
+.filters select { max-width: min(100%, 16rem); text-overflow: ellipsis; }
 .filters select, .search input, .form-grid input, .form-grid select, .form-grid textarea {
   padding: 0.5rem 0.7rem; border-radius: 10px; border: 1px solid var(--line); background: var(--surface); min-height: 40px;
 }
@@ -396,11 +399,13 @@ body:has(dialog[open]) { overflow: hidden; }
 .detail-head { display: flex; gap: 1rem; align-items: flex-start; margin-bottom: 1rem; }
 .detail-head > div { flex: 1; min-width: 0; }
 .detail-head h2 { font-size: 1.45rem; margin-bottom: 0.4rem; overflow-wrap: anywhere; }
-.detail-head p { margin: 0; }
+.detail-head p { margin: 0; overflow-wrap: anywhere; }
+.sheet-body { min-width: 0; overflow-wrap: anywhere; }
 .detail-photo { width: 96px; height: 128px; object-fit: cover; border-radius: 10px; border: 1px solid var(--line); flex: none; }
 .close { margin-left: auto; }
 .facts { display: grid; grid-template-columns: max-content 1fr; gap: 0.3rem 1rem; margin: 1rem 0; font-size: 0.92rem; }
 .facts dt { color: var(--text-2); }
+.facts dt, .facts dd { min-width: 0; overflow-wrap: anywhere; }
 .facts dd { margin: 0; }
 .notes { background: var(--surface-2); padding: 0.6rem 0.8rem; border-radius: 10px; white-space: pre-wrap; }
 .mini-history { list-style: none; padding: 0; margin: 0.4rem 0 0; font-size: 0.9rem; }

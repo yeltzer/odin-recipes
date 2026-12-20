@@ -268,7 +268,7 @@ test('two tabs: a stale tab does not overwrite the other tab\'s changes', { todo
 // - #f-loc <select> grows to fit its longest location name (cellar view scrolls sideways).
 // - The detail sheet's facts <dd> don't wrap long unbroken values (sheet scrolls sideways).
 // Suspected: css/styles.css (.filters select needs max-width/min-width:0; .facts dd needs overflow-wrap:anywhere).
-test('desktop: very long location/text does not cause horizontal overflow', { todo: 'BUG: long location widens #f-loc and detail facts (styles.css)' }, async () => {
+test('desktop: very long location/text does not cause horizontal overflow', async () => {
   await h.withApp(async ({ page }) => {
     await h.openApp(page);
     await restore(page, [W({ producer: 'Long', name: 'Location', vintage: Y - 3, quantity: 1, location: 'Loc'.repeat(80), region: 'R'.repeat(200) })]);
