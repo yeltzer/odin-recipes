@@ -160,7 +160,8 @@ function getOcrWorker() {
         });
         // Auto page segmentation copes better with scattered label text than the
         // single-block default; keep spaces between words that are far apart.
-        await worker.setParameters({ tessedit_pageseg_mode: '3', preserve_interword_spaces: '1' });
+        // Photos carry no DPI; telling Tesseract 300 avoids its low-resolution guess.
+        await worker.setParameters({ tessedit_pageseg_mode: '3', preserve_interword_spaces: '1', user_defined_dpi: '300' });
         return worker;
       } catch (err) {
         throw new LabelError(`Couldn’t start text recognition (its language data didn’t download).${offlineHint()} Try again when you’re online`, 'offline', err);
@@ -189,13 +190,15 @@ export async function terminateOcr() {
 export async function ocrLabel(dataUrl, onProgress = () => {}) {
   const run = async () => {
     clearTimeout(ocrIdleTimer);
-    ocrProgress = onProgress;
+    let shown = 0;
+    // Tesseract reports each loading step from 0 again; never move the bar backwards.
+    ocrProgress = (p, phase) => { if (p >= shown) { shown = p; onProgress(p, phase); } };
     try {
-      onProgress(0.02, 'loading');
+      ocrProgress(0.02, 'loading');
       const worker = await getOcrWorker();
       const image = await preprocessForOcr(dataUrl).catch(() => dataUrl);
       const { data } = await worker.recognize(image);
-      onProgress(1, 'recognizing');
+      ocrProgress(1, 'recognizing');
       const text = data?.text || '';
       return { fields: parseLabelText(text), rawText: text };
     } finally {
@@ -671,7 +674,7 @@ const KILL_REST = compile(['imported by', 'importe par', 'importato da', 'import
   .map((text) => ({ text })));
 // A line containing any of these is boilerplate (health warning, contact details, lot codes).
 const KILL_LINE_WORDS = new Set(['surgeon', 'pregnancy', 'pregnant', 'impairs', 'machinery', 'warning', 'sulfites', 'sulphites',
-  'sulfite', 'solfiti', 'sulfitos', 'sulfiti', 'contient', 'enthalt', 'allergens', 'www', 'http', 'https', 'com', 'tel', 'tél', 'fax',
+  'sulfite', 'solfiti', 'sulfitos', 'sulfiti', 'contient', 'enthalt', 'allergens', 'www', 'http', 'https', 'com', 'tel', 'fax',
   'phone', 'email', 'lot', 'ean', 'refund', 'recycle', 'crv', 'nr', 'pruf', 'prufnummer', 'gtin']);
 
 // Words that mark a producer when they start (Château X) or end (X Cellars) a name.
@@ -679,6 +682,8 @@ const PRODUCER_PREFIX = new Set(['chateau', 'domaine', 'dom', 'clos', 'maison', 
   'cantine', 'castello', 'fattoria', 'weingut', 'schloss', 'quinta', 'herdade', 'podere', 'cascina', 'azienda', 'marchesi', 'marchese',
   'conti', 'marques', 'vina', 'vinedos', 'castillo', 'hacienda', 'famille', 'vignobles', 'caves', 'champagne', 'cave', 'agricola',
   'ch', 'cellier', 'mas', 'abbazia', 'feudi', 'poggio', 'villa', 'vigneti', 'casa', 'adega', 'celler', 'heredad', 'coto']);
+const isPrefixWord = (k) => PRODUCER_PREFIX.has(k) || (k.length >= 7 && LONG_PREFIX.some((p) => oneEdit(k, p)));
+const LONG_PREFIX = ['chateau', 'domaine', 'weingut', 'bodegas', 'cantina', 'castello', 'fattoria', 'cascina', 'marchesi', 'vignobles'];
 const PRODUCER_SUFFIX = new Set(['estate', 'estates', 'winery', 'wineries', 'cellars', 'cellar', 'vineyards', 'vineyard', 'wines',
   'vintners', 'family', 'brothers', 'bros', 'weingut']);
 // Prefix words that are also ordinary words: only a producer marker at the start of a line.
@@ -723,18 +728,39 @@ function cleanOcrText(text) {
     });
 }
 
-function matchAt(tokens, i, keys) {
+/** True if a and b differ by at most one insertion, deletion or substitution. */
+function oneEdit(a, b) {
+  if (a === b) return true;
+  if (Math.abs(a.length - b.length) > 1) return false;
+  let i = 0;
+  while (i < a.length && a[i] === b[i]) i++;
+  if (a.length === b.length) return a.slice(i + 1) === b.slice(i + 1);
+  return a.length > b.length ? a.slice(i + 1) === b.slice(i) : a.slice(i) === b.slice(i + 1);
+}
+
+// OCR misreads one letter in long words ("CALIFIGADA", "PAUILLAG"): accept that for words of 8+ letters.
+const FUZZY_MIN = 8;
+const sameWord = (tok, key, fuzzy) => tok === key || (fuzzy && key.length >= FUZZY_MIN && /^\p{L}+$/u.test(tok) && oneEdit(tok, key));
+
+function matchAt(tokens, i, keys, fuzzy = false) {
   if (i + keys.length > tokens.length) return false;
-  for (let j = 0; j < keys.length; j++) if (tokens[i + j].k !== keys[j]) return false;
+  for (let j = 0; j < keys.length; j++) if (!sameWord(tokens[i + j].k, keys[j], fuzzy)) return false;
   return true;
 }
 
 /** Mark every unclaimed occurrence of each phrase with `role`; returns [{entry, start, end}] in text order. */
-function claim(tokens, phrases, role, { allow = [] } = {}) {
+function claim(tokens, phrases, role, { allow = [], fuzzy = false } = {}) {
   const hits = [];
+  // Exact matches first, so a fuzzy match never steals a word that is spelled right elsewhere.
+  for (const pass of fuzzy ? [false, true] : [false]) claimPass(tokens, phrases, role, allow, pass, hits);
+  return hits.sort((a, b) => a.start - b.start);
+}
+
+function claimPass(tokens, phrases, role, allow, fuzzy, hits) {
   for (const e of phrases) {
+    if (fuzzy && !e.keys.some((k) => k.length >= FUZZY_MIN)) continue;
     for (let i = 0; i + e.keys.length <= tokens.length; i++) {
-      if (!matchAt(tokens, i, e.keys)) continue;
+      if (!matchAt(tokens, i, e.keys, fuzzy)) continue;
       const span = tokens.slice(i, i + e.keys.length);
       // Phrases may span a line break: OCR often splits "Napa / Valley".
       if (span.some((t) => t.role && !allow.includes(t.role))) continue;
@@ -743,7 +769,6 @@ function claim(tokens, phrases, role, { allow = [] } = {}) {
       i += e.keys.length - 1;
     }
   }
-  return hits.sort((a, b) => a.start - b.start);
 }
 
 const isYearToken = (t) => /^(19|20)\d\d$/.test(t.k);
@@ -884,7 +909,9 @@ function cleanRun(ts) {
   if (!run.length || run.every((t) => STYLE_ONLY.has(t.k) || PARTICLES.has(t.k))) return null;
   const good = run.filter(wordlike).length;
   const strong = run.some((t) => !PARTICLES.has(t.k) && t.o.length >= 3 && wordlike(t));
-  return strong && good / run.length >= 0.6 ? run : null;
+  // A lone short word ("tal", "ee") on a line of numbers is OCR debris, not a name.
+  const letters = run.reduce((n, t) => n + t.o.length, 0);
+  return strong && letters >= 4 && good / run.length >= 0.6 ? run : null;
 }
 
 /** Contiguous runs of unclaimed tokens within a line (split at claimed tokens and commas). */
@@ -906,8 +933,14 @@ function producerFromLine(lt, next = []) {
   for (let i = 0; i < lt.length; i++) {
     const t = lt[i];
     // The marker itself must be free, except "Champagne" in "Champagne Bollinger".
-    if (!PRODUCER_PREFIX.has(t.k) || (t.role && !(t.role === 'region' && t.k === 'champagne'))
+    if (!isPrefixWord(t.k) || (t.role && !(t.role === 'region' && t.k === 'champagne'))
       || (WEAK_PREFIX.has(t.k) && i !== first)) continue;
+    if (!PRODUCER_PREFIX.has(t.k)) {
+      // Misread marker word ("CHATFAU"): show it spelled right, in the same case.
+      const fixed = LONG_PREFIX.find((p) => oneEdit(t.k, p));
+      t.o = t.o === t.o.toUpperCase() ? fixed.toUpperCase() : titleWord(fixed);
+      t.k = fixed;
+    }
     const run = [t];
     for (let j = i + 1; j < lt.length && run.length < 7; j++) {
       const u = lt[j];
@@ -985,7 +1018,7 @@ export function parseLabelText(text, now = new Date()) {
 
   // Vocabulary.
   let releaseRegions = () => {};
-  const regionHits = claim(tokens, REGIONS, 'region');
+  const regionHits = claim(tokens, REGIONS, 'region', { fuzzy: true });
   if (regionHits.length) {
     // A place in "Bottled by X, Oakville, CA" is the winery's address, not the appellation.
     const lineOf = (i) => lines.find((l) => i >= l.start && i < l.end);
@@ -1020,7 +1053,7 @@ export function parseLabelText(text, now = new Date()) {
   const varietals = grapes.filter((g) => g !== 'Cabernet' || !grapes.some((x) => x.startsWith('Cabernet ')))
     .map((g) => (g === 'Cabernet' ? 'Cabernet Sauvignon' : g)).slice(0, 3);
   if (varietals.length) out.varietal = [...new Set(varietals)].join(', ');
-  const classHits = claim(tokens, CLASSIFICATIONS, 'class', { allow: ['region'] })
+  const classHits = claim(tokens, CLASSIFICATIONS, 'class', { allow: ['region'], fuzzy: true })
     // "Chianti Classico", "Saint-Émilion Grand Cru": already part of the appellation.
     .filter((h) => tokens.slice(h.start, h.end).some((t) => t.role === 'class'));
   for (const t of tokens) if (!t.role && isNumToken(t)) t.role = 'num';
@@ -1029,7 +1062,7 @@ export function parseLabelText(text, now = new Date()) {
   if (!out.country && countryHits.length) out.country = countryHits[0].entry.country;
   // "Bottled by X": remember X before the phrase words are claimed as noise.
   const byCandidates = [];
-  for (const h of claim(tokens, BY_PHRASES, 'noise')) {
+  for (const h of claim(tokens, BY_PHRASES, 'noise', { fuzzy: true })) {
     const ln = lines.find((l) => h.start >= l.start && h.start < l.end);
     const run = [];
     for (let i = h.end; i < ln.end && run.length < 6; i++) {
@@ -1043,17 +1076,19 @@ export function parseLabelText(text, now = new Date()) {
     if (run.length) byCandidates.push(run);
   }
 
-  const noiseHits = claim(tokens, NOISE, 'noise');
+  const noiseHits = claim(tokens, NOISE, 'noise', { fuzzy: true });
   releaseRegions();
 
   out.type = guessType(tokens.map((t) => t.k).join(' '), out);
 
+  // Sentences (back-label prose, importer blurbs) never hold the name.
+  const isProse = (lt) => lt.filter((t) => /^\p{L}/u.test(t.o)).length > 10;
   // Producer: a "Château …"/"… Cellars" line, else "bottled by …", else the first line of real words.
   let producerRun = null;
   for (let i = 0; i < lines.length && !producerRun; i++) {
-    producerRun = producerFromLine(lineTokens(lines[i]), lines[i + 1] ? lineTokens(lines[i + 1]) : []);
+    if (!isProse(lineTokens(lines[i]))) producerRun = producerFromLine(lineTokens(lines[i]), lines[i + 1] ? lineTokens(lines[i + 1]) : []);
   }
-  const lineRuns = lines.map((ln) => freeRuns(lineTokens(ln)).map(cleanRun).filter(Boolean));
+  const lineRuns = lines.map((ln) => (isProse(lineTokens(ln)) ? [] : freeRuns(lineTokens(ln)).map(cleanRun).filter(Boolean)));
   if (!producerRun) {
     for (const run of byCandidates) {
       const cleaned = cleanRun(run.filter((t) => t.role === 'by'));
@@ -1080,6 +1115,7 @@ export function parseLabelText(text, now = new Date()) {
   const producerKey = norm(out.producer || '');
   for (const ln of wineEvidence ? lines : []) {
     const lt = lineTokens(ln);
+    if (isProse(lt)) continue;
     // Skip a repeat of the producer ("SILVER OAK" above "Silver Oak Cellars").
     const run = freeRuns(lt).map(cleanRun).find((r) => r && !(producerKey && producerKey.includes(norm(joinTokens(r)))));
     if (!run) continue;
@@ -1105,7 +1141,7 @@ export function parseLabelText(text, now = new Date()) {
 }
 
 const has = (k, re) => re.test(k);
-const WHITE_APPELLATIONS = / (chablis|meursault|montrachet|corton charlemagne|pouilly fuisse|pouilly fume|sancerre|vouvray|savennieres|muscadet|condrieu|chateau grillet|saint veran|macon|soave|gavi|vernaccia|verdicchio|orvieto|fiano|greco di tufo|lugana|rueda|rias baixas|vinho verde|alsace|entre deux mers|mosel|rheingau|wachau|marlborough|collio|alto adige|picpoul de pinet|jurancon|montlouis|quincy|menetou salon|vinho verde) /;
+const WHITE_APPELLATIONS = / (chablis|meursault|montrachet|corton charlemagne|pouilly fuisse|pouilly fume|sancerre|vouvray|savennieres|muscadet|condrieu|chateau grillet|saint veran|macon|soave|gavi|vernaccia|verdicchio|orvieto|fiano|greco di tufo|lugana|rueda|rias baixas|vinho verde|alsace|entre deux mers|mosel|rheingau|wachau|marlborough|collio|alto adige|picpoul de pinet|jurancon|montlouis|quincy|menetou salon) /;
 
 /**
  * Guess the wine type from label text (any case/accents) and already-found fields.
@@ -1293,7 +1329,7 @@ export async function claudeReadLabel(dataUrl, apiKey, model = 'claude-opus-5-5'
   }
 
   if (response.stop_reason === 'refusal') {
-    throw new LabelError('Claude declined to read this photo. Try a different photo, or type the details', 'refusal');
+    throw new LabelError('Claude declined to read this photo. Try a different photo', 'refusal');
   }
   if (response.stop_reason === 'max_tokens') {
     throw new LabelError('Claude’s answer was cut off. Try again', 'parse');

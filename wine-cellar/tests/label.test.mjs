@@ -142,6 +142,12 @@ const LABELS = [
   ['Napa split across lines by OCR',
     'Opus One\n2018\nNapa\nValley\nRed Wine',
     { producer: 'Opus One', appellation: 'Napa Valley', vintage: 2018, type: 'Red' }],
+  ['one-letter OCR misreads in long words',
+    'CHATFAU LATOUR\nPAUILLAG\nAPPELLATION PAUILLAC CONTROLFE\n2O10',
+    { producer: 'Chateau Latour', appellation: 'Pauillac', vintage: 2010, name: undefined }],
+  ['misread legal line and debris next to numbers',
+    'MARQUES DE MURRIETA\nRIOJA\nRESERVA\nDENOMINACION DE ORIGEN CALIFIGADA\n2018\n750 tal 14% vol',
+    { producer: 'Marques de Murrieta', name: 'Reserva', vintage: 2018 }],
   ['country only from "Product of"',
     'Bodega Garzón\nTannat\n2020\nProduct of Uruguay',
     { producer: 'Bodega Garzón', varietal: 'Tannat', country: 'Uruguay' }],
@@ -156,6 +162,15 @@ test('parseLabelText: non-label text yields nothing but a default type', () => {
   assert.deepEqual(parse(''), { type: 'Red' });
   assert.deepEqual(parse('   \n\n  |||  ~~ '), { type: 'Red' });
   assert.deepEqual(parseLabelText(undefined, NOW), { type: 'Red' });
+});
+
+test('parseLabelText: long back-label prose stays fast and does not become the name', () => {
+  const prose = 'This wine was aged for eighteen months in French oak barrels and shows notes of cassis, cedar and tobacco. '.repeat(30);
+  const t0 = performance.now();
+  const f = parse(`Chateau Example\nPauillac\n2016\n${prose}`);
+  assert.ok(performance.now() - t0 < 500, 'parse took too long');
+  assert.equal(f.producer, 'Chateau Example');
+  assert.equal(f.name, undefined);
 });
 
 test('parseLabelText: future years are not vintages', () => {
