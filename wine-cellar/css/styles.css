@@ -486,6 +486,54 @@ main { max-width: 1080px; margin: 0 auto; padding: 2rem clamp(1rem, 4vw, 2.5rem)
 .progress em { position: relative; font-style: normal; font-size: 0.875rem; padding: 0 0.75rem; line-height: 28px; }
 .progress.indeterminate span { width: 40% !important; animation: slide 1.2s ease-in-out infinite; }
 @keyframes slide { from { left: -40%; } to { left: 100%; } }
+/* ---------- Drinking-window provenance (where a window comes from) ----------
+   Calm on purpose: slate outline + text, no new hues (colour is for wine age).
+   The words carry the meaning; the border style (dashed = rough estimate) and
+   the optional icon only repeat it. Text is --text or --text-2, both at least
+   4.5:1 on --bg, --surface and --surface-2 in light and dark. */
+.win-src {
+  display: inline-flex; align-items: center; gap: 0.3rem; vertical-align: middle;
+  font-size: 0.75rem; font-weight: 600; line-height: 1.2; letter-spacing: 0.01em;
+  color: var(--text); background: transparent;
+  border: 1px solid var(--field-line); border-radius: 999px; padding: 0.15rem 0.55rem;
+  white-space: nowrap; max-width: 100%; overflow: hidden; text-overflow: ellipsis;
+}
+.win-src svg, .win-src .win-src-icon { width: 0.85em; height: 0.85em; flex: none; fill: none; stroke: currentColor; stroke-width: 2; }
+.win-src--rough { border-style: dashed; color: var(--text-2); font-weight: 500; }
+.win-src--web { border-color: var(--text); }
+.win-src--manual { border-color: var(--text-2); }
+.win-src--import { border-color: var(--field-line); color: var(--text-2); }
+button.win-src { cursor: pointer; font-family: inherit; }
+button.win-src:hover { background: var(--surface-2); }
+/* Compact marker for cellar list rows ("est."). */
+.win-est { font-size: 0.75rem; color: var(--text-2); font-style: italic; margin-left: 0.25rem; white-space: nowrap; }
+
+.win-prov { display: flex; flex-wrap: wrap; align-items: center; gap: 0.4rem 0.6rem; margin: 0.35rem 0 0; }
+.win-prov .muted { font-size: 0.8125rem; }
+.win-sources { margin: 0.5rem 0 0; font-size: 0.875rem; }
+.win-sources > summary { cursor: pointer; color: var(--text); font-weight: 600; padding: 0.35rem 0; min-height: 44px; display: flex; align-items: center; gap: 0.35rem; }
+.win-sources > summary:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; border-radius: var(--radius-sm); }
+.win-sources ul { list-style: none; margin: 0.25rem 0 0; padding: 0; border-left: 2px solid var(--line); }
+.win-sources li { padding: 0.35rem 0 0.35rem 0.75rem; }
+.win-sources a { color: var(--text); text-decoration: underline; text-underline-offset: 0.2em; overflow-wrap: anywhere; }
+.win-sources a:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.win-sources .win-src-meta { display: block; color: var(--text-2); font-size: 0.8125rem; margin-top: 0.1rem; }
+
+/* Lookup panel: progress, result, and the "Use this window" / "Keep current" choice. */
+.lookup-panel { margin: 0.75rem 0 0; padding: 0.75rem 0.9rem; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); }
+.lookup-panel[hidden] { display: none; }
+.lookup-panel .lookup-window { font-size: 1.125rem; font-weight: 700; margin: 0 0 0.25rem; }
+.lookup-panel .lookup-actions { display: flex; flex-wrap: wrap; gap: 0.5rem; margin-top: 0.6rem; }
+.lookup-panel .lookup-cost { color: var(--text-2); font-size: 0.8125rem; margin: 0.4rem 0 0; }
+.lookup-progress { display: flex; align-items: center; gap: 0.6rem; }
+.lookup-progress progress { flex: 1; min-width: 6rem; accent-color: var(--accent); }
+
+@media (forced-colors: active) {
+  .win-src { border: 1px solid CanvasText; color: CanvasText; }
+  .win-src--rough { border-style: dashed; }
+  .win-sources a { color: LinkText; }
+}
+
 @media (prefers-reduced-motion: reduce) { .progress.indeterminate span { animation: none; width: 100% !important; } }
 
 .form-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 0.9rem 1rem; }

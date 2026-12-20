@@ -12,9 +12,11 @@ const TODAY = new Date(2026, 11, 19); // 19 Dec 2026, Q4
 
 test('estimates Barolo as long-lived', () => {
   const w = estimateWindow({ name: 'Barolo', varietal: 'Nebbiolo', vintage: 2016, type: 'Red' }, TODAY);
-  assert.equal(w.from, 2024);
-  assert.equal(w.to, 2041);
+  // 8–25 yrs for Barolo, stretched for a great Piedmont vintage (2016 is rated 5).
+  assert.equal(w.from, 2025);
+  assert.equal(w.to, 2046);
   assert.match(w.basis, /Barolo/);
+  assert.match(w.basis, /strong 2016 Piedmont vintage/);
 });
 
 test('estimates Sauvignon Blanc as drink-young', () => {

@@ -2,6 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  detectExportSource,
   parseCSV, rowsToWines, toCSV, detectDelimiter, decodeText, parseLocaleNumber, parseBottleSize, parseVintage,
   HISTORY_EXPORT_COLUMNS, normHeader,
 } from '../js/csv.js';
@@ -259,5 +260,32 @@ test('a full export of every field round-trips', () => {
     appellation: 'Saint-Estèphe', region: 'Bordeaux', country: 'France', sizeMl: 1500, quantity: 6, location: 'Rack A', bin: 'Row 2',
     purchaseDate: '2015-03-01', purchasePrice: 140.5, value: 210, drinkFrom: 2023, drinkBy: 2045, score: 95, notes: 'Decant, 2 hours',
   };
-  assert.deepEqual(rowsToWines(parseCSV(toCSV([src])))[0], src);
+  // The window comes back labelled as imported (the CSV has no provenance column), with no app name.
+  assert.deepEqual(rowsToWines(parseCSV(toCSV([src])))[0], { ...src, windowSource: 'import' });
+});
+
+test('imported drinking windows are labelled with their source app', () => {
+  const ct = 'iWine,Vintage,Wine,Producer,Color,Category,BeginConsume,EndConsume\n'
+    + '456,2016,Barolo,Conterno,Red,Dry,2026,2045\n'
+    + '457,2019,Morgon,Lapierre,Red,Dry,9999,9999\n'
+    + '458,2018,Hermitage,Chave,Red,Dry,,2050\n';
+  const [barolo, morgon, herm] = importCSV(ct);
+  assert.deepEqual([barolo.windowSource, barolo.windowImportedFrom], ['import', 'CellarTracker']);
+  assert.equal(morgon.windowSource, undefined); // 9999 = no window: nothing to label
+  assert.equal(morgon.windowImportedFrom, undefined);
+  assert.deepEqual([herm.drinkBy, herm.windowSource, herm.windowImportedFrom], [2050, 'import', 'CellarTracker']);
+
+  // CellarTracker without iWine: still recognised from its other columns.
+  const ct2 = importCSV('Wine,Producer,Vintage,Locale,MasterVarietal,BeginConsume,EndConsume\nMonte Bello,Ridge,2019,"USA, California",Cabernet Sauvignon,2027,2045\n');
+  assert.equal(ct2[0].windowImportedFrom, 'CellarTracker');
+
+  const viv = importCSV('Winery,Wine name,Vintage,Scan date,Drinking Window,Link to wine\nCloudy Bay,Sauvignon Blanc,2023,2024-06-02,2023 - 2026,https://www.vivino.com/w/1\n');
+  assert.deepEqual([viv[0].drinkFrom, viv[0].drinkBy, viv[0].windowSource, viv[0].windowImportedFrom], [2023, 2026, 'import', 'Vivino']);
+
+  // A plain spreadsheet (or Cellarbook's own export): imported, app unknown.
+  const plain = importCSV('Producer,Wine,Vintage,Begin Consume,End Consume\nRidge,Monte Bello,2019,2027,2045\nRidge,Lytton Springs,2021,,\n');
+  assert.deepEqual([plain[0].windowSource, plain[0].windowImportedFrom], ['import', undefined]);
+  assert.equal(plain[1].windowSource, undefined);
+  assert.equal(detectExportSource(['producer', 'wine', 'beginconsume', 'endconsume', 'sizeml']), '');
+  assert.equal(detectExportSource(['iwine', 'wine']), 'CellarTracker');
 });
