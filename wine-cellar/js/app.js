@@ -4,16 +4,29 @@ import {
   quarterLabel, quarterOf, nextOpenDate, bottlesByDrinkBy,
 } from './windows.js';
 import { resizeImage, resizeImageSet, ocrLabel, claudeReadLabel, BOTTLE_SIZES } from './label.js';
-import { barChart, proportionBars, dataTable } from './charts.js';
+import { barChart, proportionBars, dataTable, lineChart } from './charts.js';
 import { toCSV, parseCSV, rowsToWines, readTextFile, HISTORY_EXPORT_COLUMNS } from './csv.js';
 import { sanitizeBackup, sanitizeWine, isSafeImageDataUrl } from './sanitize.js';
 import { SAMPLE_WINES, SAMPLE_CONSUMED } from './sample.js';
+import {
+  sanitizeRacks, occupancy, renderStorageMap, renderRackEditor, findWineSlots, autoPlace, removeSlotsOnConsume,
+  unplacedCount, trimSlotsToQuantity, repairSlots, importFromLocationText, slotKey, RACKS_SETTING,
+} from './racks.js';
+import { planToEvents, toICS, ICS_FILENAME, ICS_MIME, ICS_MODES } from './ics.js';
+import {
+  reconstructSeries, takeSnapshot, upsertSnapshot, sanitizeSnapshots, mergeSnapshots, SNAPSHOTS_KEY,
+} from './valuehistory.js';
 
 // ---------- State ----------
 const state = {
   wines: [],
   consumed: [],
-  settings: { reader: 'auto', apiKey: '', model: 'claude-opus-5-5', currency: '$', theme: '' },
+  settings: { reader: 'auto', apiKey: '', model: 'claude-opus-5-5', currency: '$', theme: '', icsMode: 'quarterly' },
+  // Storage units and monthly value snapshots are kept out of `settings`: the
+  // settings loop and bind() treat every value there as a string.
+  racks: [],
+  valueSnapshots: [],
+  mapFind: null, // wine highlighted on the storage map ("Find in map")
   planBucket: 'thisQ',
   food: 'any',
 };
@@ -82,6 +95,15 @@ async function init() {
   for (const k of Object.keys(state.settings)) {
     state.settings[k] = await db.getSetting(k, state.settings[k]);
   }
+  if (!ICS_MODES.includes(state.settings.icsMode)) state.settings.icsMode = 'quarterly';
+  state.racks = sanitizeRacks(await db.getSetting(RACKS_SETTING, []));
+  state.valueSnapshots = sanitizeSnapshots(await db.getSetting(SNAPSHOTS_KEY, []));
+  // One value snapshot a month (a later start in the same month replaces it).
+  // An empty cellar isn't recorded. Best effort: never blocks start-up.
+  if (state.wines.some((w) => Number(w.quantity) > 0)) {
+    const snaps = upsertSnapshot(state.valueSnapshots, takeSnapshot(state, today()));
+    db.setSetting(SNAPSHOTS_KEY, snaps).then(() => { state.valueSnapshots = snaps; }, () => {});
+  }
   applyTheme();
   setupNav();
   setupCellarFilters();
@@ -89,6 +111,8 @@ async function init() {
   setupSettings();
   setupDrinkDialog();
   setupPicks();
+  setupPlanExport();
+  setupMap();
   $$('[data-toggle-table]').forEach((b) => b.addEventListener('click', () => {
     const id = b.dataset.toggleTable;
     const t = $(`#table-${id}`);
@@ -139,6 +163,7 @@ function renderView(v) {
 function route() {
   const v = currentView();
   const changed = v !== lastView;
+  if (!isMapRoute()) state.mapFind = null; // "Find in map" lasts while the map is open
   const first = lastView === null;
   lastView = v;
   // Back/forward or a tab change while a sheet is open: close it (cancel, nothing logged).
@@ -171,6 +196,10 @@ const FOCUS_KEYS = ['open', 'drink', 'inc', 'dec', 'bucket', 'food', 'undo'];
 function focusSelector(el) {
   if (!el || el === document.body || el.closest('dialog')) return null;
   if (el.id) return `#${CSS.escape(el.id)}`;
+  // A storage-map slot: its unit and position (the map is redrawn on every change).
+  const slot = el.closest('.rk-slot');
+  const unit = slot?.closest('[data-rack-id]');
+  if (slot && unit) return `[data-rack-id="${CSS.escape(unit.dataset.rackId)}"] .rk-slot[data-row="${Number(slot.dataset.row)}"][data-col="${Number(slot.dataset.col)}"]`;
   for (const k of FOCUS_KEYS) {
     const host = el.closest(`[data-${k}]`);
     if (host) {
@@ -237,6 +266,7 @@ function renderDashboard() {
     kpi(`Opened in ${now.getFullYear()}`, openedYear.toLocaleString(), avgRatingText(state.consumed.filter((c) => new Date(c.date) >= yearStart))),
   ].join('');
 
+  $('#btn-ics').hidden = !wines.length;
   if (!state.wines.length) {
     $('#plan-tiles').innerHTML = '';
     $('#plan-list').innerHTML = `<div class="empty">
@@ -488,6 +518,55 @@ function renderCharts(wines, now) {
   months.forEach((m) => { m.tip = `<strong>${esc(m.d.toLocaleDateString(undefined, { month: 'long', year: 'numeric' }))}</strong><br>${num(m.value)} opened`; });
   barChart($('#chart-opened'), months, { height: 180, unit: 'opened', emptyText: 'Bottles you open will show up here.' });
   dataTable($('#table-opened'), ['Month', 'Bottles opened'], months.map((m) => [m.d.toLocaleDateString(undefined, { month: 'long', year: 'numeric' }), m.value]));
+
+  renderValueChart(now);
+}
+
+/** "Value over time": reconstructed months, overlaid with recorded snapshots; this month is always live. */
+function renderValueChart(now) {
+  const snaps = upsertSnapshot(state.valueSnapshots, takeSnapshot(state, now));
+  const vs = mergeSnapshots(reconstructSeries(state.wines, state.consumed, { months: 24, today: now }), snaps);
+  const monthLabel = (m, long = false) => new Date(Number(m.slice(0, 4)), Number(m.slice(5)) - 1, 1)
+    .toLocaleDateString(undefined, long ? { month: 'long', year: 'numeric' } : { month: 'short', year: '2-digit' });
+  const hasInvested = vs.some((p) => p.invested > 0);
+  const source = (p) => (p.source === 'snapshot' ? 'Recorded' : 'Estimated');
+  // Axis ticks: compact from five figures up ($12.5K), so the labels stay short on a phone.
+  const tick = (v) => (v >= 10000
+    ? `${state.settings.currency}${v.toLocaleString(undefined, { notation: 'compact', maximumFractionDigits: 1 })}`
+    : money(v));
+  lineChart($('#chart-value'), vs.map((p) => ({
+    label: monthLabel(p.month),
+    values: p,
+    tip: `<strong>${esc(monthLabel(p.month, true))}</strong><br>Value: ${esc(money(p.value))}`
+      + (hasInvested ? `<br>Invested: ${esc(money(p.invested))}` : '')
+      + `<br>${esc(plural(p.bottles, 'bottle'))}<br><small>${source(p)}</small>`,
+  })), {
+    series: [
+      { key: 'value', label: 'Value', cls: 'line-value', area: true },
+      ...(hasInvested ? [{ key: 'invested', label: 'Invested', cls: 'line-invested' }] : []),
+    ],
+    format: tick,
+    name: 'Cellar value by month',
+    emptyText: 'Add bottles with a price or value to see this.',
+  });
+  // dataTable escapes every cell.
+  dataTable($('#table-value'), ['Month', 'Bottles', 'Value', 'Invested', 'Source'],
+    vs.map((p) => [monthLabel(p.month, true), p.bottles, money(p.value), money(p.invested), source(p)]));
+}
+
+// ---------- Calendar export (drink plan → .ics) ----------
+/** The events "Add to calendar" downloads: the same plan (and history) as the dashboard tiles. */
+function planEvents(now = today()) {
+  const mode = ICS_MODES.includes(state.settings.icsMode) ? state.settings.icsMode : 'quarterly';
+  return planToEvents(inCellar(), now, { consumed: state.consumed, mode });
+}
+function setupPlanExport() {
+  $('#btn-ics').addEventListener('click', () => {
+    const events = planEvents();
+    if (!events.length) { toast('Nothing to schedule in the next year.'); return; }
+    download(ICS_FILENAME, toICS(events, { now: new Date() }), ICS_MIME);
+    toast(`${plural(events.length, 'reminder')} downloaded. Open the file to add ${events.length === 1 ? 'it' : 'them'} to your calendar.`);
+  });
 }
 
 // ---------- Cellar ----------
@@ -496,11 +575,176 @@ function setupCellarFilters() {
   ['#f-search', '#f-type', '#f-ready', '#f-loc', '#f-sort', '#f-gone', '#f-group'].forEach((s) => $(s).addEventListener('input', renderCellarList));
 }
 
+const isMapRoute = () => location.hash.startsWith('#cellar/map');
+
 function renderCellar() {
+  const map = isMapRoute();
+  $('#cellar-map').hidden = !map;
+  $('#wine-list').hidden = map;
+  $('#view-cellar .filters').hidden = map;
+  $$('#cellar-layout [data-layout]').forEach((a) => {
+    if ((a.dataset.layout === 'map') === map) a.setAttribute('aria-current', 'true');
+    else a.removeAttribute('aria-current');
+  });
   const locs = [...new Set(state.wines.map((w) => w.location).filter(Boolean))].sort();
   const cur = $('#f-loc').value;
   $('#f-loc').innerHTML = '<option value="">All locations</option>' + locs.map((l) => `<option value="${esc(l)}" ${l === cur ? 'selected' : ''}>${esc(l)}</option>`).join('');
-  renderCellarList();
+  if (map) { renderCellarCount(); renderMap(); } else renderCellarList();
+}
+
+function renderCellarCount() {
+  const bottles = state.wines.reduce((s, w) => s + Math.max(0, Number(w.quantity) || 0), 0);
+  $('#cellar-count').textContent = `${plural(bottles, 'bottle')} · ${plural(state.wines.filter((w) => w.quantity > 0).length, 'wine')}`;
+}
+
+// ---------- Storage map (#cellar/map) ----------
+let rackEditor = null;
+let findFocusPending = false;
+/** "Basement A · B4, Basement A · B5 and 3 more" (plain text: callers escape or use textContent). */
+function slotSummary(where, max = 3) {
+  const labels = where.map((s) => s.label);
+  return labels.length > max ? `${labels.slice(0, max).join(', ')} and ${labels.length - max} more` : labels.join(', ');
+}
+
+function renderMap() {
+  const wines = inCellar();
+  const find = state.mapFind ? wines.find((w) => w.id === state.mapFind) : null;
+  const host = $('#map-host');
+  if (!state.racks.length) {
+    host.innerHTML = '<p class="empty">No storage units yet. Add a rack, fridge, shelf or box below, or create them from the locations you’ve typed.</p>';
+    $('#map-edit').open = true;
+  } else {
+    const view = renderStorageMap(host, state.racks, wines, {
+      highlightWineId: find?.id ?? null,
+      onSlotClick: ({ rack, row, col, entry, label }) => {
+        if (!entry) { toast(`${label} is empty`); return; }
+        state.mapFind = entry.wine.id;
+        openWine(entry.wine.id, null, { slot: { rackId: rack.id, row, col } });
+      },
+      onPlace: placeAllUnplaced,
+    });
+    // Lets focusSelector() find a slot again after a redraw.
+    for (const { rack, view: v } of view.racks) v.root.parentElement.dataset.rackId = rack.id;
+    if (findFocusPending && find) {
+      findFocusPending = false;
+      // After route() has finished moving focus to the view heading.
+      setTimeout(() => {
+        const b = $('#map-host .rk-slot.is-hl');
+        if (!b) return;
+        b.focus({ preventScroll: true });
+        b.scrollIntoView({ block: 'center', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
+      }, 0);
+    }
+  }
+  const found = $('#map-found');
+  found.hidden = !find;
+  found.replaceChildren();
+  if (find) {
+    const where = findWineSlots(find, state.racks);
+    const loose = unplacedCount(find);
+    const text = document.createElement('span');
+    text.textContent = `${wineTitle(find)} ${vintageLabel(find)}: ${where.length ? where.map((s) => s.label).join(', ') : 'not placed'}`
+      + (where.length && loose ? ` · ${plural(loose, 'bottle')} not placed` : '');
+    const clear = document.createElement('button');
+    clear.type = 'button';
+    clear.className = 'btn-text';
+    clear.id = 'map-clear';
+    clear.textContent = 'Clear';
+    clear.addEventListener('click', () => { state.mapFind = null; renderMap(); $('#view-toggle-map').focus(); });
+    found.append(text, clear);
+  }
+  if (!rackEditor) {
+    rackEditor = renderRackEditor($('#racks-editor'), state.racks, {
+      wines: state.wines,
+      onChange: async (racks) => {
+        try {
+          await saveRacks(racks);
+        } catch (err) {
+          dbError(err, 'save the storage units');
+        }
+        rerender(); // redraws the map, and the editor from state (undoing a failed change)
+      },
+    });
+  } else {
+    rackEditor.update(state.racks, state.wines);
+  }
+}
+
+/**
+ * Save the storage units, plus any wines whose slots change with them, and
+ * un-place bottles whose unit was deleted or shrunk. State changes only after
+ * both writes succeed; if the wines can't be saved, the units are put back.
+ */
+async function saveRacks(racks, changedWines = []) {
+  const clean = sanitizeRacks(racks);
+  const changed = new Map(changedWines.map((w) => [w.id, w]));
+  for (const f of repairSlots(clean, state.wines.map((w) => changed.get(w.id) || w))) changed.set(f.id, f);
+  const wines = [...changed.values()];
+  const prev = state.racks;
+  await db.setSetting(RACKS_SETTING, clean);
+  if (wines.length) {
+    try {
+      await db.putMany('wines', wines);
+    } catch (err) {
+      await db.setSetting(RACKS_SETTING, prev).catch(() => {});
+      throw err;
+    }
+  }
+  state.racks = clean;
+  wines.forEach(setWine);
+}
+
+async function placeAllUnplaced() {
+  const occ = occupancy(state.racks, state.wines);
+  const now = new Date().toISOString();
+  const changed = [];
+  for (const w of inCellar()) {
+    const n = unplacedCount(w);
+    if (!n) continue;
+    const placed = autoPlace(w, state.racks, occ, n);
+    if (!placed.length) continue;
+    const next = { ...w, slots: [...(w.slots || []), ...placed], updatedAt: now };
+    placed.forEach((s, i) => occ.set(slotKey(s), { wine: next, index: (w.slots || []).length + i }));
+    changed.push(next);
+  }
+  if (!changed.length) { toast('No free slots left. Add a unit or make one bigger.', true); return; }
+  try {
+    await db.putMany('wines', changed);
+  } catch (err) {
+    dbError(err, 'place the bottles');
+    return;
+  }
+  changed.forEach(setWine);
+  rerender();
+  const left = inCellar().reduce((s, w) => s + unplacedCount(w), 0);
+  toast(`Placed bottles of ${plural(changed.length, 'wine')}${left ? ` · ${plural(left, 'bottle')} didn’t fit` : ''}`);
+}
+
+/** New slots for `count` more bottles of `w` (none when there are no units). */
+function placeNew(w, count, opts) {
+  if (!state.racks.length || !(count > 0)) return [];
+  return autoPlace(w, state.racks, occupancy(state.racks, state.wines.filter((x) => x.id !== w.id)), count, opts);
+}
+
+function setupMap() {
+  // Migration from free-text locations: only ever a suggestion, never automatic.
+  $('#rack-suggest').addEventListener('click', async () => {
+    const { racks, placements, unplaced } = importFromLocationText(state.wines, { existing: state.racks });
+    if (!racks.length) { toast('Every location already has a unit, or no bottles have a location.'); return; }
+    const n = [...placements.values()].reduce((s, p) => s + p.length, 0);
+    if (!confirm(`Create ${racks.map((r) => `${r.name} (${r.rows}×${r.cols})`).join(', ')} and place ${plural(n, 'bottle')}?`
+      + (unplaced ? ` ${plural(unplaced, 'bottle')} won’t fit.` : ''))) return;
+    const now = new Date().toISOString();
+    const changed = state.wines.filter((w) => placements.has(w.id)).map((w) => ({ ...w, slots: placements.get(w.id), updatedAt: now }));
+    try {
+      await saveRacks([...state.racks, ...racks], changed);
+    } catch (err) {
+      dbError(err, 'create the units');
+      return;
+    }
+    rerender();
+    toast(`Created ${plural(racks.length, 'unit')}`);
+  });
 }
 
 function renderCellarList() {
@@ -532,8 +776,7 @@ function renderCellarList() {
   }[sort];
   list.sort((a, b) => { const x = key(a); const y = key(b); return x < y ? -1 : x > y ? 1 : 0; });
 
-  const bottles = state.wines.reduce((s, w) => s + Math.max(0, Number(w.quantity) || 0), 0);
-  $('#cellar-count').textContent = `${plural(bottles, 'bottle')} · ${plural(state.wines.filter((w) => w.quantity > 0).length, 'wine')}`;
+  renderCellarCount();
 
   let html;
   if (!list.length) {
@@ -607,6 +850,10 @@ async function changeQty(id, delta) {
   const w = state.wines.find((x) => x.id === id);
   if (!w) return false;
   const next = { ...w, quantity: Math.max(0, (Number(w.quantity) || 0) + delta), updatedAt: new Date().toISOString() };
+  // A bottle added goes into the storage map next to its siblings; one taken out frees its slot.
+  const placed = delta > 0 ? placeNew(w, delta) : [];
+  if (placed.length) next.slots = [...(w.slots || []), ...placed];
+  else if (delta < 0 && w.slots) next.slots = trimSlotsToQuantity(next);
   try {
     await db.put('wines', next);
   } catch (err) {
@@ -615,12 +862,13 @@ async function changeQty(id, delta) {
   }
   setWine(next);
   rerender();
-  toast(`${wineTitle(next)}: ${num(next.quantity)} in cellar`);
+  const at = placed.length ? ` · ${slotSummary(findWineSlots({ quantity: placed.length, slots: placed }, state.racks))}` : '';
+  toast(`${wineTitle(next)}: ${num(next.quantity)} in cellar${at}`);
   return true;
 }
 
 // ---------- Wine detail ----------
-function openWine(id, focusAct = null) {
+function openWine(id, focusAct = null, { slot = null } = {}) {
   const w = state.wines.find((x) => x.id === id);
   if (!w) return;
   const now = today();
@@ -633,6 +881,8 @@ function openWine(id, focusAct = null) {
     ['Purchased', [w.purchaseDate && fmtDate(w.purchaseDate), w.purchasePrice && money(w.purchasePrice)].filter(Boolean).join(' · ')],
     ['Value', w.value ? `${money(w.value)} a bottle` : ''], ['Score', w.score ? String(w.score) : ''],
   ].filter(([, v]) => v);
+  const where = findWineSlots(w, state.racks);
+  const loose = unplacedCount(w);
   const body = $('#dlg-wine-body');
   body.innerHTML = `
     <div class="detail-head">
@@ -647,17 +897,41 @@ function openWine(id, focusAct = null) {
     ${windowBar(w, win, now)}
     <p class="muted small">${esc(win.basis)}${w.windowNote ? ` — ${esc(w.windowNote)}` : ''}</p>
     <dl class="facts">${facts.map(([k, v]) => `<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join('')}</dl>
+    ${where.length ? `<p class="small find-where" id="wine-where"><strong>In:</strong> ${esc(slotSummary(where, 6))}${loose ? ` · ${esc(plural(loose, 'bottle'))} not placed` : ''}</p>` : ''}
     ${w.notes ? `<p class="notes">${esc(w.notes)}</p>` : ''}
     ${hist.length ? `<h3>Opened</h3><ul class="mini-history">${hist.map((c) => `<li><span>${esc(fmtDate(c.date))}</span> ${c.rating ? starsRo(c.rating) : ''} <span class="muted">${esc(reasonLabel(c.reason))}${qtySuffix(c.qty)}</span>${c.notes ? `<p>${esc(c.notes)}</p>` : ''}</li>`).join('')}</ul>` : ''}
     <div class="btn-row">
       <button class="btn btn-primary" type="button" data-act="drink" ${w.quantity > 0 ? '' : 'disabled'}>Open a bottle</button>
       <button class="btn" type="button" data-act="edit">Edit</button>
       <button class="btn" type="button" data-act="add">+1 bottle</button>
+      ${state.racks.length && w.quantity > 0 ? `<button class="btn" type="button" data-act="find" id="btn-find-map">${where.length ? 'Find in map' : 'Place in map'}</button>` : ''}
       <button class="btn btn-danger btn-ghost" type="button" data-act="delete">Delete</button>
     </div>`;
   const dlg = $('#dlg-wine');
   body.querySelector('[data-close]').onclick = () => dlg.close();
-  body.querySelector('[data-act="drink"]').onclick = () => { dlg.close(); openDrink(id); };
+  // Opened from a map slot: that bottle is the one that comes out.
+  body.querySelector('[data-act="drink"]').onclick = () => { dlg.close(); openDrink(id, slot); };
+  body.querySelector('[data-act="find"]')?.addEventListener('click', async () => {
+    const cur = state.wines.find((x) => x.id === id);
+    if (!cur) return;
+    if (!findWineSlots(cur, state.racks).length && unplacedCount(cur)) {
+      // Nothing placed yet: place its bottles first, next to nothing in particular.
+      const placed = placeNew(cur, unplacedCount(cur));
+      if (!placed.length) { toast('No free slots left. Add a unit or make one bigger.', true); return; }
+      const next = { ...cur, slots: [...(cur.slots || []), ...placed], updatedAt: new Date().toISOString() };
+      try {
+        await db.put('wines', next);
+      } catch (err) {
+        dbError(err, 'place the bottles');
+        return;
+      }
+      setWine(next);
+    }
+    state.mapFind = id;
+    findFocusPending = true;
+    dlg.close();
+    if (isMapRoute()) rerender(); else location.hash = '#cellar/map';
+  });
   body.querySelector('[data-act="add"]').onclick = async () => { if (await changeQty(id, 1)) openWine(id, 'add'); };
   body.querySelector('[data-act="edit"]').onclick = () => { dlg.close(); editWine(id); };
   body.querySelector('[data-act="delete"]').onclick = async () => {
@@ -992,6 +1266,9 @@ function wineForm(w, message, onSaved, onCancel = null) {
       box.querySelector('[data-merge]').onclick = async () => {
         const merged = { ...dup, quantity: (Number(dup.quantity) || 0) + n, updatedAt: now };
         if (!safePhoto(dup) && photo) merged.photo = photo;
+        // New bottles go next to the ones already in the map.
+        const placed = placeNew(dup, n);
+        if (placed.length) merged.slots = [...trimSlotsToQuantity(dup), ...placed];
         try {
           await db.put('wines', merged);
         } catch (err) {
@@ -1000,7 +1277,8 @@ function wineForm(w, message, onSaved, onCancel = null) {
         }
         setWine(merged);
         askPersist();
-        onSaved(merged, `Added ${n} to ${wineTitle(merged)}: ${num(merged.quantity)} in cellar`);
+        const at = placed.length ? ` · ${slotSummary(findWineSlots({ quantity: placed.length, slots: placed }, state.racks))}` : '';
+        onSaved(merged, `Added ${n} to ${wineTitle(merged)}: ${num(merged.quantity)} in cellar${at}`);
       };
       box.querySelector('[data-separate]').onclick = () => { form.dataset.allowDuplicate = '1'; form.requestSubmit(); };
       box.querySelector('[data-merge]').focus();
@@ -1017,6 +1295,24 @@ function wineForm(w, message, onSaved, onCancel = null) {
       updatedAt: now,
     };
     delete saved.confidence;
+    // Storage map: a new wine is placed automatically when units exist
+    // (preferring a unit named like its location); an edit that lowers the
+    // count frees the last slots, one that raises it places the extra bottles.
+    const unitFor = (loc) => state.racks.find((r) => r.name.toLowerCase() === String(loc || '').trim().toLowerCase())?.id;
+    let placed = [];
+    if (!w.id) {
+      delete saved.slots;
+      placed = placeNew(saved, Number(saved.quantity) || 0, { preferRackId: unitFor(saved.location) });
+      if (placed.length) saved.slots = placed;
+    } else if (Array.isArray(w.slots) || state.racks.length) {
+      const before = Number(w.quantity) || 0;
+      const after = Number(saved.quantity) || 0;
+      if (after < before && w.slots) saved.slots = trimSlotsToQuantity(saved);
+      else if (after > before) {
+        placed = placeNew(saved, after - before);
+        if (placed.length) saved.slots = [...trimSlotsToQuantity(w), ...placed];
+      }
+    }
     try {
       await db.put('wines', saved);
     } catch (err) {
@@ -1025,7 +1321,7 @@ function wineForm(w, message, onSaved, onCancel = null) {
     }
     setWine(saved);
     askPersist();
-    onSaved(saved);
+    onSaved(saved, !w.id && placed.length ? `Added ${wineTitle(saved)} · ${slotSummary(findWineSlots(saved, state.racks))}` : undefined);
   }
   return form;
 }
@@ -1049,6 +1345,7 @@ function readForm(form) {
 
 // ---------- Drink dialog ----------
 let drinkTarget = null;
+let drinkSlot = null; // the map slot the drink sheet was opened from, if any
 function setupDrinkDialog() {
   const stars = $('#drink-stars');
   // A radio group: Tab lands on it once, arrow keys pick the rating, clicking the
@@ -1081,7 +1378,9 @@ function setupDrinkDialog() {
   $('#dlg-drink').addEventListener('close', async () => {
     const dlg = $('#dlg-drink');
     const id = drinkTarget;
+    const fromSlot = drinkSlot;
     drinkTarget = null; // a stale target can never be logged by a later close
+    drinkSlot = null;
     const w = state.wines.find((x) => x.id === id);
     if (dlg.returnValue !== 'ok' || !w) { setTimeout(restoreFocus, 0); return; }
     const f = $('#drink-form');
@@ -1091,7 +1390,12 @@ function setupDrinkDialog() {
       rating: Number(f.rating.value) || null, notes: f.notes.value.trim(), occasion: f.occasion.value.trim(),
       wineLabel: `${wineTitle(w)} ${vintageLabel(w)}`, type: w.type, price: w.value || w.purchasePrice || null,
     };
+    // Free the bottle's slot in the storage map (computed from the count before
+    // opening). The history entry remembers it, so Undo can put the bottle back.
+    const { slots, freed } = removeSlotsOnConsume(w, qty, { prefer: fromSlot || 'unplaced' });
+    if (freed.length) entry.slots = freed;
     const opened = { ...w, quantity: Math.max(0, Number(w.quantity) - qty), updatedAt: new Date().toISOString() };
+    if (w.slots) opened.slots = slots;
     try {
       await db.putWineAndConsumed(opened, entry); // count and history change together
     } catch (err) {
@@ -1104,11 +1408,12 @@ function setupDrinkDialog() {
     rerender();
     restoreFocus();
     const what = `${reasonLabel(entry.reason)}${qty > 1 ? ` ${qty} bottles of` : ':'} ${wineTitle(opened)}`;
-    toast(`${what}. ${num(opened.quantity)} left.`, false, async () => {
+    const freedText = freed.length ? ` Freed ${slotSummary(findWineSlots({ quantity: freed.length, slots: freed }, state.racks))}.` : '';
+    toast(`${what}. ${num(opened.quantity)} left.${freedText}`, false, async () => {
       if (!state.consumed.some((c) => c.id === entry.id)) return; // already returned from History
       const cur = state.wines.find((x) => x.id === entry.wineId);
       if (!cur) return;
-      const back = { ...cur, quantity: (Number(cur.quantity) || 0) + qty, updatedAt: new Date().toISOString() };
+      const back = returnToCellar(cur, entry);
       try {
         await db.putWineAndConsumed(back, entry, { removeEntry: true });
       } catch (err) {
@@ -1132,10 +1437,27 @@ function paintStars() {
     s.tabIndex = k === Math.max(1, n) ? 0 : -1;
   });
 }
-function openDrink(id) {
+/**
+ * The wine with a history entry's bottles put back: quantity up, and each slot
+ * they left re-taken if it is still free (bottles whose slot was filled in the
+ * meantime stay unplaced).
+ */
+function returnToCellar(w, entry) {
+  const n = Number(entry.qty) || 1;
+  const back = { ...w, quantity: (Number(w.quantity) || 0) + n, updatedAt: new Date().toISOString() };
+  if (Array.isArray(entry.slots) && entry.slots.length) {
+    const occ = occupancy(state.racks, state.wines);
+    const free = entry.slots.filter((s) => !occ.has(slotKey(s)));
+    if (free.length) back.slots = [...trimSlotsToQuantity(w), ...free];
+  }
+  return back;
+}
+
+function openDrink(id, slot = null) {
   const w = state.wines.find((x) => x.id === id);
   if (!w || !(w.quantity > 0)) return;
   drinkTarget = id;
+  drinkSlot = slot;
   const f = $('#drink-form');
   f.reset();
   f.date.value = isoDay();
@@ -1188,7 +1510,7 @@ function renderHistory() {
     const n = Number(c?.qty) || 1;
     if (!c || !confirm(`Put ${n === 1 ? 'this bottle' : `these ${n} bottles`} of ${c.wineLabel || 'wine'} back in the cellar and delete this history entry?`)) return;
     const w = state.wines.find((x) => x.id === c.wineId);
-    const back = w && { ...w, quantity: (Number(w.quantity) || 0) + n, updatedAt: new Date().toISOString() };
+    const back = w && returnToCellar(w, c);
     try {
       if (back) await db.putWineAndConsumed(back, c, { removeEntry: true });
       else await db.delete('consumed', c.id);
@@ -1238,6 +1560,7 @@ function renderSettings() {
   $('#s-model').value = s.model;
   $('#s-currency').value = s.currency;
   $('#s-theme').value = s.theme;
+  $('#s-ics-mode').value = s.icsMode;
   renderStorage().catch(() => {});
 }
 function setupSettings() {
@@ -1263,13 +1586,17 @@ function setupSettings() {
   bind('#s-model', 'model');
   bind('#s-currency', 'currency');
   bind('#s-theme', 'theme', applyTheme);
+  bind('#s-ics-mode', 'icsMode');
   matchMedia('(prefers-color-scheme: dark)').addEventListener('change', applyTheme);
 
   $('#export-csv').addEventListener('click', () => download(`cellar-${isoDay()}.csv`, toCSV(state.wines), 'text/csv'));
   $('#export-history-csv').addEventListener('click', exportHistory);
   $('#export-history').addEventListener('click', exportHistory);
   $('#export-json').addEventListener('click', () => download(`cellar-backup-${isoDay()}.json`,
-    JSON.stringify({ app: 'cellarbook', version: 1, exportedAt: new Date().toISOString(), wines: state.wines, consumed: state.consumed }), 'application/json'));
+    JSON.stringify({
+      app: 'cellarbook', version: 1, exportedAt: new Date().toISOString(),
+      wines: state.wines, consumed: state.consumed, racks: state.racks, valueSnapshots: state.valueSnapshots,
+    }), 'application/json'));
   $('#import-csv').addEventListener('change', async (e) => {
     const file = e.target.files[0];
     e.target.value = '';
@@ -1312,24 +1639,40 @@ function setupSettings() {
       } catch {
         throw new Error('that file isn’t valid JSON');
       }
-      data = sanitizeBackup(parsed); // validates every field; drops anything unsafe
+      // Validates every field and drops anything unsafe; slots are checked
+      // against the backup's units (or the current ones if it has none).
+      data = sanitizeBackup(parsed, { currentRacks: state.racks });
     } catch (err) {
       toast(`Couldn’t restore: ${err.message}`, true);
       return;
     }
-    const { wines, consumed, skipped } = data;
+    const { wines, consumed, skipped, valueSnapshots } = data;
+    const racks = data.racks ?? state.racks; // an older backup keeps the current units
     const skip = skipped.wines || skipped.consumed
       ? `\n\n${[skipped.wines && plural(skipped.wines, 'wine'), skipped.consumed && plural(skipped.consumed, 'history entry', 'history entries')].filter(Boolean).join(' and ')} in the file couldn’t be read and will be skipped.`
       : '';
-    if (!confirm(`Replace your cellar with ${plural(wines.length, 'wine')} and ${plural(consumed.length, 'history entry', 'history entries')} from this backup?${skip}`)) return;
+    const units = data.racks ? ` and ${plural(data.racks.length, 'storage unit')}` : '';
+    if (!confirm(`Replace your cellar with ${plural(wines.length, 'wine')}, ${plural(consumed.length, 'history entry', 'history entries')}${units} from this backup?${skip}`)) return;
+    const prevRacks = state.racks;
+    const prevSnaps = state.valueSnapshots;
     try {
-      await db.replaceAll({ wines, consumed }); // one transaction: on failure the current cellar is untouched
+      // Units and value history live in settings, the cellar in its own stores.
+      // Settings go first; if the cellar can't be replaced (one transaction:
+      // on failure it is untouched), they are put back.
+      await db.setSetting(RACKS_SETTING, racks);
+      await db.setSetting(SNAPSHOTS_KEY, valueSnapshots);
+      await db.replaceAll({ wines, consumed });
     } catch (err) {
+      await db.setSetting(RACKS_SETTING, prevRacks).catch(() => {});
+      await db.setSetting(SNAPSHOTS_KEY, prevSnaps).catch(() => {});
       dbError(err, 'restore');
       return;
     }
     state.wines = wines;
     state.consumed = consumed;
+    state.racks = racks;
+    state.valueSnapshots = valueSnapshots;
+    state.mapFind = null;
     askPersist();
     toast(skip ? `Backup restored (${skipped.wines + skipped.consumed} unreadable records skipped)` : 'Backup restored');
     go('dashboard');
@@ -1345,6 +1688,13 @@ function setupSettings() {
     }
     state.wines = [];
     state.consumed = [];
+    // Storage units are kept (they are furniture); the value history goes with the cellar.
+    try {
+      await db.setSetting(SNAPSHOTS_KEY, []);
+      state.valueSnapshots = [];
+    } catch (err) {
+      console.error(err);
+    }
     toast('All data erased');
     go('dashboard');
   });
