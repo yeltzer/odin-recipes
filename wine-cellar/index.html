@@ -15,6 +15,7 @@
     <link rel="stylesheet" href="css/styles.css" />
   </head>
   <body>
+    <a class="skip-link" href="#main">Skip to content</a>
     <header class="topbar">
       <a class="brand" href="#dashboard" aria-label="Cellarbook home">
         <svg viewBox="0 0 32 32" aria-hidden="true"><path d="M11 3h10v6c0 3 3 4 3 9v10a2 2 0 0 1-2 2H10a2 2 0 0 1-2-2V18c0-5 3-6 3-9z" fill="currentColor"/><rect x="10" y="17" width="12" height="7" rx="1" fill="var(--surface)"/></svg>
@@ -29,7 +30,7 @@
       </nav>
     </header>
 
-    <main id="main">
+    <main id="main" tabindex="-1">
       <!-- DASHBOARD -->
       <section id="view-dashboard" class="view" aria-labelledby="dash-title">
         <div class="view-head">
@@ -71,7 +72,7 @@
               <h2 id="timeline-title">When windows close</h2>
               <p class="muted small">Bottles by the last year of their drinking window.</p>
             </div>
-            <button class="btn-text" data-toggle-table="timeline">Show table</button>
+            <button class="btn-text" type="button" data-toggle-table="timeline" aria-expanded="false" aria-controls="table-timeline">Show table</button>
           </div>
           <div id="chart-timeline"></div>
           <div id="table-timeline" class="table-wrap" hidden></div>
@@ -83,7 +84,7 @@
               <h2 id="opened-title">Bottles opened</h2>
               <p class="muted small">Last 12 months.</p>
             </div>
-            <button class="btn-text" data-toggle-table="opened">Show table</button>
+            <button class="btn-text" type="button" data-toggle-table="opened" aria-expanded="false" aria-controls="table-opened">Show table</button>
           </div>
           <div id="chart-opened"></div>
           <div id="table-opened" class="table-wrap" hidden></div>
@@ -123,6 +124,7 @@
             <option value="value">Sort: value (highest)</option>
             <option value="added">Sort: recently added</option>
           </select>
+          <label class="check"><input type="checkbox" id="f-group" /> Group by location</label>
           <label class="check"><input type="checkbox" id="f-gone" /> Show finished</label>
         </div>
         <ul class="wine-list" id="wine-list"></ul>
@@ -242,10 +244,10 @@
               <option value="spoiled">Corked / spoiled</option>
             </select>
           </label>
-          <label>Bottles <input name="qty" type="number" min="1" value="1" required /></label>
+          <label>Bottles <input name="qty" type="number" inputmode="numeric" min="1" step="1" value="1" required /></label>
           <label>Date <input name="date" type="date" required /></label>
           <fieldset class="stars-field">
-            <legend>Your rating</legend>
+            <legend id="drink-stars-legend">Your rating <span class="muted small">(optional)</span></legend>
             <div class="stars" id="drink-stars"></div>
             <input type="hidden" name="rating" />
           </fieldset>
@@ -253,8 +255,8 @@
           <label class="span-2">Tasting notes <textarea name="notes" rows="3" placeholder="Nose, palate, how it showed, food it went with…"></textarea></label>
         </div>
         <div class="btn-row end">
-          <button class="btn btn-ghost" value="cancel" formnovalidate>Cancel</button>
-          <button class="btn btn-primary" value="ok">Log it</button>
+          <button class="btn btn-ghost" type="button" id="drink-cancel">Cancel</button>
+          <button class="btn btn-primary" type="submit" value="ok">Log it</button>
         </div>
       </form>
     </dialog>
