@@ -12,6 +12,9 @@
 // - unknown fields are dropped unless they are simple values (see EXTRA_KEY).
 import { WINE_TYPES } from './windows.js';
 import { uid } from './db.js';
+// Both import only windows.js, so there is no cycle.
+import { sanitizeSlots, sanitizeRacks, repairSlots } from './racks.js';
+import { sanitizeSnapshots } from './valuehistory.js';
 
 export const LIMITS = {
   text: 300, // producer, name, region, ...
@@ -164,7 +167,7 @@ function cleanExtras(src, out, known) {
 const WINE_TEXT = ['producer', 'name', 'varietal', 'appellation', 'region', 'country', 'location', 'bin'];
 const WINE_KNOWN = new Set([...WINE_TEXT, 'id', 'vintage', 'type', 'sizeMl', 'quantity', 'purchaseDate', 'purchasePrice',
   'value', 'drinkFrom', 'drinkBy', 'peak', 'score', 'notes', 'photo', 'windowNote', 'windowSource', 'createdAt', 'updatedAt',
-  'confidence']);
+  'confidence', 'slots']);
 
 /**
  * Clean the data fields of a wine (no id/timestamps/photo). Used by CSV import.
@@ -222,11 +225,18 @@ export function sanitizeWine(src, { now = new Date().toISOString(), idMap, seen 
   w.photo = isSafeImageDataUrl(src.photo) ? src.photo : null;
   w.createdAt = cleanTimestamp(src.createdAt) || now;
   w.updatedAt = cleanTimestamp(src.updatedAt) || w.createdAt;
+  // Storage-map positions: structure only here (safe ids, integer coordinates,
+  // no duplicates, at most one per bottle). Whether the units exist is checked
+  // against the racks by repairSlots.
+  if (Array.isArray(src.slots)) {
+    const slots = sanitizeSlots(src.slots, { quantity: w.quantity });
+    if (slots.length) w.slots = slots;
+  }
   cleanExtras(src, w, WINE_KNOWN);
   return w;
 }
 
-const CONSUMED_KNOWN = new Set(['id', 'wineId', 'date', 'qty', 'reason', 'rating', 'notes', 'occasion', 'wineLabel', 'type', 'price']);
+const CONSUMED_KNOWN = new Set(['id', 'wineId', 'date', 'qty', 'reason', 'rating', 'notes', 'occasion', 'wineLabel', 'type', 'price', 'slots']);
 
 /** Validate a history (consumed) entry. Returns a clean object or null. */
 export function sanitizeConsumed(src, { idMap, seen } = {}) {
@@ -253,20 +263,34 @@ export function sanitizeConsumed(src, { idMap, seen } = {}) {
     type: cleanTypeValue(src.type) || '',
     price: price === '' ? null : price,
   };
+  // Slots the opened bottles left free, so Undo / "Return to cellar" can put them back.
+  if (Array.isArray(src.slots)) {
+    const slots = sanitizeSlots(src.slots, { quantity: c.qty });
+    if (slots.length) c.slots = slots;
+  }
   cleanExtras(src, c, CONSUMED_KNOWN);
   return c;
 }
 
 /**
  * Validate a whole JSON backup. Accepts a Cellarbook backup object
- * ({ wines, consumed }) or a bare array of wines.
+ * ({ wines, consumed, racks?, valueSnapshots? }) or a bare array of wines.
  * Throws an Error with a user-facing message if it isn't a backup at all.
- * @returns {{wines: object[], consumed: object[], skipped: {wines: number, consumed: number}}}
+ *
+ * `racks` is the clean list of storage units, or null when the backup has none
+ * (an older backup): the caller then keeps its current units. Wine slots are
+ * checked against `racks`, or against the `currentRacks` option when the backup
+ * has none, so no slot points at a missing unit, falls outside one, or is
+ * claimed by two bottles.
+ * @returns {{wines: object[], consumed: object[], racks: object[]|null, valueSnapshots: object[],
+ *   skipped: {wines: number, consumed: number}}}
  */
-export function sanitizeBackup(data, { now = new Date().toISOString() } = {}) {
+export function sanitizeBackup(data, { now = new Date().toISOString(), currentRacks = [] } = {}) {
   const src = Array.isArray(data) ? { wines: data, consumed: [] } : data;
   if (!src || typeof src !== 'object' || !Array.isArray(src.wines)) throw new Error('Not a Cellarbook backup');
   if (src.consumed != null && !Array.isArray(src.consumed)) throw new Error('Backup history is malformed');
+  if (src.racks != null && !Array.isArray(src.racks)) throw new Error('Backup storage units are malformed');
+  if (src.valueSnapshots != null && !Array.isArray(src.valueSnapshots)) throw new Error('Backup value history is malformed');
   if (src.wines.length > LIMITS.wines) throw new Error(`Backup has too many wines (${src.wines.length})`);
   const consumedIn = src.consumed || [];
   if (consumedIn.length > LIMITS.consumed) throw new Error(`Backup has too many history entries (${consumedIn.length})`);
@@ -275,9 +299,19 @@ export function sanitizeBackup(data, { now = new Date().toISOString() } = {}) {
   const wines = src.wines.map((w) => sanitizeWine(w, { now, idMap, seen: seenW })).filter(Boolean);
   const seenC = new Set();
   const consumed = consumedIn.map((c) => sanitizeConsumed(c, { idMap, seen: seenC })).filter(Boolean);
+  const racks = Array.isArray(src.racks) ? sanitizeRacks(src.racks) : null;
+  const fixed = new Map(repairSlots(racks ?? sanitizeRacks(currentRacks), wines).map((w) => [w.id, w]));
+  const repaired = wines.map((w) => {
+    const f = fixed.get(w.id);
+    if (!f) return w;
+    if (!f.slots.length) delete f.slots;
+    return f;
+  });
   return {
-    wines,
+    wines: repaired,
     consumed,
+    racks,
+    valueSnapshots: sanitizeSnapshots(src.valueSnapshots),
     skipped: { wines: src.wines.length - wines.length, consumed: consumedIn.length - consumed.length },
   };
 }
