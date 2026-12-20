@@ -112,3 +112,13 @@ test('auto-place and trim helpers behave as the app uses them', () => {
   assert.equal(placedB.length, 1); // only one slot left in a 2×2 unit
   assert.deepEqual(trimSlotsToQuantity({ quantity: 1, slots: placed }), [placed[0]]);
 });
+
+test('quantity is clamped to 0..99999 (a typo becomes the cap, not 1)', () => {
+  const q = (quantity) => sanitizeWine({ producer: 'X', quantity }, { now: NOW }).quantity;
+  assert.equal(q(1e9), 99999);
+  assert.equal(q('3000000'), 99999);
+  assert.equal(q(99999), 99999);
+  assert.equal(q(-4), 0);
+  assert.equal(q('abc'), 1);
+  assert.equal(sanitizeBackup({ wines: [{ producer: 'Y', quantity: 1e12 }] }, { now: NOW }).wines[0].quantity, 99999);
+});

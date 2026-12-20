@@ -10,7 +10,7 @@
 // - ids match a conservative pattern, so they are safe in data-* attributes
 //   and CSS selectors; bad or duplicate ids are replaced;
 // - unknown fields are dropped unless they are simple values (see EXTRA_KEY).
-import { WINE_TYPES } from './windows.js';
+import { WINE_TYPES, MAX_BOTTLES } from './windows.js';
 import { uid } from './db.js';
 // Both import only windows.js, so there is no cycle.
 import { sanitizeSlots, sanitizeRacks, repairSlots } from './racks.js';
@@ -182,8 +182,9 @@ export function cleanWineFields(src, { dateDayFirst = false } = {}) {
   if ('type' in src) w.type = cleanTypeValue(src.type) || 'Red';
   if ('sizeMl' in src) w.sizeMl = cleanNumber(src.sizeMl, { min: 50, max: 30000, int: true });
   if ('quantity' in src) {
-    const q = cleanNumber(src.quantity, { min: -1e9, max: 100000, int: true });
-    w.quantity = q === '' ? 1 : Math.max(0, q);
+    // Clamped to 0..MAX_BOTTLES (a typo like 1e9 becomes the cap, not 1).
+    const q = cleanNumber(src.quantity, { int: true });
+    w.quantity = q === '' ? 1 : Math.min(MAX_BOTTLES, Math.max(0, q));
   }
   if ('purchaseDate' in src) w.purchaseDate = normalizeDate(src.purchaseDate, { dayFirst: dateDayFirst });
   for (const k of ['purchasePrice', 'value']) if (k in src) w[k] = cleanNumber(src[k], { min: 0, max: 1e8 });
