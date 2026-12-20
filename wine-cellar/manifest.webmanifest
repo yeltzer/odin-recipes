@@ -1,15 +1,25 @@
 {
+  "id": "./",
   "name": "Cellarbook — Wine Cellar Tracker",
   "short_name": "Cellarbook",
   "description": "Track your wine cellar, add bottles from a label photo, and see what to drink this quarter.",
+  "lang": "en",
+  "dir": "ltr",
   "start_url": "./index.html#dashboard",
   "scope": "./",
   "display": "standalone",
   "background_color": "#f3ede3",
   "theme_color": "#6e1f33",
+  "categories": ["food", "lifestyle", "productivity"],
   "icons": [
     { "src": "icons/icon.svg", "sizes": "any", "type": "image/svg+xml" },
-    { "src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png" },
-    { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any maskable" }
+    { "src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ],
+  "shortcuts": [
+    { "name": "Add a bottle", "short_name": "Add", "url": "./index.html#add", "icons": [{ "src": "icons/icon-192.png", "sizes": "192x192" }] },
+    { "name": "Cellar", "url": "./index.html#cellar", "icons": [{ "src": "icons/icon-192.png", "sizes": "192x192" }] },
+    { "name": "History", "url": "./index.html#history", "icons": [{ "src": "icons/icon-192.png", "sizes": "192x192" }] }
   ]
 }
