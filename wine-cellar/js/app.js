@@ -10,7 +10,7 @@ import { sanitizeBackup, sanitizeWine, isSafeImageDataUrl } from './sanitize.js'
 import { SAMPLE_WINES, SAMPLE_CONSUMED } from './sample.js';
 import {
   sanitizeRacks, occupancy, renderStorageMap, renderRackEditor, findWineSlots, autoPlace, removeSlotsOnConsume,
-  unplacedCount, trimSlotsToQuantity, repairSlots, importFromLocationText, slotKey, RACKS_SETTING,
+  unplacedCount, trimSlotsToQuantity, repairSlots, importFromLocationText, slotKey, slotName, RACKS_SETTING,
 } from './racks.js';
 import { planToEvents, toICS, ICS_FILENAME, ICS_MIME, ICS_MODES } from './ics.js';
 import {
@@ -600,10 +600,17 @@ function renderCellarCount() {
 // ---------- Storage map (#cellar/map) ----------
 let rackEditor = null;
 let findFocusPending = false;
-/** "Basement A · B4, Basement A · B5 and 3 more" (plain text: callers escape or use textContent). */
+/**
+ * Slots from findWineSlots() as "Basement A · B4, B5, B6 and 3 more; Fridge · 1-2".
+ * Plain text: callers escape it or set it with textContent.
+ */
 function slotSummary(where, max = 3) {
-  const labels = where.map((s) => s.label);
-  return labels.length > max ? `${labels.slice(0, max).join(', ')} and ${labels.length - max} more` : labels.join(', ');
+  const groups = new Map();
+  for (const s of where) {
+    if (!groups.has(s.rackId)) groups.set(s.rackId, { name: s.rack?.name || 'Unit', at: [] });
+    groups.get(s.rackId).at.push(slotName(s.rack, s.row, s.col));
+  }
+  return [...groups.values()].map(({ name, at }) => `${name} · ${at.slice(0, max).join(', ')}${at.length > max ? ` and ${at.length - max} more` : ''}`).join('; ');
 }
 
 function renderMap() {
@@ -643,7 +650,7 @@ function renderMap() {
     const where = findWineSlots(find, state.racks);
     const loose = unplacedCount(find);
     const text = document.createElement('span');
-    text.textContent = `${wineTitle(find)} ${vintageLabel(find)}: ${where.length ? where.map((s) => s.label).join(', ') : 'not placed'}`
+    text.textContent = `${wineTitle(find)} ${vintageLabel(find)}: ${where.length ? slotSummary(where, 24) : 'not placed'}`
       + (where.length && loose ? ` · ${plural(loose, 'bottle')} not placed` : '');
     const clear = document.createElement('button');
     clear.type = 'button';

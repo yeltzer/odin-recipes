@@ -234,14 +234,21 @@ export function lineChart(container, data, {
     el('text', { x: -8, y: yy + 4, class: 'tick', 'text-anchor': 'end', 'aria-hidden': 'true' }, g).textContent = format((max * i) / 4);
   }
   // X labels: first and last always, then every k-th that doesn't collide.
+  // The first label hangs right of its point and the last one left, so
+  // collisions are checked on each label's actual extent.
+  const anchorOf = (i) => (i === 0 ? 'start' : i === n - 1 ? 'end' : 'middle');
+  const span = (i) => {
+    const lw = labelW(data[i].label);
+    const a = anchorOf(i);
+    return a === 'start' ? [x(i), x(i) + lw] : a === 'end' ? [x(i) - lw, x(i)] : [x(i) - lw / 2, x(i) + lw / 2];
+  };
   const chosen = [];
-  const fits = (i) => chosen.every((j) => Math.abs(x(i) - x(j)) >= (labelW(data[i].label) + labelW(data[j].label)) / 2);
+  const fits = (i) => { const [a, b] = span(i); return chosen.every((j) => { const [c, d] = span(j); return b <= c || a >= d; }); };
   for (const i of [0, n - 1]) if (fits(i)) chosen.push(i);
   const every = Math.max(1, Math.ceil(n / Math.max(1, Math.floor(w / 48))));
   for (let i = 0; i < n; i += every) if (!chosen.includes(i) && fits(i)) chosen.push(i);
   for (const i of chosen) {
-    const anchor = i === 0 ? 'start' : i === n - 1 ? 'end' : 'middle';
-    el('text', { x: x(i), y: h + 18, class: 'tick', 'text-anchor': anchor, 'aria-hidden': 'true' }, g).textContent = data[i].label;
+    el('text', { x: x(i), y: h + 18, class: 'tick', 'text-anchor': anchorOf(i), 'aria-hidden': 'true' }, g).textContent = data[i].label;
   }
 
   // Lines (and the optional area), then direct labels at the right edge,
