@@ -147,27 +147,71 @@ function offlineHint() {
   return typeof navigator !== 'undefined' && navigator.onLine === false ? ' You appear to be offline.' : '';
 }
 
+/**
+ * How long starting the OCR engine may take before a scan fails instead of hanging
+ * (a blocked or unreachable download host otherwise leaves the progress bar up forever).
+ * The first start downloads the engine and all six languages (~15 MB); later starts read
+ * them from the browser cache. Mutable so tests can shorten them.
+ */
+export const OCR_TIMEOUTS = { firstStartMs: 90_000, cachedStartMs: 25_000 };
+const OCR_READY_KEY = 'cellarbook.ocrReady';
+const ocrCached = () => {
+  try { return globalThis.localStorage?.getItem(OCR_READY_KEY) === OCR_LANGS; } catch { return false; }
+};
+
+/** Resolve/reject with `promise`, or reject with `onTimeout()` after `ms`. */
+export function withTimeout(promise, ms, onTimeout) {
+  let timer;
+  const deadline = new Promise((_, reject) => { timer = setTimeout(() => reject(onTimeout()), ms); });
+  return Promise.race([promise, deadline]).finally(() => clearTimeout(timer));
+}
+
 function getOcrWorker() {
   if (!ocrWorker) {
     ocrWorker = (async () => {
+      const ms = ocrCached() ? OCR_TIMEOUTS.cachedStartMs : OCR_TIMEOUTS.firstStartMs;
+      const timedOut = () => new LabelError(`Text recognition didn’t start within ${Math.round(ms / 1000)} seconds (its language data didn’t download).${offlineHint()} Check your connection and try again, or type the details`, 'timeout');
+      const started = Date.now();
       try {
-        await loadScript(TESSERACT_URL);
+        await withTimeout(loadScript(TESSERACT_URL), ms, timedOut);
       } catch (err) {
+        if (err instanceof LabelError) throw err;
         throw new LabelError(`Couldn’t download the text-recognition engine.${offlineHint()} Check your connection, or type the details`, 'offline', err);
       }
+      // createWorker never settles when a language download fails, and it doesn't expose
+      // its Web Worker until it does. Note the Worker it spawns (synchronously, on the
+      // first line of createWorker) so a timed-out start can be shut down.
+      const spawned = [];
+      const RealWorker = globalThis.Worker;
+      if (typeof RealWorker === 'function') {
+        globalThis.Worker = class extends RealWorker {
+          constructor(...args) { super(...args); spawned.push(this); }
+        };
+      }
+      let creating;
       try {
-        const worker = await globalThis.Tesseract.createWorker(OCR_LANGS, 1, {
+        creating = globalThis.Tesseract.createWorker(OCR_LANGS, 1, {
           logger: (m) => {
             if (m.status === 'recognizing text') ocrProgress(0.2 + 0.8 * (m.progress || 0), 'recognizing');
             else if (typeof m.progress === 'number') ocrProgress(0.2 * m.progress, 'loading');
           },
         });
+      } finally {
+        if (RealWorker) globalThis.Worker = RealWorker;
+      }
+      try {
+        const worker = await withTimeout(creating, Math.max(1, ms - (Date.now() - started)), timedOut);
         // Auto page segmentation copes better with scattered label text than the
         // single-block default; keep spaces between words that are far apart.
         // Photos carry no DPI; telling Tesseract 300 avoids its low-resolution guess.
         await worker.setParameters({ tessedit_pageseg_mode: '3', preserve_interword_spaces: '1', user_defined_dpi: '300' });
+        try { globalThis.localStorage?.setItem(OCR_READY_KEY, OCR_LANGS); } catch { /* private mode */ }
         return worker;
       } catch (err) {
+        // Stop the half-started engine (~100 MB) now, and free it if it finishes starting later.
+        for (const w of spawned) { try { w.terminate(); } catch { /* gone */ } }
+        Promise.resolve(creating).then((w) => w?.terminate?.(), () => {});
+        if (err instanceof LabelError) throw err;
         throw new LabelError(`Couldn’t start text recognition (its language data didn’t download).${offlineHint()} Try again when you’re online`, 'offline', err);
       }
     })();
@@ -295,8 +339,13 @@ function tokenize(text) {
   let m;
   while ((m = re.exec(text))) {
     const gap = m[2];
-    const sep = gap === '' ? '' : gap.includes('&') ? ' & ' : /^[-–]$/.test(gap) ? '-' : /^[’']$/.test(gap) ? '’' : ' ';
-    out.push({ o: m[1], k: tokenKey(m[1]), sep, comma: /[,;:/()]/.test(gap) });
+    // An initial ("R. López de Heredia", "E. Guigal") keeps its full stop.
+    // "FX." is "F.X." with a full stop lost.
+    const initial = /^(\p{Lu}|[B-DF-HJ-NP-TV-Z]{2})$/u.test(m[1]) && /^\.(\s|$)/.test(gap)
+      && !/^(ST|MT|DR|CH|JR|SR|MR|SS|NR|KG|SL|SC|NV|BV|CL|ML|HL|LT|NB|PS)$/.test(m[1]);
+    if (initial && m[1].length === 2) m[1] = `${m[1][0]}.${m[1][1]}`;
+    const sep = initial ? '. ' : gap === '' ? '' : gap.includes('&') ? ' & ' : /^[-–]$/.test(gap) ? '-' : /^[’']$/.test(gap) ? '’' : ' ';
+    out.push({ o: m[1], k: tokenKey(m[1]), sep, comma: /[,;:/()]/.test(gap), initial });
   }
   return out;
 }
@@ -619,7 +668,7 @@ const REGIONS = (() => {
     const m = line.match(/^([123]):(.*)$/);
     if (!m) { [region, country] = line.split(';'); continue; }
     for (const text of m[2].split('|')) {
-      tiers[m[1]].push({ text, appellation: REGION_ALIASES[text] || text, region, country, broad: m[1] === '3' });
+      tiers[m[1]].push({ text, appellation: REGION_ALIASES[text] || text, region, country, broad: m[1] === '3', tier: Number(m[1]) });
     }
   }
   return [...compile(tiers[1]), ...compile(tiers[2]), ...compile(tiers[3])];
@@ -666,9 +715,15 @@ const COUNTRIES = compile([
   ['Hungary', 'Magyarország'], ['Greece'], ['Lebanon', 'Liban'], ['Canada'], ['Uruguay'], ['Israel'], ['Switzerland', 'Suisse', 'Schweiz'],
 ].flatMap(([country, ...alts]) => [country, ...alts].map((text) => ({ text, country }))));
 
+// Words of a line that states the appellation.
+const LEGAL_WORDS = new Set(['appellation', 'controlee', 'protegee', 'denominazione', 'denominacion', 'denominacao', 'doc', 'docg',
+  'aoc', 'aop', 'doca', 'dop', 'dot', 'igp', 'qualitatswein', 'pradikatswein', 'anbaugebiet', 'qba', 'qmp']);
+// Company forms: a line holding one is the producer's legal name and address.
+const COMPANY_WORDS = new Set(['societe', 'sc', 'sca', 'scea', 'sarl', 'sas', 'earl', 'gfa', 'srl', 'spa', 'gmbh', 'ltd', 'llc', 'inc', 'pty']);
+
 // Phrases that introduce the producer ("Produced and bottled by Ridge Vineyards").
 const BY_PHRASES = compile([
-  'produced and bottled by', 'grown produced and bottled by', 'vinted and bottled by', 'cellared and bottled by', 'made and bottled by',
+  'produced and bottled by', 'grown produced and bottled by', 'estate grown produced and bottled by', 'vinted and bottled by', 'cellared and bottled by', 'made and bottled by',
   'bottled by', 'produced by', 'made by', 'mis en bouteille par', 'eleve et mis en bouteille par', 'elabore par', 'elaboré par',
   'imbottigliato da', "imbottigliato all'origine da", "imbottigliato all'origine dal", 'imbottigliato dal', 'prodotto e imbottigliato da',
   'embotellado por', 'elaborado y embotellado por', 'embotellado en origen por', 'abgefüllt von', 'abgefullt von', 'erzeuger',
@@ -706,6 +761,13 @@ const TITLES = new Set(['viticoltore', 'viticultor', 'vigneron', 'vignerons', 'p
 // Articles may start a name ("Le Pin", "La Spinetta", "Il Poggione"); other particles may not.
 const ARTICLES = new Set(['la', 'le', 'les', 'el', 'il', 'lo', 'los', 'las', 'the', 'l', 'i']);
 
+// Words that, followed by a number, name a wine ("Bin 389", "Block 3").
+const NUMBERED = new Set(['bin', 'block', 'bloc', 'cuvee', 'cask', 'clone', 'parcel', 'plot', 'vat', 'tinaja', 'barrel']);
+// Burgundy grand crus: the vineyard is the wine's name.
+const GRAND_CRUS = new Set(['Chambertin', 'Chambertin-Clos de Bèze', 'Charmes-Chambertin', 'Clos de la Roche', 'Clos de Tart', 'Musigny',
+  'Bonnes-Mares', 'Clos de Vougeot', 'Romanée-Conti', 'La Tâche', 'Richebourg', 'Échezeaux', 'Grands-Échezeaux', 'Corton',
+  'Corton-Charlemagne', 'Montrachet', 'Bâtard-Montrachet', 'Chevalier-Montrachet']);
+
 // Words that set a year aside as a founding / classification year, not the vintage.
 const FOUNDING = new Set(['since', 'est', 'estd', 'established', 'etabli', 'founded', 'fonde', 'fondee', 'fondata', 'fondato',
   'depuis', 'dal', 'dall', 'seit', 'gegrundet', 'desde', 'fundada', 'fundado', 'circa', 'ca', 'anno', 'copyright']);
@@ -719,10 +781,27 @@ const NOT_YEAR_BEFORE = new Set(['no', 'n', 'nr', 'num', 'number', 'bottle', 'lo
 
 // ---------- Label text parser ----------
 
+// Words only German/Austrian labels use: when present, OCR's "Spátlese", "Griiner", "GroBes"
+// are misread umlauts and ß (German has no á, ó, ô or "ii"), so they can be repaired.
+const GERMAN_CONTEXT = /\b(weingut|qualit\w*wein|pr\w?dikat\w*|\w*abf\w{1,3}llung|trocken|halbtrocken|feinherb|sp\w?tlese|kabinett|auslese|gew\w?chs|smaragd|federspiel|steinfeder|deutschland|deutscher|osterreich|mosel|rheingau|rheinhessen|pfalz|wachau|kamptal|kremstal|burgenland|wurttemberg|franken)\b/;
+const UMLAUT_FIX = { á: 'ä', à: 'ä', â: 'ä', Á: 'Ä', À: 'Ä', Â: 'Ä', ó: 'ö', ò: 'ö', ô: 'ö', õ: 'ö', Ó: 'Ö', Ò: 'Ö', Ô: 'Ö', Õ: 'Ö', ú: 'ü', ù: 'ü', û: 'ü', Ú: 'Ü', Ù: 'Ü', Û: 'Ü' };
+
+function repairGerman(text) {
+  if (!GERMAN_CONTEXT.test(norm(text).replace(/ii/g, 'u'))) return text;
+  return text
+    .replace(/(?<=\p{L})ii(?=\p{Ll})/gu, 'ü')
+    .replace(/(?<=\p{Lu})II(?=\p{Lu})/gu, 'Ü')
+    .replace(/(?<=\p{L})[áàâÁÀÂóòôõÓÒÔÕúùûÚÙÛ]|[áàâÁÀÂóòôõÓÒÔÕúùûÚÙÛ](?=\p{L})/gu, (c) => UMLAUT_FIX[c])
+    .replace(/(?<=\p{Ll})B(?=\p{Ll})/gu, 'ß');
+}
+
 /** Undo common OCR damage: stray symbols, and letters read inside years ("2O15", "20l6"). */
 function cleanOcrText(text) {
-  return String(text)
+  return repairGerman(String(text)
     .replace(/\r\n?/g, '\n')
+    // "ROMANÉE-" / "CONTI": a name hyphenated across a line break. Lowercase on both
+    // sides ("Denomi-" / "nazione") is a word split for space: drop the hyphen.
+    .replace(/(\p{L})[-‐‑][ \t]*\n(?:[ \t]*\n)?[ \t]*(\p{L})/gu, (m, a, b) => (/\p{Ll}/u.test(a) && /\p{Ll}/u.test(b) ? a + b : `${a}-${b}`)))
     .replace(/[|¦_~`^*•·«»“”"<>{}[\]©®™§¶¤#=+\\]/g, ' ')
     // "boutei11e" → "bouteille", "ch0teau" → "choteau": digits wedged between letters.
     .replace(/(?<=\p{L})[10]+(?=\p{L})/gu, (m) => m.replace(/1/g, 'l').replace(/0/g, 'o'))
@@ -768,8 +847,9 @@ function claimPass(tokens, phrases, role, allow, fuzzy, hits) {
       const span = tokens.slice(i, i + e.keys.length);
       // Phrases may span a line break: OCR often splits "Napa / Valley".
       if (span.some((t) => t.role && !allow.includes(t.role))) continue;
-      for (const t of span) if (!t.role || !allow.includes(t.role)) t.role = role;
-      hits.push({ entry: e, start: i, end: i + e.keys.length });
+      const hit = { entry: e, start: i, end: i + e.keys.length };
+      for (const t of span) if (!t.role || !allow.includes(t.role)) { t.role = role; t.hit = hit; }
+      hits.push(hit);
       i += e.keys.length - 1;
     }
   }
@@ -877,7 +957,7 @@ export function titleCase(s) {
     // "d’Asti", "de la", "di": keep particles lowercase except at the start.
     const after = arr[i + 1];
     if (i > 0 && (PARTICLES.has(part) || ((part === 'd' || part === 'l') && /^[’']$/.test(after || ''))) && part !== 'saint' && part !== 'san') return part;
-    return titleWord(part);
+    return titleWord(part).replace(/\.(\p{L})/gu, (x, c) => `.${c.toUpperCase()}`);
   }).join('');
 }
 
@@ -891,7 +971,7 @@ const VOWEL = /[aeiouyàâäéèêëïîôöùûüœæåáíóúñ]/i;
 /** Is this word plausibly real (not OCR confetti like "ee", "rnmw", "IiI")? */
 function wordlike(t) {
   const w = t.o;
-  if (PARTICLES.has(t.k) || ABBREVIATIONS.has(t.k)) return true;
+  if (PARTICLES.has(t.k) || ABBREVIATIONS.has(t.k) || t.initial || t.keepNum) return true;
   if (/^\d/.test(w)) return false;
   if (w.length < 2) return false;
   if (w.length <= 3) return VOWEL.test(w) && (w === w.toUpperCase() || w === w.toLowerCase() || /^\p{Lu}\p{Ll}+$/u.test(w));
@@ -950,7 +1030,8 @@ function producerFromLine(lt, next = []) {
       const u = lt[j];
       // Allow a region word only if nothing else names the house ("Château Margaux").
       const onlyPrefix = run.every((r) => PRODUCER_PREFIX.has(r.k) || PARTICLES.has(r.k));
-      if (u.role && !(u.role === 'region' && onlyPrefix) && !(u.role === 'grape' && onlyPrefix)) break;
+      const samePhrase = u.hit && u.hit === run[run.length - 1].hit; // "Romanée-Conti" is one place
+      if (u.role && !(u.role === 'region' && (onlyPrefix || samePhrase)) && !(u.role === 'grape' && onlyPrefix)) break;
       run.push(u);
       if (u.comma) break;
     }
@@ -977,7 +1058,7 @@ function producerFromLine(lt, next = []) {
       run.unshift(u);
     }
     const cleaned = cleanRun(run.slice(0, -1));
-    if (cleaned) return [...cleaned, t];
+    if (cleaned) return Object.assign([...cleaned, t], { bySuffix: true });
   }
   return null;
 }
@@ -1023,6 +1104,16 @@ export function parseLabelText(text, now = new Date()) {
   // Vocabulary.
   let releaseRegions = () => {};
   const regionHits = claim(tokens, REGIONS, 'region', { fuzzy: true });
+  if (!regionHits.length) {
+    // A one-word line one letter off a region ("ALSAGE"): shorter words need the line to themselves.
+    for (const ln of lines) {
+      const free = tokens.slice(ln.start, ln.end).filter((t) => !t.role);
+      const t = free[0];
+      if (free.length !== 1 || t.k.length < 6 || t.k.length >= FUZZY_MIN || !/^\p{L}+$/u.test(t.k)) continue;
+      const e = REGIONS.find((r) => r.keys.length === 1 && r.keys[0].length >= 6 && oneEdit(t.k, r.keys[0]));
+      if (e) { const i = tokens.indexOf(t); const hit = { entry: e, start: i, end: i + 1 }; t.role = 'region'; t.hit = hit; regionHits.push(hit); break; }
+    }
+  }
   if (regionHits.length) {
     // A place in "Bottled by X, Oakville, CA" is the winery's address, not the appellation.
     const lineOf = (i) => lines.find((l) => i >= l.start && i < l.end);
@@ -1035,8 +1126,21 @@ export function parseLabelText(text, now = new Date()) {
       return [before, after].some((t) => t && !t.role && /^\p{L}/u.test(t.o) && !PARTICLES.has(t.k));
     };
     const pool = regionHits.filter((h) => !byLine(h));
-    const rank = (h) => REGIONS.indexOf(h.entry) * 2 + (glued(h) ? 1 : 0);
-    const best = (pool.length ? pool : regionHits).reduce((a, b) => (rank(b) < rank(a) ? b : a));
+    const lineKeys = (h) => { const ln = lineOf(h.start); return tokens.slice(ln.start, ln.end); };
+    // "Appellation Échezeaux Grand Cru Contrôlée", "Rioja DOCa": the label stating its appellation.
+    const legal = (h) => lineKeys(h).some((t) => LEGAL_WORDS.has(t.k) || (t.k.length >= FUZZY_MIN && [...LEGAL_WORDS].some((w) => w.length >= FUZZY_MIN && oneEdit(t.k, w))));
+    // A place inside a house name ("Domaine de la Romanée-Conti") or the small-print
+    // address ("Société Civile …, Vosne-Romanée, Côte-d'Or, France") isn't the appellation.
+    const incidental = (h) => {
+      const lt = lineKeys(h);
+      const i = lt.indexOf(tokens[h.start]);
+      return lt.some((t) => COMPANY_WORDS.has(t.k)) || lt.filter((t) => t.comma).length >= 3
+        || lt.slice(0, i).some((t) => PRODUCER_PREFIX.has(t.k) && !WEAK_PREFIX.has(t.k) && !PARTICLES.has(t.k));
+    };
+    const alone = (h) => lineKeys(h).every((t, j, lt) => (j >= lt.indexOf(tokens[h.start]) && j < lt.indexOf(tokens[h.start]) + h.end - h.start) || t.role);
+    const rankKey = (h) => [legal(h) ? 0 : 1, incidental(h) ? 1 : 0, h.entry.tier, glued(h) ? 1 : 0, alone(h) ? 0 : 1, REGIONS.indexOf(h.entry)];
+    const better = (a, b) => { const ka = rankKey(a); const kb = rankKey(b); for (let i = 0; i < ka.length; i++) if (ka[i] !== kb[i]) return ka[i] < kb[i]; return false; };
+    const best = (pool.length ? pool : regionHits).reduce((a, b) => (better(b, a) ? b : a));
     const r = best.entry;
     if (!r.broad) out.appellation = r.appellation;
     out.region = r.region;
@@ -1047,6 +1151,10 @@ export function parseLabelText(text, now = new Date()) {
         for (let i = h.start; i < h.end; i++) tokens[i].role = undefined;
       }
     };
+  }
+  // "Vintage Port", "Tawny Port": Port is the appellation even without "Porto" on the label.
+  if (!out.region && tokens.some((t, i) => t.k === 'port' && /^(vintage|tawny|ruby|lbv|white|colheita|reserve)$/.test(tokens[i - 1]?.k || ''))) {
+    Object.assign(out, { appellation: 'Porto', region: 'Douro', country: 'Portugal' });
   }
   const grapeHits = claim(tokens, GRAPES, 'grape', { allow: ['region'] })
     // A grape inside an appellation counts only when it leads it ("Barbera d'Asti",
@@ -1061,6 +1169,14 @@ export function parseLabelText(text, now = new Date()) {
     // "Chianti Classico", "Saint-Émilion Grand Cru": already part of the appellation.
     .filter((h) => tokens.slice(h.start, h.end).some((t) => t.role === 'class'));
   for (const t of tokens) if (!t.role && isNumToken(t)) t.role = 'num';
+  // "Bin 389", "Block 3": the number is part of the wine name.
+  tokens.forEach((t, i) => {
+    const n = tokens[i + 1];
+    if (!t.role && NUMBERED.has(t.k) && n?.role === 'num' && /^\d{1,4}$/.test(n.k) && t.sep !== '' && lines.some((l) => i >= l.start && i + 1 < l.end)) {
+      n.role = undefined;
+      n.keepNum = true;
+    }
+  });
 
   const countryHits = claim(tokens, COUNTRIES, 'noise');
   if (!out.country && countryHits.length) out.country = countryHits[0].entry.country;
@@ -1089,10 +1205,24 @@ export function parseLabelText(text, now = new Date()) {
   const isProse = (lt) => lt.filter((t) => /^\p{L}/u.test(t.o)).length > 10;
   // Producer: a "Château …"/"… Cellars" line, else "bottled by …", else the first line of real words.
   let producerRun = null;
+  let producerLine = -1;
   for (let i = 0; i < lines.length && !producerRun; i++) {
     if (!isProse(lineTokens(lines[i]))) producerRun = producerFromLine(lineTokens(lines[i]), lines[i + 1] ? lineTokens(lines[i + 1]) : []);
+    if (producerRun) producerLine = i;
   }
   const lineRuns = lines.map((ln) => (isProse(lineTokens(ln)) ? [] : freeRuns(lineTokens(ln)).map(cleanRun).filter(Boolean)));
+  // "The Beaux Frères Vineyard" under "BEAUX FRÈRES", bottled by Beaux Frères: the house is the
+  // line the bottler statement names, the "… Vineyard" line is the wine.
+  if (producerRun?.bySuffix) {
+    const named = byCandidates.map((r) => norm(joinTokens(r.filter((t) => t.role === 'by'))));
+    const confirmed = lineRuns.flat().find((r) => r !== producerRun && named.some((n) => n.startsWith(norm(joinTokens(r)))));
+    if (confirmed) producerRun = confirmed;
+  }
+  // In Spain "Viña Tondonia", "Viña Ardanza" name the wine; the house is the name printed above it.
+  if (producerRun?.[0].k === 'vina' && out.country === 'Spain') {
+    const above = lineRuns.slice(0, producerLine).flat().find((r) => r.length <= 6);
+    if (above) producerRun = above;
+  }
   if (!producerRun) {
     for (const run of byCandidates) {
       const cleaned = cleanRun(run.filter((t) => t.role === 'by'));
@@ -1128,6 +1258,11 @@ export function parseLabelText(text, now = new Date()) {
     let b = lt.indexOf(run[run.length - 1]) + 1;
     while (a > 0 && lt[a - 1].role === 'class') a--;
     while (b < lt.length && lt[b].role === 'class') b++;
+    // "Scharzhofberger Riesling Spätlese": a grape between the name and its Prädikat.
+    let c = b;
+    while (c < lt.length && (lt[c].role === 'grape' || lt[c].role === 'class')) c++;
+    while (c > b && lt[c - 1].role !== 'class') c--;
+    b = c;
     nameTokens = lt.slice(a, b);
     if (joinTokens(nameTokens).length <= 50) break;
     nameTokens = null;
@@ -1139,9 +1274,65 @@ export function parseLabelText(text, now = new Date()) {
     const phrase = titleCase(joinTokens(span));
     if (!nameParts.some((p) => norm(p).includes(norm(phrase))) && nameParts.length < 3) nameParts.push(phrase);
   }
+  // Burgundy grand crus are named for the vineyard: "Échezeaux Grand Cru", not just "Grand Cru".
+  if (GRAND_CRUS.has(out.appellation) && classHits.some((h) => h.entry.text === 'Grand Cru')
+    && nameParts.every((p) => CLASSIFICATIONS.some((c) => norm(c.text) === norm(p)))) {
+    nameParts.splice(0, nameParts.length, `${out.appellation} Grand Cru`);
+  }
   const name = nameParts.join(' ').trim();
   if (name && norm(name) !== norm(out.producer || '') && name.length <= 60) out.name = name;
+  const german = ['Germany', 'Austria'].includes(out.country) || GERMAN_CONTEXT.test(norm(text || ''));
+  for (const f of ['producer', 'name']) if (out[f]) out[f] = respell(out[f], out.country, german);
   return out;
+}
+
+// ---------- Spelling ----------
+
+// Label words OCR often reads without their accents, umlauts or ß, with the countries whose
+// labels spell them that way ("Chateau Montelena" in California has no circumflex).
+// "*" = any country; "DE" = German-language labels.
+const SPELLINGS = `
+*|Cuvée|Rosé
+DE|Spätlese|Auslese|Beerenauslese|Trockenbeerenauslese|Großes|Gewächs|Prädikat|Prädikatswein|Qualitätswein|Gutsabfüllung|Erzeugerabfüllung|Grüner|Weißburgunder|Grauburgunder|Spätburgunder|Blaufränkisch|Müller|Österreich|Württemberg|Südtirol|Schloß
+France|Château|Châteaux|Classé|Réserve|Grande Réserve|Sélection|Récolte|Millésime|Élevé|Côte|Côtes|Crémant|Vignerons|Propriétaire|Héritiers|Frères|Fèvre
+Spain,Chile,Argentina,Uruguay|Viña|Viñedos|Añada|Señorío|Selección|Marqués|Rías
+Portugal|Denominação
+`;
+const SPELL = new Map();
+const SPELL_FUZZY = [];
+function addSpelling(word, scope) {
+  const k = norm(word);
+  if (!/[^a-z]/i.test(word.normalize('NFD').replace(STRIP_MARKS, '')) && word === k) return; // nothing to restore
+  if (!SPELL.has(k)) SPELL.set(k, { word, scope });
+}
+for (const line of SPELLINGS.trim().split('\n')) {
+  const [scope, ...words] = line.split('|');
+  for (const w of words) for (const part of w.split(' ')) { addSpelling(part, scope); if (scope === 'DE' && part.length >= FUZZY_MIN) SPELL_FUZZY.push(part); }
+}
+// Place names from the region list, for labels from that country ("Romanee" → "Romanée").
+for (const r of REGIONS) {
+  for (const part of r.text.split(/[\s-]+/)) if (part.length > 3 && part !== norm(part)) addSpelling(part, r.country === 'Germany' || r.country === 'Austria' ? 'DE' : r.country);
+}
+
+/**
+ * Restore the accents, umlauts and ß of known label words that OCR dropped or garbled
+ * ("Spatlese" → "Spätlese", "CHATEAU" → "CHÂTEAU" on a French label). Unknown words,
+ * including most proper names, are left as read.
+ */
+export function respell(str, country = '', german = false) {
+  const allowed = (scope) => scope === '*' || (scope === 'DE' ? german : scope.split(',').includes(country));
+  return String(str).replace(/\p{L}+/gu, (w) => {
+    const k = norm(w);
+    let hit = SPELL.get(k);
+    if (!hit && german && k.length >= FUZZY_MIN) {
+      const near = SPELL_FUZZY.find((v) => oneEdit(k, norm(v)));
+      if (near) hit = { word: near, scope: 'DE' };
+    }
+    if (!hit || !allowed(hit.scope) || hit.word === w) return w;
+    if (w === w.toUpperCase()) return hit.word.toUpperCase();
+    if (w === w.toLowerCase()) return hit.word.toLowerCase();
+    return hit.word.charAt(0).toUpperCase() + hit.word.slice(1);
+  });
 }
 
 const has = (k, re) => re.test(k);
