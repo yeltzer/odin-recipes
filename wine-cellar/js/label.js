@@ -4,7 +4,11 @@
 // Everything below "Pure helpers" runs under Node (no DOM) so it can be unit-tested.
 import { WINE_TYPES } from './windows.js';
 
-const TESSERACT_URL = 'https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js';
+const TESSERACT_URL = 'https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js';
+// Wine labels are mostly French, Italian, Spanish, German, Portuguese or English.
+// Loading all six reads accents (é, à, ü, ñ, ã) far better than English alone.
+// Each language is ~2–4 MB; Tesseract caches the data in IndexedDB, so it downloads once.
+export const OCR_LANGS = 'eng+fra+ita+spa+deu+por';
 const SDK_URL = 'https://esm.sh/@anthropic-ai/sdk@1.23.0';
 const SDK_SCHEMA_URL = 'https://esm.sh/@anthropic-ai/sdk@1.23.0/helpers/beta/json-schema';
 
@@ -152,7 +156,7 @@ function getOcrWorker() {
         throw new LabelError(`Couldn’t download the text-recognition engine.${offlineHint()} Check your connection, or type the details`, 'offline', err);
       }
       try {
-        const worker = await globalThis.Tesseract.createWorker('eng', 1, {
+        const worker = await globalThis.Tesseract.createWorker(OCR_LANGS, 1, {
           logger: (m) => {
             if (m.status === 'recognizing text') ocrProgress(0.2 + 0.8 * (m.progress || 0), 'recognizing');
             else if (typeof m.progress === 'number') ocrProgress(0.2 * m.progress, 'loading');
