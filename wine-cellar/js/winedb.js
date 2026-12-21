@@ -109,6 +109,10 @@ const PRODUCER_WORDS = words('chateau domaine domaines bodegas weingut tenuta te
   + 'herederos hijos sons son fils freres pere co company vins vin weinkellerei kellerei sektkellerei '
   + 'casa cooperative cooperativa societa sas srl sa spa gmbh ltd inc llc hnos hermanos schloss castello');
 
+// Producer words long enough to be misread by OCR and still recognised.
+const PRODUCER_PREFIXES = ['chateau', 'domaine', 'bodegas', 'weingut', 'tenuta', 'quinta', 'cantina', 'maison',
+  'champagne', 'vineyards', 'winery', 'estate', 'cellars', 'fattoria', 'podere', 'castello', 'schloss'];
+
 // Generic label words: never distinctive on their own.
 const GENERIC = words('reserve reserva riserva gran grand grande cru crus classe classified premier '
   + 'cuvee brut vintage selection selezione special speciale old vines vieilles vignes superiore superieur '
@@ -248,6 +252,12 @@ export function slugify(s) {
   return fold(s).replace(/ /g, '-');
 }
 
+/** The usual hand-made id slug: accents stripped, every other run of non-letters a hyphen ("d-issan"). */
+export function plainSlug(s) {
+  return String(s ?? '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+    .replace(/[ßæœø]/g, (c) => SPECIAL[c]).replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+}
+
 /** slugify(`${producer} ${wine}`), cheaply. */
 function idSlug(producer, wine) {
   const a = fold(producer);
@@ -282,7 +292,10 @@ function decodeRow(r, S) {
   const wine = S.wines[r[1]];
   const f = r[2];
   const idv = r[5];
-  const e = { id: typeof idv === 'string' ? idv : S.idPrefixes[idv] + idSlug(producer, wine), producer, wine };
+  // id: a string, or a prefix number: n ≥ 0 → prefix + idSlug, n < 0 → prefix(-n - 1) + plainSlug
+  const id = typeof idv === 'string' ? idv
+    : idv >= 0 ? S.idPrefixes[idv] + idSlug(producer, wine) : S.idPrefixes[-idv - 1] + plainSlug(`${producer} ${wine}`);
+  const e = { id, producer, wine };
   if (r[11]) e.aliases = r[11].slice();
   e.country = S.countries[r[6]];
   e.region = S.regions[r[7]];
@@ -695,7 +708,7 @@ function makeQuery(fields) {
     places,
     country: fields.country ? countryKey(fields.country) : '',
     type,
-    prodCore: producerTokens(fields.producer || '').core.join(' '),
+    prodCore: producerTokens(fields.producer || '').core,
     vintage: fields.vintage,
   };
 }
@@ -703,6 +716,7 @@ function makeQuery(fields) {
 /** For each query word: Map(vocabulary word → similarity) for its exact and fuzzy hits. */
 function expand(query, db) {
   const sims = new Map();
+  const producerish = new Set();
   for (const t of query.q) {
     if (sims.has(t)) continue;
     const m = new Map();
@@ -726,6 +740,12 @@ function expand(query, db) {
         }
       }
     }
+    // A misread producer word ("Chatcau"): read it as that word.
+    if (!isKnown && !common && t.length >= 5) {
+      for (const pw of PRODUCER_PREFIXES) {
+        if (Math.abs(pw.length - t.length) <= 1 && editDistance(t, pw, 1) <= 1) { m.set(pw, 0.85); producerish.add(t); break; }
+      }
+    }
     sims.set(t, m);
   }
   // Two adjacent identity words closed up ("yellow tail" → "yellowtail").
@@ -734,7 +754,7 @@ function expand(query, db) {
     const j = query.q[i] + query.q[i + 1];
     if (db.postings.has(j)) joins.push({ t: j, at: i });
   }
-  return { sims, joins };
+  return { sims, joins, producerish };
 }
 
 function simOf(x, qt, et) {
@@ -753,6 +773,7 @@ function cover(toks, mult, query, x, used, limit, idf, fuzzy, skip) {
   let got = 0;
   let total = 0;
   let softMissing = 0;
+  let missing = 0;
   for (let k = 0; k < toks.length; k++) {
     const et = toks[k];
     if (skip && skip.includes(et)) continue;
@@ -771,9 +792,12 @@ function cover(toks, mult, query, x, used, limit, idf, fuzzy, skip) {
       used[bi] = 1;
       got += w * best;
       if (best < 1) fuzzy.push(`${query.q[bi]}→${et}`);
-    } else if (soft) softMissing++;
+    } else {
+      missing++;
+      if (soft) softMissing++;
+    }
   }
-  return { cov: total ? got / total : 1, softMissing };
+  return { cov: total ? got / total : 1, softMissing, missing };
 }
 
 /** Producer coverage 0..1 for entry i, honouring place-name producers ("Château Margaux"). */
@@ -791,7 +815,11 @@ function producerScore(i, query, x, db, used, fuzzy) {
   if (p.allPlace) {
     // The name is just a place ("Margaux"): only the full name counts, in
     // order ("Château Margaux", "Ch. Margaux"), or that name alone as the producer.
-    if (!p.prefixed && query.prodCore !== p.key) return 0;
+    if (!p.prefixed) {
+      // Unprefixed ("Petaluma", "Rutherford Hill"): the producer field must be just that name.
+      const pc = query.prodCore;
+      if (pc.length !== p.core.length || !pc.every((t, k) => simOf(x, t, p.core[k]) > 0)) return 0;
+    }
     const need = p.prefixed ? p.all : p.core;
     const pos = query.content; // identity word positions without articles
     for (let s = 0; s + need.length <= pos.length; s++) {
@@ -803,10 +831,10 @@ function producerScore(i, query, x, db, used, fuzzy) {
   }
   const trial = used.slice();
   const fz = [];
-  const { cov } = cover(p.core, null, query, x, trial, lim, db.idf, fz);
+  const { cov, missing } = cover(p.core, null, query, x, trial, lim, db.idf, fz);
   if (cov <= 0) return 0;
   let score = cov;
-  if (cov < 1) {
+  if (missing) {
     // A partial producer counts only through words that are neither places nor generic.
     let w = 0;
     let tot = 0;
@@ -842,7 +870,7 @@ function namedLikeGrandVin(i, toks, mult, db) {
 }
 
 /** Penalty for query words the entry doesn't explain. */
-function leftoverPenalty(i, query, db, used, reasons) {
+function leftoverPenalty(i, query, x, db, used, reasons) {
   const p = db.P[i];
   const sib = db.siblingWords(p.key);
   const c = db.ctx[i];
@@ -853,7 +881,7 @@ function leftoverPenalty(i, query, db, used, reasons) {
   for (let k = 0; k < query.ident; k++) {
     if (used[k]) continue;
     const t = query.q[k];
-    if (STOP.has(t) || PRODUCER_WORDS.has(t) || isYear(t) || isSizeOrAlc(t)) continue;
+    if (STOP.has(t) || PRODUCER_WORDS.has(t) || x.producerish.has(t) || isYear(t) || isSizeOrAlc(t)) continue;
     // A generic word in the producer field is part of a name ("Château Grand Corbin"), not boilerplate.
     const inProducer = k < query.nProd && GENERIC.has(t) && !(t === 'grand' && query.q[k + 1] === 'vin') && !c.places.has(t);
     if (BOILERPLATE.has(t) && !inProducer) continue;
@@ -944,7 +972,7 @@ function scoreEntry(i, query, x, db) {
   let best = null;
   for (const pth of paths) {
     const why = [];
-    pth.value = pth.base - leftoverPenalty(i, query, db, pth.used, why);
+    pth.value = pth.base - leftoverPenalty(i, query, x, db, pth.used, why);
     pth.notes = why;
     if (!best || (best.partial && !pth.partial) || (!!best.partial === !!pth.partial && pth.value > best.value)) best = pth;
   }

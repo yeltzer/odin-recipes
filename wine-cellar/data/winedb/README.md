@@ -87,7 +87,8 @@ not the sources.
 - `#` fields index the string tables (most frequent first, so most indexes are small).
 - `flags`: bits 0–2 type (`TYPES` order), 3–4 tier, 5–6 conf, 7 nv, 8–11 vq
   (index in `VQ_KEYS` + 1; 0 = none).
-- `id`: a number when the id is `idPrefixes[n]` + slug(producer + wine), else the id itself.
+- `id`: `n ≥ 0` when the id is `idPrefixes[n]` + the matcher's slug of producer + wine;
+  `n < 0` when it is `idPrefixes[-n - 1]` + the plain slug (`d-issan` style); else the id itself.
 - Trailing empty values are left out (appellation `-1`, grapes/peak/aliases `0`).
 - One row per line, so diffs of the built file stay readable.
 
@@ -98,6 +99,11 @@ the first, cold run. `matchWine` takes about 0.3–0.5 ms per query. Entry
 objects are built lazily (`db.entry(i)`), and the token index holds producer
 and alias words only, so the load stays short. Wine-name document frequencies,
 the fuzzy vocabulary and the distinctive-name index are built on the first query.
+
+Real data so far (3 shards, 4,856 wines): 357 KB raw, 94 KB gzipped, about
+75 bytes a wine, so 20,000 real wines should come to roughly 1.5 MB raw and
+390 KB gzipped. Ids that are not prefix + slug (1,458 now) are the largest
+column; authors can shrink it by keeping ids as `prefix-producer-wine` slugs.
 
 ## Matching (`js/winedb.js`)
 

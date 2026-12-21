@@ -16,7 +16,7 @@ import { dirname, join, basename } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { checkEntry } from './winedb-validate.mjs';
 import {
-  FORMAT, FORMAT_VERSION, TYPES, TIERS, CONF, VQ_KEYS, identityKey, slugify, aliasUseless, parseWineDb, matchWine,
+  FORMAT, FORMAT_VERSION, TYPES, TIERS, CONF, VQ_KEYS, identityKey, slugify, plainSlug, aliasUseless, parseWineDb, matchWine,
 } from '../js/winedb.js';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -110,10 +110,15 @@ function table(values) {
 
 /** Encode entries (source schema) into the runtime JSON object. */
 export function encode(entries, built = new Date().toISOString().slice(0, 10)) {
-  const idPrefix = (e) => {
-    const derived = slugify(`${e.producer} ${e.wine}`);
-    return derived && e.id.endsWith(derived) && e.id.length - derived.length <= 24 ? e.id.slice(0, e.id.length - derived.length) : null;
+  // An id that is a prefix plus a slug of producer and wine is stored as the prefix's number
+  // (negative for the plain slug style), so the slug isn't stored twice.
+  const idParts = (e) => {
+    for (const [slug, mode] of [[slugify(`${e.producer} ${e.wine}`), 1], [plainSlug(`${e.producer} ${e.wine}`), -1]]) {
+      if (slug && e.id.endsWith(slug) && e.id.length - slug.length <= 24) return { prefix: e.id.slice(0, e.id.length - slug.length), mode };
+    }
+    return null;
   };
+  const idPrefix = (e) => idParts(e)?.prefix ?? null;
   const producers = table(entries.map((e) => e.producer));
   const wines = table(entries.map((e) => e.wine));
   const countries = table(entries.map((e) => e.country));
@@ -127,7 +132,7 @@ export function encode(entries, built = new Date().toISOString().slice(0, 10)) {
     const pre = idPrefix(e);
     const r = [
       producers.idx.get(e.producer), wines.idx.get(e.wine), flags, e.from, e.to,
-      pre == null ? e.id : prefixes.idx.get(pre),
+      pre == null ? e.id : idParts(e).mode > 0 ? prefixes.idx.get(pre) : -prefixes.idx.get(pre) - 1,
       countries.idx.get(e.country), regions.idx.get(e.region),
       e.appellation ? appellations.idx.get(e.appellation) : -1,
       e.grapes && e.grapes.length ? e.grapes.map((g) => grapes.idx.get(g)) : 0,
