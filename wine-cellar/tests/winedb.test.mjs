@@ -427,3 +427,69 @@ describe('performance with 20,000 entries', () => {
     assert.ok(found > 0);
   });
 });
+
+// ---------- Real data (data/winedb/src), when there is some ----------
+
+describe('real reference data', () => {
+  const real = build({ write: false });
+  const has = real.entries.length > 0 && !real.files.every((f) => /00-example/.test(f));
+  const db = has ? parseWineDb(serialize(real.obj)) : null;
+  const find = (producer, wine = '') => real.entries.find((e) => fold(e.producer) === fold(producer) && fold(e.wine) === fold(wine));
+  const T = { red: 'Red', white: 'White', rose: 'Rosé', sparkling: 'Sparkling', dessert: 'Dessert', fortified: 'Fortified', orange: 'Orange' };
+
+  test('source files are valid and the built file is within budget', { skip: !has && 'no source files yet' }, () => {
+    assert.equal(real.invalid.length, 0, real.invalid.slice(0, 5).map((x) => `${x.where}: ${x.errors.join('; ')}`).join('\n'));
+    const perEntry = real.size.raw / real.entries.length;
+    assert.ok(perEntry < 80, `${perEntry.toFixed(0)} bytes per wine`);
+  });
+
+  test('every wine finds itself (or a pick list holding it), none finds another', { skip: !has && 'no source files yet' }, () => {
+    const step = Math.max(1, Math.floor(real.entries.length / 2000)); // a sample of at most ~2,000
+    let ok = 0; let pick = 0; let n = 0;
+    const wrong = [];
+    for (let k = 0; k < real.entries.length; k += step) {
+      const e = real.entries[k];
+      n++;
+      const r = matchWine({ producer: e.producer, name: e.wine, type: T[e.type], vintage: e.nv ? '' : 2015 }, db);
+      if (r && r.entry && r.entry.id === e.id) ok++;
+      else if (r && r.producerOnly && r.candidates.some((c) => c.id === e.id)) pick++;
+      else wrong.push(`${entryLabel(e)} → ${label(r)}`);
+    }
+    assert.ok(wrong.length <= Math.ceil(n * 0.005), `${wrong.length} of ${n} wrong:\n${wrong.slice(0, 10).join('\n')}`);
+    assert.ok(ok / n >= 0.95, `exact ${ok}/${n}, pick list ${pick}`);
+  });
+
+  test('neighbours in the Bordeaux shard', { skip: !has && 'no source files yet' }, () => {
+    const check = (fields, producer, wine = '') => {
+      if (!find(producer, wine)) return; // not in the data (yet)
+      const r = matchWine(fields, db);
+      assert.equal(r && r.entry && entryLabel(r.entry), entryLabel(find(producer, wine)), `${JSON.stringify(fields)} → ${label(r)}`);
+    };
+    check({ name: 'Pavillon Rouge du Chateau Margaux', vintage: 2015 }, 'Château Margaux', 'Pavillon Rouge');
+    check({ producer: 'Chateau Margaux', vintage: 2015, appellation: 'Margaux', type: 'Red' }, 'Château Margaux');
+    check({ producer: 'Château Montrose', name: 'La Dame de Montrose' }, 'Château Montrose', 'La Dame de Montrose');
+    check({ producer: 'Chateau Montrose', vintage: 2010 }, 'Château Montrose');
+    check({ producer: 'Chateau Pavie' }, 'Château Pavie');
+    check({ producer: 'Chateau Pavie Macquin' }, 'Château Pavie Macquin');
+    check({ producer: 'Chateau Pavie Decesse' }, 'Château Pavie Decesse');
+    check({ producer: 'Chateau Canon' }, 'Château Canon');
+    check({ producer: 'Chateau Canon-la-Gaffeliere' }, 'Château Canon-la-Gaffelière');
+    check({ producer: 'Chateau La Gaffeliere' }, 'Château La Gaffelière');
+    check({ producer: 'Chateau Figeac' }, 'Château Figeac');
+    check({ producer: 'Chateau La Tour Figeac' }, 'Château La Tour Figeac');
+    check({ producer: 'Chateau Grand Corbin' }, 'Château Grand Corbin');
+    check({ producer: 'Chateau Corbin' }, 'Château Corbin');
+    check({ producer: 'Chateau Beausejour' }, 'Château Beauséjour');
+    check({ producer: 'Chateau Beau-Sejour Becot' }, 'Château Beau-Séjour Bécot');
+    check({ producer: 'Chateau Haut-Brion', type: 'White' }, 'Château Haut-Brion', 'Blanc');
+    check({ name: 'Les Forts de Latour' }, 'Château Latour', 'Les Forts de Latour');
+    check({ name: 'Carruades de Lafite' }, 'Château Lafite Rothschild', 'Carruades de Lafite');
+    // Two estates whose names fold the same: the appellation decides.
+    check({ producer: 'Chateau Seguin', appellation: 'Pessac-Leognan' }, 'Château Seguin');
+    check({ producer: 'Chateau de Seguin', appellation: 'Bordeaux Superieur' }, 'Château de Seguin');
+    for (const name of ['Bordeaux Supérieur', 'Saint-Émilion Grand Cru', 'Pauillac', 'Margaux', 'Premier Grand Cru Classé', 'Haut-Médoc Cru Bourgeois', 'Grand Vin de Bordeaux']) {
+      const r = matchWine({ name, type: 'Red' }, db);
+      assert.ok(!r || !r.entry, `${name} → ${label(r)}`);
+    }
+  });
+});

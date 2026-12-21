@@ -416,20 +416,28 @@ function makeIndex(src, meta) {
     const key = toks.join(' ');
     let wi = byKey.get(key);
     if (!wi) {
-      const g = grapeFlags(toks);
-      const hasGrape = g.some(Boolean);
-      const allGrape = toks.length > 0 && g.every(Boolean);
-      // Word weights: grape words are optional in a named cuvée ("Bin 389 Cabernet Shiraz"),
-      // generic and place words count half unless the name is nothing else ("Gran Reserva").
-      const weakFlags = toks.map((t) => GENERIC.has(t) || places.has(t));
-      const allWeak = weakFlags.every((v, k) => v || g[k]);
-      const mult = toks.map((t, k) => (g[k] && !allGrape ? 0 : weakFlags[k] && !allWeak ? 0.5 : 1));
-      const core = toks.filter((t, k) => !g[k] && !weakFlags[k] && !isNumeric(t));
-      wi = { toks, key, hasGrape, mult, weak: weakFlags, core, coreKey: core.join(' '), count: 0, distinctive: undefined };
+      wi = { toks, key, count: 0, mult: undefined, core: undefined, coreKey: '', distinctive: undefined };
       byKey.set(key, wi);
     }
     return wi;
   });
+  // Word weights, worked out on first use: grape words are optional in a named cuvée
+  // ("Bin 389 Cabernet Shiraz"); generic and place words count half unless the name is
+  // nothing else ("Gran Reserva"); core: the words that could identify it on their own.
+  const detail = (wi) => {
+    if (wi.mult === undefined) {
+      const { toks } = wi;
+      const g = grapeFlags(toks);
+      const allGrape = toks.length > 0 && g.every(Boolean);
+      const weak = toks.map((t) => GENERIC.has(t) || places.has(t));
+      const allWeak = weak.every((v, k) => v || g[k]);
+      wi.mult = toks.map((t, k) => (g[k] && !allGrape ? 0 : weak[k] && !allWeak ? 0.5 : 1));
+      wi.core = toks.filter((t, k) => !g[k] && !weak[k] && !isNumeric(t));
+      wi.coreKey = wi.core.join(' ');
+    }
+    return wi;
+  };
+  const wine = (i) => detail(W[i]);
 
   const P = new Array(n);
   const W = new Array(n);
@@ -507,9 +515,10 @@ function makeIndex(src, meta) {
   let coreCounts = null;
   const distinctive = (w) => {
     if (w.distinctive === undefined) {
+      detail(w);
       if (!coreCounts) {
         coreCounts = new Map();
-        for (const v of byKey.values()) if (v.count && v.core.length) coreCounts.set(v.coreKey, (coreCounts.get(v.coreKey) || 0) + v.count);
+        for (const v of byKey.values()) if (v.count && detail(v).core.length) coreCounts.set(v.coreKey, (coreCounts.get(v.coreKey) || 0) + v.count);
       }
       w.distinctive = w.core.length > 0 && coreCounts.get(w.coreKey) === 1 && w.core.join('').length >= 6
         && w.core.every((t) => !PRODUCER_WORDS.has(t) && !GENERIC_DESCRIPTORS.has(t) && !NOT_PLACES.includes(t));
@@ -526,7 +535,7 @@ function makeIndex(src, meta) {
       if (ids && ids.length > 1) {
         s = new Set();
         // Grape words count only where they name the wine ("Shiraz Cabernet", not "Bin 389 Cabernet Shiraz").
-        for (const i of ids) W[i].toks.forEach((t, k) => { if (W[i].mult[k] > 0) s.add(t); });
+        for (const i of ids) wine(i).toks.forEach((t, k) => { if (W[i].mult[k] > 0) s.add(t); });
       }
       sibCache.set(key, s);
     }
@@ -539,7 +548,7 @@ function makeIndex(src, meta) {
       winePostCache = new Map();
       for (let i = 0; i < n; i++) {
         if (!distinctive(W[i])) continue;
-        for (const t of W[i].core) {
+        for (const t of wine(i).core) {
           const p = winePostCache.get(t);
           if (p) p.push(i); else winePostCache.set(t, [i]);
         }
@@ -571,7 +580,7 @@ function makeIndex(src, meta) {
   const entry = (i) => cache[i] || (cache[i] = src.decode(i));
   let all = null;
   return {
-    n, meta, places, P, W, A, ctx, type, tier, nv, postings, winePostings, known, idf, groups, siblingWords, byLen, distinctive, grandVin,
+    n, meta, places, P, W, A, ctx, type, tier, nv, postings, winePostings, known, idf, groups, siblingWords, byLen, distinctive, grandVin, wine,
     /** Entry object i (created on first use). */
     entry,
     /** All entries (creates every object: for tests and tools, not the app's hot path). */
@@ -895,7 +904,7 @@ function scoreEntry(i, query, x, db) {
     const used = new Uint8Array(qlen);
     const fuzzy = [];
     const P = producerScore(i, query, x, db, used, fuzzy);
-    const w = db.W[i];
+    const w = db.wine(i);
     if (P > 0) {
       // Words the wine shares with the producer ("Carruades de Lafite", "Les Forts de Latour")
       // needn't appear twice, unless the name is nothing but the producer ("Romanée-Conti").
