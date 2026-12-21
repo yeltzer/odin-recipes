@@ -547,6 +547,12 @@ function makeIndex(src, meta) {
     }
     return winePostCache;
   };
+  // the producer's eponymous wine (wine ""), if any,
+  const gvCache = new Map();
+  const grandVin = (key) => {
+    if (!gvCache.has(key)) gvCache.set(key, (groups.get(key) || []).find((i) => W[i].toks.length === 0) ?? null);
+    return gvCache.get(key);
+  };
   // and the vocabulary by length, for fuzzy lookups: [token, mask, token, mask, …].
   let byLenCache = null;
   const byLen = () => {
@@ -565,7 +571,7 @@ function makeIndex(src, meta) {
   const entry = (i) => cache[i] || (cache[i] = src.decode(i));
   let all = null;
   return {
-    n, meta, places, P, W, A, ctx, type, tier, nv, postings, winePostings, known, idf, groups, siblingWords, byLen, distinctive,
+    n, meta, places, P, W, A, ctx, type, tier, nv, postings, winePostings, known, idf, groups, siblingWords, byLen, distinctive, grandVin,
     /** Entry object i (created on first use). */
     entry,
     /** All entries (creates every object: for tests and tools, not the app's hot path). */
@@ -809,6 +815,19 @@ function producerScore(i, query, x, db, used, fuzzy) {
   return score;
 }
 
+/**
+ * Whether a cuvée's name is only its producer plus words of the grand vin's
+ * appellation ("Le Pauillac de Château Latour", "Margaux du Château Margaux"):
+ * the grand vin's label has those words too, so they are weak evidence.
+ */
+function namedLikeGrandVin(i, toks, mult, db) {
+  const gv = db.grandVin(db.P[i].key);
+  if (gv == null || gv === i || !toks.length) return false;
+  const app = db.ctx[gv].app;
+  const core = db.P[i].core;
+  return toks.some((t) => app.has(t)) && toks.every((t, k) => app.has(t) || core.includes(t) || (mult && mult[k] === 0));
+}
+
 /** Penalty for query words the entry doesn't explain. */
 function leftoverPenalty(i, query, db, used, reasons) {
   const p = db.P[i];
@@ -817,24 +836,27 @@ function leftoverPenalty(i, query, db, used, reasons) {
   const own = db.W[i].toks;
   let pen = 0;
   let sig = 0;
+  let appSeen = false;
   for (let k = 0; k < query.ident; k++) {
     if (used[k]) continue;
     const t = query.q[k];
     if (STOP.has(t) || PRODUCER_WORDS.has(t) || isYear(t) || isSizeOrAlc(t)) continue;
-    if (p.core.includes(t) || own.includes(t)) continue; // repeated
     // A generic word in the producer field is part of a name ("Château Grand Corbin"), not boilerplate.
     const inProducer = k < query.nProd && GENERIC.has(t) && !(t === 'grand' && query.q[k + 1] === 'vin') && !c.places.has(t);
     if (BOILERPLATE.has(t) && !inProducer) continue;
-    const weak = GRAPES.has(t) || GENERIC.has(t) || db.places.has(t);
-    if (sib && sib.has(t)) {
-      // A word of another of this producer's wines: probably that wine. Less so
-      // when it is also this wine's appellation ("Le Saint-Estèphe de Montrose"
-      // vs a Montrose label that says Saint-Estèphe): then it's a pick list.
-      const cost = c.all.has(t) ? 0.05 : weak ? 0.1 : 0.35;
+    // A word of another of this producer's wines: probably that wine. Less so
+    // when it is also this wine's appellation ("Le Saint-Estèphe de Montrose"
+    // vs a Montrose label that says Saint-Estèphe): then it's a pick list.
+    if (sib && sib.has(t) && !own.includes(t) && (!p.core.includes(t) || c.app.has(t))) {
+      // (appellation words: 0.05 in all, however many)
+      const cost = c.all.has(t) ? (appSeen ? 0 : 0.05) : (GRAPES.has(t) || GENERIC.has(t) || db.places.has(t)) ? 0.1 : 0.35;
+      if (c.all.has(t)) appSeen = true;
       pen += cost;
       reasons.push(`"${t}" names another wine of this producer −${cost}`);
       continue;
     }
+    if (p.core.includes(t) || own.includes(t)) continue; // repeated
+    const weak = GRAPES.has(t) || GENERIC.has(t) || db.places.has(t);
     if (c.places.has(t)) continue; // the wine's own region or appellation
     // A word of the producer field that this producer's name doesn't have
     // ("Canon" in "Château Canon-la-Gaffelière" vs Château La Gaffelière).
@@ -879,11 +901,9 @@ function scoreEntry(i, query, x, db) {
       const r = cover(w.toks, w.mult, query, x, used, qlen, db.idf, fuzzy, own ? core : null);
       // A cuvée named after its own appellation ("Le Pauillac de Château Latour") is weak evidence:
       // the grand vin's label prints the appellation too.
-      const home = db.ctx[i].places;
-      const weakOnly = w.toks.length > 0 && w.toks.some((t) => home.has(t))
-        && w.toks.every((t, k) => home.has(t) || w.mult[k] === 0 || core.includes(t)) && r.cov > 0;
+      const weakOnly = r.cov > 0 && namedLikeGrandVin(i, w.toks, w.mult, db);
       paths.push({
-        base: 0.5 * P + 0.5 * r.cov - 0.03 * r.softMissing - (weakOnly ? 0.1 : 0), used, fuzzy, P,
+        base: 0.5 * P + 0.5 * r.cov - 0.03 * r.softMissing - (weakOnly ? 0.05 : 0), used, fuzzy, P,
         partial: r.cov < 0.75, // too little of the wine name: never a match, only a pick-list order
         why: `producer ${P < 1 ? `partly (${P.toFixed(2)})` : 'matched'}${w.toks.length ? `; wine ${r.cov < 1 ? `partly (${r.cov.toFixed(2)})` : 'matched'}` : ' (its only or main wine)'}`,
       });
@@ -903,7 +923,9 @@ function scoreEntry(i, query, x, db) {
     const used = new Uint8Array(qlen);
     const fuzzy = [];
     const r = cover(al, null, query, x, used, query.ident, db.idf, fuzzy);
-    if (r.cov >= 0.85) paths.push({ base: r.cov, used, fuzzy, P: paths.length ? paths[0].P : 0, why: 'alias matched' });
+    if (r.cov >= 0.85) {
+      paths.push({ base: r.cov - (namedLikeGrandVin(i, al, null, db) ? 0.05 : 0), used, fuzzy, P: paths.length ? paths[0].P : 0, why: 'alias matched' });
+    }
   }
   if (!paths.length) return null;
   let best = null;
