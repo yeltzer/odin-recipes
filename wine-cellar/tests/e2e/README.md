@@ -37,4 +37,5 @@ A test marked `{ todo: '…' }` documents an open app bug. It still runs, but it
 | `data.e2e.cjs` | CSV export/import round trip, JSON backup/erase/restore, settings persistence, dark theme |
 | `mobile.e2e.cjs` | 390×844 phone layout with no horizontal overflow, offline boot through the service worker |
 | `privacy.e2e.cjs` | self-hosted font and vendored SDK under the CSP, privacy policy (theme, offline), `eraseEverything()` in a real browser |
+| `reference.e2e.cjs` | reference table (the real `winedb.json`): match chip while typing, pick list (keyboard), Not this wine, manual window kept, scanned label (mocked Claude), detail-sheet match, Settings bulk match on the sample cellar, badge after reload, typing not blocked |
 | `edge.e2e.cjs` | emoji/RTL/long/HTML text, 0-quantity wines, 500 wines performance, known-bug repros |

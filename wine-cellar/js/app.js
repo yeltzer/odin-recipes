@@ -1133,6 +1133,10 @@ function withRef(w, entry, now = today()) {
   return o;
 }
 const refYears = (f) => `${f.refFrom}–${f.refTo}`;
+/** Pick-list hint for an entry: its years for this vintage, or its ageing span when the vintage isn't known yet. */
+const refDrinkHint = (e, w, now = today()) => (!e.nv && !(Number(w.vintage) > 0)
+  ? (e.to - e.from > 0 ? `${e.from}–${e.to} yrs after vintage` : 'drink young')
+  : `drink ${refYears(referenceFields(e, w, now))}`);
 /** "Château Margaux" for the grand vin, else the cuvée. */
 const refWineName = (e) => e.wine || `${e.producer} (main wine)`;
 
@@ -1169,7 +1173,7 @@ function openWine(id, focusAct = null, { slot = null } = {}) {
     ${provenanceHTML(w, now)}
     <p class="muted small disclaimer">Drinking windows are guidance, not a guarantee: storage and bottles vary.</p>
     <div class="lookup-row">${lookupButtonHTML('detail')}
-      ${w.refId ? '<button class="btn btn-sm btn-ghost" type="button" data-ref-unmatch>Not this wine</button>' : '<button class="btn btn-sm" type="button" data-ref-match>Match to reference</button>'}</div>
+      ${w.refId ? '<button class="btn btn-sm" type="button" data-ref-unmatch>Remove reference match</button>' : '<button class="btn btn-sm" type="button" data-ref-match>Match to reference</button>'}</div>
     <div class="lookup-panel ref-panel" id="ref-panel-detail" aria-live="polite" hidden></div>
     <div class="lookup-panel" id="lookup-panel-detail" aria-live="polite" hidden></div>
     <dl class="facts">${facts.map(([k, v]) => `<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join('')}</dl>
@@ -1319,7 +1323,7 @@ function setupRefActions(id, body) {
       const group = `ref-detail-${uid()}`;
       panel.innerHTML = `<fieldset class="ref-pick-list"><legend>Which ${esc(m.producer)} wine is it?</legend>
         ${cands.map((e, i) => `<label class="ref-opt"><input type="radio" name="${group}" value="${i}" /> <span><span class="ref-opt-name">${esc(refWineName(e))}</span>
-          <span class="ref-opt-meta">${esc([REF_TYPES[e.type], e.appellation || e.region, `drink ${refYears(referenceFields(e, w, today()))}`].filter(Boolean).join(' · '))}</span></span></label>`).join('')}
+          <span class="ref-opt-meta">${esc([REF_TYPES[e.type], e.appellation || e.region, refDrinkHint(e, w)].filter(Boolean).join(' · '))}</span></span></label>`).join('')}
         <label class="ref-opt"><input type="radio" name="${group}" value="" checked /> <span class="ref-opt-name">None of these</span></label></fieldset>
         <div class="lookup-actions"><button class="btn btn-primary btn-sm" type="button" data-ref-use>Use this wine</button>
         <button class="btn btn-sm" type="button" data-ref-close>Cancel</button></div>`;
@@ -1840,10 +1844,9 @@ function wineForm(w, message, onSavedCb, onCancel = null) {
     refPick.innerHTML = `<fieldset class="ref-pick-list">
       <legend>${esc(tie ? 'Which wine is it?' : `Which ${m.producer} wine is it?`)}</legend>
       ${cands.map((e) => {
-        const f = referenceFields(e, data, now);
         return `<label class="ref-opt"><input type="radio" name="${esc(groupName)}" value="${esc(e.id)}" ${ref?.fields.refId === e.id ? 'checked' : ''} />
           <span><span class="ref-opt-name">${esc(tie ? entryLabel(e) : refWineName(e))}</span>
-          <span class="ref-opt-meta">${esc([REF_TYPES[e.type], e.appellation || e.region, `drink ${refYears(f)}`].filter(Boolean).join(' · '))}</span></span></label>`;
+          <span class="ref-opt-meta">${esc([REF_TYPES[e.type], e.appellation || e.region, refDrinkHint(e, data, now)].filter(Boolean).join(' · '))}</span></span></label>`;
       }).join('')}
       <label class="ref-opt"><input type="radio" name="${esc(groupName)}" value="" ${ref ? '' : ''} /> <span class="ref-opt-name">None of these</span></label>
     </fieldset>`;
