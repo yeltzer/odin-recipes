@@ -182,9 +182,12 @@ describe('matchWine: ambiguity, contradictions, false positives', () => {
     assert.deepEqual(mc.candidates.map((e) => e.wine).sort(), ['Grand Vintage', 'Impérial', 'Rosé Impérial']);
   });
   test('a cuvée word of a sibling stops the grand vin', () => {
-    const r = m({ producer: 'Chateau Margaux', name: 'Pavillon', type: 'Red' });
+    const r = m({ producer: 'Chateau Margaux', name: 'Pavillon' });
     assert.ok(r.producerOnly, `got ${label(r)}`);
-    assert.equal(r.candidates[0].wine, 'Pavillon Rouge');
+    assert.deepEqual(r.candidates.slice(0, 2).map((e) => e.wine).sort(), ['Pavillon Blanc', 'Pavillon Rouge']);
+    // The colour settles it: a red Pavillon is Pavillon Rouge, a white one Pavillon Blanc.
+    expectMatch({ producer: 'Chateau Margaux', name: 'Pavillon', type: 'Red' }, 'Château Margaux Pavillon Rouge');
+    expectMatch({ producer: 'Chateau Margaux', name: 'Pavillon', type: 'White' }, 'Château Margaux Pavillon Blanc');
     const a = m({ producer: 'Château Palmer', name: 'Alter' });
     assert.ok(a.producerOnly || a.entry.wine === 'Alter Ego');
   });

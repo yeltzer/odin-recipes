@@ -234,9 +234,13 @@ export function wineTokens(wine) {
   return u.length ? u : t;
 }
 
-/** Identity used for de-duplication: folded producer core + wine + type. */
+/**
+ * Identity used for de-duplication: folded producer core + wine + type + appellation
+ * (or region). The appellation keeps apart unrelated estates whose names fold the same
+ * (Château de Seguin in Bordeaux Supérieur, Château Seguin in Pessac-Léognan).
+ */
 export function identityKey(e) {
-  return `${producerTokens(e.producer).core.join(' ')}|${wineTokens(e.wine).join(' ')}|${e.type}`;
+  return `${producerTokens(e.producer).core.join(' ')}|${wineTokens(e.wine).join(' ')}|${e.type}|${fold(e.appellation || e.region)}`;
 }
 
 /** URL-safe slug of a string (id compression in the built file). */
@@ -387,7 +391,14 @@ function makeIndex(src, meta) {
   // { country, places } per distinct country/region/appellation.
   const placeInfo = src.places.map((p) => {
     placeTokens(p.country);
-    return { country: countryKey(p.country), places: new Set([...placeTokens(p.region), ...placeTokens(p.appellation)]) };
+    const words = (v) => tokens(v).filter((t) => !STOP.has(t));
+    return {
+      country: countryKey(p.country),
+      places: new Set([...placeTokens(p.region), ...placeTokens(p.appellation)]),
+      // every word of the appellation and region (with "Saint", "Supérieur"…), for tie-breaks
+      app: new Set(words(p.appellation)),
+      all: new Set([...words(p.region), ...words(p.appellation)]),
+    };
   });
   for (const t of NOT_PLACES) places.delete(t);
 
@@ -639,6 +650,12 @@ function countryKey(c) {
   return COUNTRY_ALIASES.get(f) || f;
 }
 
+const COLOUR_WORDS = {
+  white: ['blanc', 'white', 'bianco', 'blanco', 'branco'],
+  red: ['rouge', 'red', 'rosso', 'tinto'],
+  rose: ['rose', 'rosado', 'rosato'],
+};
+
 /** Query words from the app's fields. Producer and name words are identity words; grape words follow them. */
 function makeQuery(fields) {
   const q = [];
@@ -648,6 +665,9 @@ function makeQuery(fields) {
   push(fields.name);
   const ident = q.length;
   push(fields.varietal);
+  // The wine's colour can stand for a colour word in a cuvée name (a white Haut-Brion is "Blanc").
+  const type = queryType(fields.type);
+  if (type && COLOUR_WORDS[type]) q.push(...COLOUR_WORDS[type]);
   const places = new Set();
   for (const s of [fields.region, fields.appellation]) for (const t of tokens(s)) if (!STOP.has(t)) places.add(t);
   const content = [];
@@ -659,7 +679,7 @@ function makeQuery(fields) {
     content,
     places,
     country: fields.country ? countryKey(fields.country) : '',
-    type: queryType(fields.type),
+    type,
     prodCore: producerTokens(fields.producer || '').core.join(' '),
     vintage: fields.vintage,
   };
@@ -800,17 +820,25 @@ function leftoverPenalty(i, query, db, used, reasons) {
   for (let k = 0; k < query.ident; k++) {
     if (used[k]) continue;
     const t = query.q[k];
-    if (STOP.has(t) || BOILERPLATE.has(t) || PRODUCER_WORDS.has(t) || isYear(t) || isSizeOrAlc(t)) continue;
+    if (STOP.has(t) || PRODUCER_WORDS.has(t) || isYear(t) || isSizeOrAlc(t)) continue;
     if (p.core.includes(t) || own.includes(t)) continue; // repeated
+    // A generic word in the producer field is part of a name ("Château Grand Corbin"), not boilerplate.
+    const inProducer = k < query.nProd && GENERIC.has(t) && !(t === 'grand' && query.q[k + 1] === 'vin') && !c.places.has(t);
+    if (BOILERPLATE.has(t) && !inProducer) continue;
     const weak = GRAPES.has(t) || GENERIC.has(t) || db.places.has(t);
     if (sib && sib.has(t)) {
-      // A word of another of this producer's wines: probably that wine.
-      const cost = weak ? 0.1 : 0.35;
+      // A word of another of this producer's wines: probably that wine. Less so
+      // when it is also this wine's appellation ("Le Saint-Estèphe de Montrose"
+      // vs a Montrose label that says Saint-Estèphe): then it's a pick list.
+      const cost = c.all.has(t) ? 0.05 : weak ? 0.1 : 0.35;
       pen += cost;
       reasons.push(`"${t}" names another wine of this producer −${cost}`);
       continue;
     }
     if (c.places.has(t)) continue; // the wine's own region or appellation
+    // A word of the producer field that this producer's name doesn't have
+    // ("Canon" in "Château Canon-la-Gaffelière" vs Château La Gaffelière).
+    if (k < query.nProd) { sig += 0.06; continue; }
     if (weak) { pen += 0.02; continue; }
     if (t.length <= 2) { pen += 0.01; continue; }
     sig += 0.06;
@@ -847,8 +875,8 @@ function scoreEntry(i, query, x, db) {
       // needn't appear twice, unless the name is nothing but the producer ("Romanée-Conti").
       const core = db.P[i].core;
       const own = w.toks.some((t) => !core.includes(t));
-      // Grape words of a wine name may come from the varietal field too.
-      const r = cover(w.toks, w.mult, query, x, used, w.hasGrape ? qlen : query.ident, db.idf, fuzzy, own ? core : null);
+      // Beyond the producer and name, the varietal and colour words may fill in the wine name.
+      const r = cover(w.toks, w.mult, query, x, used, qlen, db.idf, fuzzy, own ? core : null);
       // A cuvée named after its own appellation ("Le Pauillac de Château Latour") is weak evidence:
       // the grand vin's label prints the appellation too.
       const home = db.ctx[i].places;
@@ -896,13 +924,19 @@ function scoreEntry(i, query, x, db) {
     else { adj -= 0.2; reasons.push(`country ${query.country} vs ${c.country} −0.2`); }
   }
   if (query.places.size) {
-    let hit = false;
-    for (const t of query.places) if (c.places.has(t)) { hit = true; break; }
-    if (hit) { adj += 0.02; reasons.push('region agrees'); } else adj -= 0.03;
+    // Appellation words in common (a tie-break between same-named estates), else the region.
+    let app = 0;
+    let region = false;
+    for (const t of query.places) {
+      if (c.app.has(t)) app++;
+      if (c.places.has(t) || c.all.has(t)) region = true;
+    }
+    if (app) { adj += 0.06 * (app / query.places.size); reasons.push('appellation agrees'); } else if (region) { adj += 0.02; reasons.push('region agrees'); } else adj -= 0.03;
   }
   const vint = Number(query.vintage);
   if (db.nv[i] && Number.isInteger(vint) && vint > 1800) adj -= 0.02;
-  const value = Math.max(0, Math.min(1, best.base + adj));
+  // Unclipped, so that tie-breaks still count for wines that both match fully.
+  const value = Math.max(0, best.base + adj);
   return { score: best.partial ? 0 : value, rank: value, reasons, producerScore: best.P };
 }
 
@@ -961,8 +995,8 @@ export function matchWine(fields, db) {
       if (rivals.length) return pickList([top, ...rivals], scored, query, db, 'the producer is only partly named');
     }
     const alternatives = scored.slice(1, 4).filter((s) => s.score >= MATCH_THRESHOLD && top.score - s.score < 0.05)
-      .map((s) => ({ entry: db.entry(s.i), score: round(s.score) }));
-    return { entry: db.entry(top.i), score: round(top.score), reasons: top.reasons, alternatives };
+      .map((s) => ({ entry: db.entry(s.i), score: round(Math.min(1, s.score)) }));
+    return { entry: db.entry(top.i), score: round(Math.min(1, top.score)), reasons: top.reasons, alternatives };
   }
   // The producer is named but not which of its wines: offer the producer's wines.
   let key = null;
@@ -979,6 +1013,19 @@ export function matchWine(fields, db) {
   if (key == null) return null;
   const ids = db.groups.get(key);
   return pickList(ids.map((i) => ({ i })), scored, query, db, `which of its ${ids.length} wine${ids.length === 1 ? '' : 's'} is unclear`, best);
+}
+
+/** Every scored candidate for a query, best first (for tuning and debugging). */
+export function explainMatch(fields, db) {
+  const query = makeQuery(fields || {});
+  if (!db || !query.ident) return [];
+  const x = expand(query, db);
+  const out = [];
+  for (const i of candidates(x, db)) {
+    const s = scoreEntry(i, query, x, db);
+    if (s) out.push({ label: entryLabel(db.entry(i)), score: round(s.score), rank: round(s.rank), producerScore: round(s.producerScore), reasons: s.reasons });
+  }
+  return out.sort((a, b) => b.rank - a.rank);
 }
 
 /** Score gap under which two passing wines count as a tie. */
