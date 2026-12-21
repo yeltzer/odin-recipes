@@ -445,7 +445,7 @@ function makeIndex(src, meta) {
     const key = weak ? tokens(producer).filter((t) => !PRODUCER_WORDS.has(t)).join(' ') || all.join(' ') : core.join(' ');
     return {
       all, core, key, weak, compact: core.length > 1 && !weak ? core.join('') : '', prefixed: all.length > core.length,
-      allPlace: !weak && core.every((t) => places.has(t) || GENERIC.has(t) || NOT_PLACES.includes(t)),
+      allPlace: false, // set below, once the producer words are counted
       kinds: all.filter((t) => HOUSE_KINDS.has(t)),
     };
   });
@@ -520,6 +520,18 @@ function makeIndex(src, meta) {
       if (al.length) A[i] = al;
     }
   }
+
+  // A word is a place for producer matching when more wines come from a place of that
+  // name than have it in their producer's name or aliases: "Margaux" is, "Latour" is not
+  // (Latour-de-France), nor a producer word that slipped into an appellation field.
+  const placeCount = new Map();
+  {
+    const perPlace = new Uint32Array(placeInfo.length);
+    for (let i = 0; i < n; i++) perPlace[src.placeOf[i]]++;
+    placeInfo.forEach((pl, k) => { for (const t of pl.places) placeCount.set(t, (placeCount.get(t) || 0) + perPlace[k]); });
+  }
+  const placeWord = (t) => places.has(t) && (PLACES.includes(t) || (placeCount.get(t) || 0) > (postings.get(t)?.length || 0));
+  for (const pi of prodInfo) pi.allPlace = !pi.weak && pi.core.every((t) => placeWord(t) || GENERIC.has(t) || NOT_PLACES.includes(t));
 
   // Computed on first use, to keep the load short:
   // how many entries have each wine-name word,
@@ -619,7 +631,7 @@ function makeIndex(src, meta) {
   const entry = (i) => cache[i] || (cache[i] = src.decode(i));
   let all = null;
   return {
-    n, meta, places, P, W, A, ctx, type, tier, nv, postings, winePostings, known, idf, groups, siblingWords, byLen, distinctive, grandVin, wine,
+    n, meta, places, placeWord, P, W, A, ctx, type, tier, nv, postings, winePostings, known, idf, groups, siblingWords, byLen, distinctive, grandVin, wine,
     /** Entry object i (created on first use). */
     entry,
     /** All entries (creates every object: for tests and tools, not the app's hot path). */
@@ -798,7 +810,7 @@ function prepare(fields, db) {
   for (let k = 0; k < query.nProd; k++) {
     const t = query.q[k];
     if (STOP.has(t) || PRODUCER_WORDS.has(t) || x.producerish.has(t) || GENERIC.has(t) || BOILERPLATE.has(t) || GRAPES.has(t)
-      || db.places.has(t) || PLACES.includes(t) || isYear(t) || isSizeOrAlc(t)) continue;
+      || db.placeWord(t) || isYear(t) || isSizeOrAlc(t)) continue;
     evidence.push(k);
   }
   const kinds = [];

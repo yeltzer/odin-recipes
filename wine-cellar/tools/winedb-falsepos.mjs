@@ -106,8 +106,23 @@ export function hunt({ entries, db, seed = 11 }) {
     else if (m && m.producerOnly && m.candidates.some((c) => c.id === e.id)) self.pick++;
     else { self.wrong++; wrong.push(`self ${entryLabel(e)} → ${!m ? 'null' : m.entry ? entryLabel(m.entry) : `pick:${m.producer}`}`); }
   }
+  // Second wines named after their estate, by their own name alone ("Les Forts de Latour",
+  // "Carruades de Lafite"): must find that wine (or a pick list holding it), never another.
+  const second = { n: 0, exact: 0, pick: 0, none: 0, wrong: 0 };
+  for (const e of entries) {
+    if (!e.wine || (e.tier !== 'fine' && e.tier !== 'icon')) continue;
+    const pw = judgeKey(e.producer).split(' ').filter((t) => t.length >= 4);
+    const ww = fold(e.wine).split(' ');
+    if (!pw.length || !pw.some((t) => ww.includes(t)) || !ww.some((t) => t.length >= 4 && !pw.includes(t) && !JUNK.has(t))) continue;
+    second.n++;
+    const m = matchWine({ name: e.wine }, db);
+    if (m && m.entry && m.entry.id === e.id) second.exact++;
+    else if (m && m.producerOnly && m.candidates.some((c) => c.id === e.id)) second.pick++;
+    else if (!m) { second.none++; wrong.push(`second none ${entryLabel(e)}`); }
+    else { second.wrong++; wrong.push(`second wrong ${entryLabel(e)} → ${m.entry ? entryLabel(m.entry) : `pick:${m.producer}`}`); }
+  }
   const tot = Object.values(stats).reduce((a, s) => ({ n: a.n + s.n, wrongEntry: a.wrongEntry + s.wrongEntry, wrongPick: a.wrongPick + s.wrongPick }), { n: 0, wrongEntry: 0, wrongPick: 0 });
-  return { producers: producers.length, stats, total: tot, self, wrong };
+  return { producers: producers.length, stats, total: tot, self, second, wrong };
 }
 
 /** Real data, built in memory. */
@@ -127,6 +142,8 @@ if (import.meta.url === `file://${process.argv[1]}`) {
   const t = res.total;
   console.log(`all ${t.n} queries over ${res.producers} producers: confident wrong ${t.wrongEntry} (${pct(t.wrongEntry, t.n)}), wrong pick list ${t.wrongPick} (${pct(t.wrongPick, t.n)})`);
   console.log(`self-match: exact ${res.self.exact}/${res.self.n} (${pct(res.self.exact, res.self.n)}), pick list ${res.self.pick}, wrong/none ${res.self.wrong}`);
+  const sw = res.second;
+  console.log(`second wines by name alone: exact ${sw.exact}/${sw.n} (${pct(sw.exact, sw.n)}), pick list ${sw.pick}, none ${sw.none}, another wine ${sw.wrong}`);
   console.log(`${((performance.now() - t0) / 1000).toFixed(1)} s`);
   if (process.argv.includes('-v')) for (const w of res.wrong) console.log(w);
 }
