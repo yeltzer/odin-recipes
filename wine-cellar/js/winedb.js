@@ -700,7 +700,9 @@ function expand(query, db) {
     const isKnown = db.known(t);
     if (isKnown) m.set(t, 1);
     const k = allowedEdits(t.length);
-    if (k && !isNumeric(t) && !isKnown) {
+    // Label words ("Classé", "Supérieur") are read as themselves, never as a near-miss name.
+    const common = GENERIC.has(t) || BOILERPLATE.has(t) || GRAPES.has(t) || PRODUCER_WORDS.has(t) || STOP.has(t) || PLACES.includes(t);
+    if (k && !isNumeric(t) && !isKnown && !common) {
       const vocab = db.byLen();
       const mask = charMask(t);
       for (let L = t.length - k; L <= t.length + k; L++) {
@@ -802,13 +804,15 @@ function producerScore(i, query, x, db, used, fuzzy) {
     for (const t of p.core) {
       const wt = db.idf.get(t) || 1;
       tot += wt;
-      if (db.places.has(t) || GENERIC.has(t)) continue;
+      // Only through rare, real name words: not places, generic or short words ("Roy"), nor
+      // words many producers share ("Saint", "Fleur").
+      if (db.places.has(t) || GENERIC.has(t) || NOT_PLACES.includes(t) || t.length < 4 || (db.postings.get(t)?.length || 0) > 6) continue;
       let s = 0;
       for (let k = 0; k < lim; k++) if (trial[k] && !used[k]) s = Math.max(s, simOf(x, query.q[k], t));
       w += wt * s;
     }
     score = Math.min(cov, tot ? w / tot : 0);
-    if (score <= 0) return 0;
+    if (score < 0.5) return 0; // half the name at least
   }
   used.set(trial);
   fuzzy.push(...fz);
