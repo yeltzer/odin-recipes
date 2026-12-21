@@ -7,10 +7,10 @@
 //
 // Two modes:
 // - 'quarterly' (default): one all-day event per quarter, on the quarter's
-//   first weekend (Saturday), listing the bottles to open that quarter. For
+//   first weekend (Saturday), listing the bottles to enjoy that quarter. For
 //   the current quarter, whose first weekend has usually gone, it is the next
 //   Saturday still inside the quarter, or tomorrow if none is left. Bottles
-//   past their window get one extra "open soon" event dated tomorrow.
+//   past their window get one extra "best enjoyed soon" event dated tomorrow.
 // - 'perBottle': one all-day event per scheduled bottle date (bottles of the
 //   same wine due the same day share an event). Past-window bottles are dated
 //   tomorrow.
@@ -143,10 +143,10 @@ export function planToEvents(wines, today = new Date(), opts = {}) {
         kind: 'asap',
         count: asapCount,
         items: asap,
-        title: `Cellarbook: ${bottles(asapCount)} past ${asapCount === 1 ? 'its' : 'their'} window — open soon`,
-        description: [`These are past their drinking window. Open them as soon as you can.`, '',
+        title: `Cellarbook: ${bottles(asapCount)} best enjoyed soon`,
+        description: [`These are past their suggested drinking window. Best enjoyed soon.`, '',
           ...asap.map((it) => itemLine(it, today))].join('\n'),
-        alarm: `Open soon: ${bottles(asapCount)} past ${asapCount === 1 ? 'its' : 'their'} window`,
+        alarm: `Best enjoyed soon: ${bottles(asapCount)}`,
       });
     }
     for (let i = 0; i < hq; i++) {
@@ -175,10 +175,10 @@ export function planToEvents(wines, today = new Date(), opts = {}) {
         quarter: label,
         count,
         items,
-        title: `Cellarbook: open ${bottles(count)} this quarter`,
-        description: [`Your drink plan for ${label}: ${bottles(count)} to open before the quarter ends.`, '',
+        title: `Cellarbook: ${bottles(count)} to enjoy this quarter`,
+        description: [`Your drink plan for ${label}: ${bottles(count)} to enjoy this quarter.`, '',
           ...items.map((it) => itemLine(it, today))].join('\n'),
-        alarm: `Open ${bottles(count)} this quarter (${label})`,
+        alarm: `${bottles(count)} to enjoy this quarter (${label})`,
       });
     }
   } else {
@@ -189,9 +189,9 @@ export function planToEvents(wines, today = new Date(), opts = {}) {
         kind: 'asap',
         count: it.count,
         items: [it],
-        title: `Cellarbook: open ${it.count > 1 ? `${it.count}× ` : ''}${it.label} soon`,
-        description: ['Past its drinking window. Open it as soon as you can.', '', itemLine(it, today)].join('\n'),
-        alarm: `Open soon: ${it.label}`,
+        title: `Cellarbook: ${it.count > 1 ? `${it.count}× ` : ''}${it.label}, best enjoyed soon`,
+        description: ['Past its suggested drinking window. Best enjoyed soon.', '', itemLine(it, today)].join('\n'),
+        alarm: `Best enjoyed soon: ${it.label}`,
       });
     }
     const byDay = new Map();
@@ -210,9 +210,9 @@ export function planToEvents(wines, today = new Date(), opts = {}) {
         kind: 'bottle',
         count: s.count,
         items: [item],
-        title: `Cellarbook: open ${s.count > 1 ? `${s.count}× ` : ''}${s.label}`,
+        title: `Cellarbook: ${s.count > 1 ? `${s.count}× ` : ''}${s.label} to enjoy`,
         description: ['Suggested by your Cellarbook drink plan.', '', itemLine(item, today)].join('\n'),
-        alarm: `Open ${s.label}`,
+        alarm: `${s.label} to enjoy`,
       });
     }
   }
