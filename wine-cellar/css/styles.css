@@ -530,7 +530,7 @@ button.win-src:hover { background: var(--surface-2); }
   background: var(--surface); font-size: 0.875rem; font-weight: 400; color: var(--text);
 }
 .ref-chip:empty { display: none; }
-.ref-chip .btn-text { min-height: 40px; padding: 0 0.55rem; }
+.ref-chip .btn-text { min-height: 44px; padding: 0 0.55rem; }
 .ref-chip-text { flex: 1 1 14rem; min-width: 0; padding: 0.35rem 0; overflow-wrap: anywhere; }
 .ref-chip-text strong { font-weight: 600; }
 .ref-chip-win { display: block; color: var(--text-2); font-size: 0.8125rem; }

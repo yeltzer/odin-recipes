@@ -1133,6 +1133,9 @@ function withRef(w, entry, now = today()) {
   return o;
 }
 const refYears = (f) => `${f.refFrom}–${f.refTo}`;
+/** The window a reference match doesn't replace, for "… is kept": Claude's, imported, published or yours. */
+const keptWindowName = (w) => ({ claude: 'Claude’s estimate', import: 'your imported window', web: 'the published window' })[
+  activeWindowSource(withoutRef(w), today(), null)] || 'your window';
 /** Pick-list hint for an entry: its years for this vintage, or its ageing span when the vintage isn't known yet. */
 const refDrinkHint = (e, w, now = today()) => (!e.nv && !(Number(w.vintage) > 0)
   ? (e.to - e.from > 0 ? `${e.from}–${e.to} yrs after vintage` : 'drink young')
@@ -1308,7 +1311,11 @@ function setupRefActions(id, body) {
     btn.disabled = false;
     if (!panel.isConnected) return;
     const close = () => { panel.hidden = true; panel.innerHTML = ''; btn.focus(); };
-    const kept = (f) => (referenceWouldApply(w, f.refConf) ? '' : ' Your own window is kept; the reference is stored for comparison.');
+    const kept = (f) => {
+      if (referenceWouldApply(w, f.refConf)) return '';
+      const name = keptWindowName(w);
+      return ` ${name === 'your window' ? 'Your own window' : name[0].toUpperCase() + name.slice(1)} is kept; the reference is stored for comparison.`;
+    };
     if (!tbl) {
       panel.innerHTML = '<p>Couldn’t load the reference table. Check your connection and try again.</p><div class="lookup-actions"><button class="btn btn-sm" type="button" data-ref-close>Close</button></div>';
     } else if (m?.entry) {
@@ -1617,6 +1624,7 @@ function wineForm(w, message, onSavedCb, onCancel = null) {
         <p class="ref-chip" role="status" aria-live="polite"></p>
         <div class="ref-pick" hidden></div>
       </div>
+      <p class="sr-only ref-pick-status" role="status"></p>
       <label>Vintage <input name="vintage" type="number" min="1900" max="${maxVintage()}" value="${v('vintage')}" placeholder="NV" /></label>
       <label>Type <select name="type">${WINE_TYPES.map((t) => `<option ${t === (w.type || 'Red') ? 'selected' : ''}>${esc(t)}</option>`).join('')}</select></label>
       <label>Grape(s) <input name="varietal" value="${v('varietal')}" list="dl-grapes" /></label>
@@ -1677,7 +1685,9 @@ function wineForm(w, message, onSavedCb, onCancel = null) {
   });
   // Reference-table match for what's in the form: { fields (refId, refConf, cached
   // window…), entry } or null. Starts as the stored match of the wine being edited.
-  let ref = w.refId ? { fields: Object.fromEntries(REF_FIELDS.filter((k) => k in w).map((k) => [k, w[k]])), entry: null } : null;
+  // `basis` is what the cached window was worked out for (vintage, size, purchase date).
+  const refBasis = (d) => `${Number(d.vintage) || ''}|${Number(d.sizeMl) || ''}|${d.purchaseDate || ''}`;
+  let ref = w.refId ? { fields: Object.fromEntries(REF_FIELDS.filter((k) => k in w).map((k) => [k, w[k]])), entry: null, basis: refBasis(w) } : null;
   const withFormRef = (o) => {
     const base = withoutRef(o);
     if (!ref) return base;
@@ -1796,7 +1806,8 @@ function wineForm(w, message, onSavedCb, onCancel = null) {
   };
   const setRef = (entry) => {
     if (ref?.entry && ref.entry.id !== entry.id) unfill();
-    ref = { entry, fields: referenceFields(entry, readForm(form), today()) };
+    const data = readForm(form);
+    ref = { entry, fields: referenceFields(entry, data, today()), basis: refBasis(data) };
     fillFromEntry(entry);
   };
   const clearRef = () => {
@@ -1807,9 +1818,10 @@ function wineForm(w, message, onSavedCb, onCancel = null) {
     if (!ref) { refChip.replaceChildren(); return; }
     const f = ref.fields;
     const label = f.refLabel || (ref.entry ? entryLabel(ref.entry) : 'the reference table');
-    const applies = referenceWouldApply(formWindowWine(), f.refConf);
+    const fw = formWindowWine();
+    const applies = referenceWouldApply(fw, f.refConf);
     refChip.innerHTML = `<span class="ref-chip-text">Matched: <strong>${esc(label)}</strong>
-      <span class="ref-chip-win">${applies ? `Drink ${esc(refYears(f))}` : `Reference ${esc(refYears(f))}; your window is kept`}${f.refConf === 'low' ? ' (rough)' : ''}</span></span>
+      <span class="ref-chip-win">${applies ? `Drink ${esc(refYears(f))}` : `Reference ${esc(refYears(f))}; ${esc(keptWindowName(fw))} is kept`}${f.refConf === 'low' ? ' (rough)' : ''}</span></span>
       <button type="button" class="btn-text" data-ref-undo>Not this wine</button>`;
     refChip.querySelector('[data-ref-undo]').addEventListener('click', () => {
       if (ref?.fields.refId) rejected.add(ref.fields.refId);
@@ -1824,7 +1836,8 @@ function wineForm(w, message, onSavedCb, onCancel = null) {
   const sayRef = (msg) => {
     refChip.textContent = msg;
   };
-  const hidePick = () => { refPick.hidden = true; refPick.replaceChildren(); pickKey = ''; };
+  const pickStatus = form.querySelector('.ref-pick-status');
+  const hidePick = () => { refPick.hidden = true; refPick.replaceChildren(); pickKey = ''; pickStatus.textContent = ''; };
   const showPick = (m) => {
     const cands = m.candidates.filter((e) => !rejected.has(e.id)).slice(0, 8);
     if (!cands.length) { hidePick(); return; }
@@ -1841,6 +1854,8 @@ function wineForm(w, message, onSavedCb, onCancel = null) {
     const now = today();
     const data = readForm(form);
     refPick.hidden = false;
+    // The list appears below the field being typed in: say so to screen readers.
+    pickStatus.textContent = `${tie ? 'Several wines fit' : `${plural(cands.length, `${m.producer} wine`)} found`}. Choose one in the list below, or None of these.`;
     refPick.innerHTML = `<fieldset class="ref-pick-list">
       <legend>${esc(tie ? 'Which wine is it?' : `Which ${m.producer} wine is it?`)}</legend>
       ${cands.map((e) => {
@@ -2038,8 +2053,18 @@ function wineForm(w, message, onSavedCb, onCancel = null) {
     // Reference match: the form's, its window worked out for the saved vintage and size.
     for (const k of REF_FIELDS) delete saved[k];
     if (ref) {
-      const entry = ref.entry || refEntry(ref.fields.refId);
-      Object.assign(saved, entry ? referenceFields(entry, saved, today()) : ref.fields);
+      let entry = ref.entry || refEntry(ref.fields.refId);
+      const stale = refBasis(saved) !== ref.basis;
+      // The vintage, size or purchase date changed before the table loaded: wait for it
+      // (it started loading as the vintage was typed) rather than store the old years.
+      if (!entry && stale) entry = (await Promise.race([getRefDb(), new Promise((r) => { setTimeout(r, 8000, null); })])) ? refEntry(ref.fields.refId) : null;
+      if (entry) Object.assign(saved, referenceFields(entry, saved, today()));
+      else {
+        Object.assign(saved, ref.fields);
+        // Still no table: drop the cached years, which were for the old details; the
+        // window is worked out from the entry once the table loads.
+        if (stale) for (const k of ['refFrom', 'refTo', 'refPeak']) delete saved[k];
+      }
     }
     const hasYears = (saved.drinkFrom !== '' && saved.drinkFrom != null) || (saved.drinkBy !== '' && saved.drinkBy != null);
     if (!hasYears) saved.windowSource = ref ? 'reference' : '';
@@ -2595,7 +2620,8 @@ function setupRefBulk() {
     if (!matched.length && !picks.length) {
       panel.innerHTML = `<p class="ref-bulk-summary" tabindex="-1">${esc(todo.length
         ? `None of your ${plural(todo.length, 'wine')} without a window of their own are in the reference table.`
-        : 'Every wine already has a window of its own or a reference match.')}</p>
+        : state.wines.length ? 'Every wine already has a window of its own or a reference match.'
+          : 'Your cellar is empty. Add some wines first.')}</p>
         <div class="lookup-actions"><button class="btn btn-sm" type="button" data-ref-close>Close</button></div>`;
     } else {
       const row = (w) => `${esc(wineTitle(w))} <span class="vintage">${esc(vintageLabel(w))}</span>`;

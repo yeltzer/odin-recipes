@@ -308,3 +308,125 @@ test('the first match does not block typing', async () => {
     assert.ok(longest < 400, `longest main-thread task ${Math.round(longest)} ms`);
   });
 });
+
+test('editing the vintage before the table has loaded stores the window for the new vintage', async () => {
+  await h.withApp({ timeout: 20000 }, async ({ page, ctx }) => {
+    await h.openApp(page);
+    const form = await openAdd(page);
+    await form.locator('[name=producer]').fill('Penfolds');
+    await form.locator('[name=name]').fill('Grange');
+    await form.locator('[name=vintage]').fill('2018');
+    await form.locator('.ref-chip').filter({ hasText: 'Matched: Penfolds Grange' }).waitFor();
+    await form.getByRole('button', { name: 'Add to cellar' }).click();
+    await page.waitForFunction(() => !document.getElementById('view-cellar').hidden);
+    let [w] = await h.dbAll(page, 'wines');
+    // A fresh page (table not loaded) on a slow network: change the vintage and save at once.
+    await ctx.route('**/winedb.json', async (r) => { await new Promise((s) => { setTimeout(s, 1500); }); await r.continue(); });
+    await page.reload();
+    await h.waitBooted(page);
+    await h.nav(page, 'cellar');
+    await page.locator(`#wine-list [data-open="${w.id}"]`).click();
+    await page.locator('#dlg-wine').getByRole('button', { name: 'Edit' }).click();
+    const edit = page.locator('#dlg-wine form');
+    await edit.locator('[name=vintage]').fill('1990');
+    await edit.getByRole('button', { name: /Save/ }).click();
+    await page.waitForFunction(() => !document.querySelector('#dlg-wine form'), null, { timeout: 15000 });
+    [w] = await h.dbAll(page, 'wines');
+    const exp = await expectedWindow(page, w.refId, w);
+    assert.equal(w.vintage, 1990);
+    assert.equal(w.refFrom, exp.refFrom, 'cached window is for the new vintage');
+    assert.equal(w.refTo, exp.refTo);
+    assert.ok(w.refFrom < 2018, `${w.refFrom}`);
+  });
+});
+
+test('a medium-confidence match keeps Claude’s window and says so', async () => {
+  const label = {
+    is_wine_label: true, producer: 'Château Pichon Baron', wine_name: 'Les Griffons de Pichon Baron', vintage: 2018, wine_type: 'Red',
+    varietal: '', appellation: '', region: '', country: '', size_ml: 750, drink_from_year: 2024, drink_by_year: 2030,
+    window_notes: 'Claude’s guess.', estimated_value_usd: 0, confidence: 'high',
+  };
+  const mocks = async (ctx) => {
+    await ctx.route('https://api.anthropic.com/**', async (route) => {
+      const req = route.request();
+      if (req.method() === 'OPTIONS') return route.fulfill({ status: 204, headers: CORS });
+      const body = JSON.parse(req.postData() || '{}');
+      return route.fulfill({
+        status: 200,
+        headers: { ...CORS, 'content-type': 'application/json', 'request-id': 'req_e2e_ref2' },
+        body: JSON.stringify({
+          id: 'msg_e2e_ref2', type: 'message', role: 'assistant', model: body.model,
+          content: [{ type: 'text', text: JSON.stringify(label) }],
+          stop_reason: 'end_turn', stop_sequence: null, usage: { input_tokens: 1200, output_tokens: 120 },
+        }),
+      });
+    });
+  };
+  await h.withApp({ mocks, timeout: 30000 }, async ({ page }) => {
+    await h.openApp(page);
+    await h.setSetting(page, '#s-reader', 'claude');
+    await h.setSetting(page, '#s-key', 'sk-ant-e2e-dummy-key');
+    await h.nav(page, 'add');
+    await page.locator('#photo-library').setInputFiles(png);
+    await page.locator('#dlg-consent').getByRole('button', { name: 'Send to Anthropic' }).click();
+    const form = page.locator('#add-form-host form');
+    const chip = form.locator('.ref-chip');
+    await chip.filter({ hasText: 'Matched: Château Pichon Baron Les Griffons de Pichon Baron' }).waitFor({ timeout: 30000 });
+    assert.match(await chip.innerText(), /Claude’s estimate is kept/);
+    assert.doesNotMatch(await chip.innerText(), /your window/);
+    assert.equal(await form.locator('.window-prov .win-src').innerText(), "Claude's estimate");
+    await form.getByRole('button', { name: 'Add to cellar' }).click();
+    await page.waitForFunction(() => !document.getElementById('view-cellar').hidden);
+    const [w] = await h.dbAll(page, 'wines');
+    assert.equal(w.windowSource, 'claude');
+    assert.equal(w.refConf, 'medium');
+    assert.match((await h.cellarRows(page))[0].text, /Drink 2024–2030/);
+    // The detail sheet's match says the same.
+    await h.nav(page, 'cellar');
+    await page.locator(`#wine-list [data-open="${w.id}"]`).click();
+    const dlg = page.locator('#dlg-wine');
+    await dlg.getByRole('button', { name: 'Remove reference match' }).click();
+    await h.waitToast(page, /Reference match removed/);
+    await dlg.getByRole('button', { name: 'Match to reference' }).click();
+    await dlg.locator('#ref-panel-detail').filter({ hasText: 'Claude’s estimate is kept' }).waitFor();
+  });
+});
+
+test('phone: tap targets and the screen-reader note for the pick list', async () => {
+  await h.withApp({ mobile: true }, async ({ page }) => {
+    await h.openApp(page);
+    const form = await openAdd(page);
+    await form.locator('[name=producer]').fill('Penfolds');
+    await form.locator('.ref-pick fieldset').waitFor();
+    assert.equal(await form.locator('.ref-pick-status').getAttribute('role'), 'status');
+    assert.match(await form.locator('.ref-pick-status').textContent(), /^8 Penfolds wines found\. Choose one in the list below/);
+    for (const opt of await form.locator('.ref-pick .ref-opt').all()) {
+      assert.ok((await opt.boundingBox()).height >= 44, 'pick option at least 44px tall');
+    }
+    await form.locator('[name=name]').fill('Bin 389');
+    const undo = form.locator('.ref-chip').getByRole('button', { name: 'Not this wine' });
+    await undo.waitFor();
+    const box = await undo.boundingBox();
+    assert.ok(box.height >= 44 && box.width >= 44, `Not this wine is ${box.width}×${box.height}`);
+    assert.equal(await form.locator('.ref-pick-status').textContent(), '', 'note cleared with the list');
+    const { sw, iw } = await h.noHorizontalOverflow(page);
+    assert.ok(sw <= iw, `no horizontal overflow (${sw} > ${iw})`);
+  });
+});
+
+test('the reference table fails to load, then loads on retry; an empty cellar says so', async () => {
+  await h.withApp({ allowConsoleErrors: [/Failed to load resource/] }, async ({ page, ctx }) => {
+    let fail = true;
+    await ctx.route('**/winedb.json', (r) => (fail ? r.fulfill({ status: 503, body: 'down' }) : r.continue()));
+    await h.openApp(page);
+    await h.nav(page, 'settings');
+    await page.locator('#ref-bulk').click();
+    const panel = page.locator('#ref-bulk-panel');
+    await panel.getByRole('alert').filter({ hasText: 'Couldn’t load the reference table' }).waitFor();
+    assert.equal(await page.locator('#ref-bulk').isDisabled(), false);
+    fail = false;
+    await page.locator('#ref-bulk').click();
+    await panel.locator('.ref-bulk-summary').filter({ hasText: 'Your cellar is empty' }).waitFor();
+    assert.equal(await page.evaluate(() => document.activeElement.className), 'ref-bulk-summary');
+  });
+});
