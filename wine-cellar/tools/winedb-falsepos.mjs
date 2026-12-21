@@ -65,11 +65,13 @@ export function hunt({ entries, db, seed = 11 }) {
   const producers = [...byProducer.values()];
   const apps = [...new Set(entries.map((e) => e.appellation).filter(Boolean))].sort();
   const vocab = new Set(entries.flatMap((e) => fold(`${e.producer} ${e.wine} ${(e.aliases || []).join(' ')}`).split(' ')));
+  const letterNames = new Set(entries.map((e) => judgeKey(e.producer)).filter((k) => k.length === 1));
   const fake = (short) => {
     for (;;) {
       let w = short ? 'ABCDEFGHJKMNPQRSTUVWXZ'[Math.floor(r() * 22)] : '';
       if (!short) { const k = 2 + Math.floor(r() * 2); for (let i = 0; i < k; i++) w += pick(SYL); w = w[0].toUpperCase() + w.slice(1); }
-      if (!vocab.has(fold(w))) return w;
+      // A letter is fine unless it is a producer's whole name ("Domaine A"); a made-up word must be unknown.
+      if (short ? !letterNames.has(fold(w)) : !vocab.has(fold(w))) return w;
     }
   };
   const stats = {};

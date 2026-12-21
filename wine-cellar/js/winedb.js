@@ -522,16 +522,24 @@ function makeIndex(src, meta) {
   }
 
   // A word is a place for producer matching when more wines come from a place of that
-  // name than have it in their producer's name or aliases: "Margaux" is, "Latour" is not
+  // name than have it in their producer's name: "Margaux" is, "Latour" is not
   // (Latour-de-France), nor a producer word that slipped into an appellation field.
   const placeCount = new Map();
+  const prodCount = new Map();
   {
     const perPlace = new Uint32Array(placeInfo.length);
-    for (let i = 0; i < n; i++) perPlace[src.placeOf[i]]++;
+    for (let i = 0; i < n; i++) {
+      perPlace[src.placeOf[i]]++;
+      for (const t of P[i].core) prodCount.set(t, (prodCount.get(t) || 0) + 1);
+    }
     placeInfo.forEach((pl, k) => { for (const t of pl.places) placeCount.set(t, (placeCount.get(t) || 0) + perPlace[k]); });
   }
-  const placeWord = (t) => places.has(t) && (PLACES.includes(t) || (placeCount.get(t) || 0) > (postings.get(t)?.length || 0));
-  for (const pi of prodInfo) pi.allPlace = !pi.weak && pi.core.every((t) => placeWord(t) || GENERIC.has(t) || NOT_PLACES.includes(t));
+  const placeWord = (t) => places.has(t) && (PLACES.includes(t) || (placeCount.get(t) || 0) > (prodCount.get(t) || 0));
+  // Names made only of places and common label words ("Château Margaux", "Le Grand Noir")
+  // need the whole name (see producerScore).
+  for (const pi of prodInfo) {
+    pi.allPlace = !pi.weak && pi.core.every((t) => placeWord(t) || GENERIC.has(t) || NOT_PLACES.includes(t) || GRAPES.has(t) || GRAPE_SECOND.has(t));
+  }
 
   // Computed on first use, to keep the load short:
   // how many entries have each wine-name word,
@@ -888,6 +896,10 @@ const sameKind = (a, b) => (KIND_SAME[a] || a) === (KIND_SAME[b] || b);
 const kindConflict = (p, query) => query.kinds.length > 0 && p.kinds.length > 0
   && !p.kinds.some((k) => query.kinds.some((q) => sameKind(k, q)));
 
+/** A word of a producer's name that few producers share and that is no place or label word ("Beaucaillou"). */
+const rareNameWord = (t, db) => t.length >= 4 && !db.placeWord(t) && !GENERIC.has(t) && !NOT_PLACES.includes(t)
+  && !GRAPES.has(t) && (db.postings.get(t)?.length || 0) <= 6;
+
 /**
  * Producer coverage 0..1 for entry i, honouring place-name producers ("Château Margaux")
  * and names that are only short words ("Domaine A"). Near-misses (OCR noise) count only
@@ -964,7 +976,7 @@ function producerScore(i, query, x, db, used, fuzzy) {
       tot += wt;
       // Only through rare, real name words: not places, generic or short words ("Roy"), nor
       // words many producers share ("Saint", "Fleur").
-      if (db.places.has(t) || GENERIC.has(t) || NOT_PLACES.includes(t) || t.length < 4 || (db.postings.get(t)?.length || 0) > 6) continue;
+      if (db.places.has(t) || !rareNameWord(t, db)) continue;
       // (exact words only: a near-miss of part of a name is too little)
       let s = 0;
       for (let k = 0; k < lim; k++) if (trial[k] && !used[k] && query.q[k] === t) s = 1;
@@ -1053,7 +1065,7 @@ function scoreEntry(i, query, x, db) {
   {
     const used = new Uint8Array(qlen);
     const fuzzy = [];
-    const P = producerScore(i, query, x, db, used, fuzzy);
+    let P = producerScore(i, query, x, db, used, fuzzy);
     const w = db.wine(i);
     if (P > 0) {
       // Words the wine shares with the producer ("Carruades de Lafite", "Les Forts de Latour")
@@ -1065,6 +1077,9 @@ function scoreEntry(i, query, x, db) {
       // A cuvée named after its own appellation ("Le Pauillac de Château Latour") is weak evidence:
       // the grand vin's label prints the appellation too.
       const weakOnly = r.cov > 0 && namedLikeGrandVin(i, w.toks, w.mult, db);
+      // A cuvée whose full name carries a rare word of its producer's name names the
+      // producer too ("La Croix de Beaucaillou" is Ducru-Beaucaillou's, not Château La Croix).
+      if (P < 1 && r.cov > 0.999 && own && w.toks.some((t) => core.includes(t) && rareNameWord(t, db))) P = 1;
       paths.push({
         base: 0.5 * P + 0.5 * r.cov - 0.03 * r.softMissing - (weakOnly ? 0.05 : 0), used, fuzzy, P,
         partial: r.cov < 0.75, // too little of the wine name: never a match, only a pick-list order
