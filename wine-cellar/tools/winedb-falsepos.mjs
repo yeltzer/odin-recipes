@@ -51,9 +51,10 @@ const TEMPLATES = [
 
 /**
  * Run the hunt. Returns counts per kind and the wrong answers.
- * @param {{entries: object[], db: object, seed?: number}} opts
+ * @param {{entries: object[], db: object, seed?: number, step?: number, self?: boolean}} opts
+ *   step: query every step-th producer only (a quicker sample); self: also run the self-matches
  */
-export function hunt({ entries, db, seed = 11 }) {
+export function hunt({ entries, db, seed = 11, step = 1, self: withSelf = true }) {
   const r = rng(seed);
   const pick = (a) => a[Math.floor(r() * a.length)];
   const byProducer = new Map();
@@ -87,6 +88,7 @@ export function hunt({ entries, db, seed = 11 }) {
     else { s.pick++; if (!ok) { s.wrongPick++; wrong.push(`${kind} pick  ${JSON.stringify(fields)} → pick:${m.producer}`); } }
   };
   producers.forEach((list, k) => {
+    if (k % step) return;
     const e = list[0];
     const other = producers[(k * 7919 + 1 + Math.floor(r() * (producers.length - 1))) % producers.length];
     const o = other[0];
@@ -101,7 +103,7 @@ export function hunt({ entries, db, seed = 11 }) {
   });
   // Self-matches: every wine by its own producer + wine (as the real-data test does, on all of them).
   const self = { n: 0, exact: 0, pick: 0, wrong: 0 };
-  for (const e of entries) {
+  for (const e of withSelf ? entries : []) {
     self.n++;
     const m = matchWine({ producer: e.producer, name: e.wine, type: T[e.type], vintage: e.nv ? '' : 2015 }, db);
     if (m && m.entry && m.entry.id === e.id) self.exact++;

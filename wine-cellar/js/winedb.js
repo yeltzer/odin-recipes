@@ -304,6 +304,15 @@ export function aliasUseless(alias, entry, placeSet = new Set(PLACES)) {
 
 // ---------- Decoding the built file ----------
 
+/** Id of row r of the built file: a string, or a prefix number: n ≥ 0 → prefix + idSlug, n < 0 → prefix(-n - 1) + plainSlug. */
+function rowId(r, S) {
+  const idv = r[5];
+  if (typeof idv === 'string') return idv;
+  const producer = S.producers[r[0]];
+  const wine = S.wines[r[1]];
+  return idv >= 0 ? S.idPrefixes[idv] + idSlug(producer, wine) : S.idPrefixes[-idv - 1] + plainSlug(`${producer} ${wine}`);
+}
+
 /** Entry object (source schema) for row r of the built file. */
 function decodeRow(r, S) {
   // [producer#, wine#, flags, from, to, id|idPrefix#, country#, region#, appellation#|-1, grapes#[]|0, peak|0, aliases]
@@ -311,11 +320,7 @@ function decodeRow(r, S) {
   const producer = S.producers[r[0]];
   const wine = S.wines[r[1]];
   const f = r[2];
-  const idv = r[5];
-  // id: a string, or a prefix number: n ≥ 0 → prefix + idSlug, n < 0 → prefix(-n - 1) + plainSlug
-  const id = typeof idv === 'string' ? idv
-    : idv >= 0 ? S.idPrefixes[idv] + idSlug(producer, wine) : S.idPrefixes[-idv - 1] + plainSlug(`${producer} ${wine}`);
-  const e = { id, producer, wine };
+  const e = { id: rowId(r, S), producer, wine };
   if (r[11]) e.aliases = r[11].slice();
   e.country = S.countries[r[6]];
   e.region = S.regions[r[7]];
@@ -357,6 +362,7 @@ export function parseWineDb(json) {
     flags: new Uint16Array(n),
     aliases: (i) => rows[i][11] || null,
     decode: (i) => decodeRow(rows[i], S),
+    idOf: (i) => rowId(rows[i], S),
     trusted: true, // the build already dropped useless aliases
   };
   const placeIds = new Map();
@@ -391,6 +397,7 @@ export function buildIndex(entries, meta = {}) {
     placeOf: new Int32Array(n), flags: new Uint16Array(n),
     aliases: (i) => entries[i].aliases || null,
     decode: (i) => entries[i],
+    idOf: (i) => entries[i].id,
   };
   const pIds = new Map();
   const wIds = new Map();
@@ -444,7 +451,7 @@ function makeIndex(src, meta) {
     const { all, core, weak } = producerTokens(producer);
     const key = weak ? tokens(producer).filter((t) => !PRODUCER_WORDS.has(t)).join(' ') || all.join(' ') : core.join(' ');
     return {
-      all, core, key, weak, compact: core.length > 1 && !weak ? core.join('') : '', prefixed: all.length > core.length,
+      all, core, key, weak, wkey: weak ? key.split(' ') : null, compact: core.length > 1 && !weak ? core.join('') : '', prefixed: all.length > core.length,
       allPlace: false, // set below, once the producer words are counted
       kinds: all.filter((t) => HOUSE_KINDS.has(t)),
     };
@@ -638,10 +645,17 @@ function makeIndex(src, meta) {
   const cache = new Array(n);
   const entry = (i) => cache[i] || (cache[i] = src.decode(i));
   let all = null;
+  let idIndex = null; // id → entry number, made on the first byId (ids only, no entry objects)
   return {
     n, meta, places, placeWord, P, W, A, ctx, type, tier, nv, postings, winePostings, known, idf, groups, siblingWords, byLen, distinctive, grandVin, wine,
     /** Entry object i (created on first use). */
     entry,
+    /** Entry with this id, or null. O(1) after a one-off pass over the ids on first use. */
+    byId(id) {
+      if (!idIndex) { idIndex = new Map(); for (let i = 0; i < n; i++) idIndex.set(src.idOf(i), i); }
+      const i = idIndex.get(id);
+      return i === undefined ? null : entry(i);
+    },
     /** All entries (creates every object: for tests and tools, not the app's hot path). */
     get entries() {
       if (!all) { all = new Array(n); for (let i = 0; i < n; i++) all[i] = entry(i); }
@@ -856,9 +870,10 @@ function simOf(x, qt, et) {
  * those used. Returns the idf-weighted coverage 0..1 (mult: per-word weight;
  * 0 = optional) and how many optional words were missing. Words in `skip` are
  * left out (already accounted for). Query words at positions ≥ exactFrom count
- * only when they are the same word (not a near-miss).
+ * only when they are the same word (not a near-miss), and not at all for entry
+ * words for which placey() is true.
  */
-function cover(toks, mult, query, x, used, limit, idf, fuzzy, skip, exactFrom = Infinity) {
+function cover(toks, mult, query, x, used, limit, idf, fuzzy, skip, exactFrom = Infinity, placey = null) {
   let got = 0;
   let total = 0;
   let softMissing = 0;
@@ -867,12 +882,13 @@ function cover(toks, mult, query, x, used, limit, idf, fuzzy, skip, exactFrom = 
     const et = toks[k];
     if (skip && skip.includes(et)) continue;
     const m = mult ? mult[k] : 1;
+    const own = placey && placey(et) ? Math.min(exactFrom, limit) : limit; // place words only from the producer field
     const soft = m === 0;
     const w = m * (idf.get(et) || 1);
     total += w;
     let best = 0;
     let bi = -1;
-    for (let i = 0; i < limit; i++) {
+    for (let i = 0; i < own; i++) {
       if (used[i]) continue;
       const s = simOf(x, query.q[i], et);
       if (s < 1 && i >= exactFrom) continue; // near-misses only within the producer field
@@ -915,15 +931,15 @@ function producerScore(i, query, x, db, used, fuzzy) {
     return s >= 1 || (s > 0 && k < exactFrom && !kindConflict(p, query));
   };
   if (p.weak) {
-    // "Domaine A", "Vineyard 29", "Dei": the whole name, exactly, in the producer field
-    // (anywhere when there is none), with one of its producer words if it has any.
+    // "Domaine A", "Vineyard 29", "Dei": the whole name, exactly, articles included and
+    // no other article before it ("Domaine A" is not "Domaine de l'A"), in the producer
+    // field (anywhere when there is none), with one of its producer words if it has any.
     if (!p.core.length) return 0;
     const end = query.nProd || lim;
-    const pos = [];
-    for (let k = 0; k < end; k++) if (!used[k] && (!STOP.has(query.q[k]) || p.all.includes(query.q[k]))) pos.push(k);
+    const need = p.wkey;
     let at = -1;
-    for (let s = 0; s + p.core.length <= pos.length && at < 0; s++) {
-      if (p.core.every((t, k) => query.q[pos[s + k]] === t)) at = s;
+    for (let s = 0; s + need.length <= end && at < 0; s++) {
+      if (need.every((t, k) => !used[s + k] && query.q[s + k] === t) && !(s > 0 && STOP.has(query.q[s - 1]))) at = s;
     }
     if (at < 0) return 0;
     const pw = p.all.filter((t) => PRODUCER_WORDS.has(t));
@@ -933,7 +949,7 @@ function producerScore(i, query, x, db, used, fuzzy) {
       if (pk < 0) return 0;
       used[pk] = 1;
     }
-    for (let k = 0; k < p.core.length; k++) used[pos[at + k]] = 1;
+    for (let k = 0; k < need.length; k++) used[at + k] = 1;
     return 1;
   }
   if (p.compact) {
@@ -963,7 +979,10 @@ function producerScore(i, query, x, db, used, fuzzy) {
   }
   const trial = used.slice();
   const fz = [];
-  const { cov, missing } = cover(p.core, null, query, x, trial, lim, db.idf, fz, null, exactFrom);
+  // A place word of the name ("Saint" of Château Saint-Pierre) is no producer evidence when
+  // it comes from the wine name ("Pic Saint-Loup") and the producer field names someone.
+  const placey = (t) => db.placeWord(t) || NOT_PLACES.includes(t);
+  const { cov, missing } = cover(p.core, null, query, x, trial, lim, db.idf, fz, null, exactFrom, placey);
   if (cov <= 0) return 0;
   if (fz.length && kindConflict(p, query)) return 0;
   let score = cov;
@@ -1326,6 +1345,11 @@ export function windowFromEntry(entry, vintage, today = new Date(), opts = {}) {
   };
   if (peakOff) out.peak = [base + peakOff[0], base + peakOff[1]];
   return out;
+}
+
+/** The reference entry with this id (a wine's refId), or null. */
+export function entryById(db, id) {
+  return db && id != null ? db.byId(String(id)) : null;
 }
 
 /** Display name of an entry: "Château Margaux Pavillon Rouge", "Penfolds Grange". */

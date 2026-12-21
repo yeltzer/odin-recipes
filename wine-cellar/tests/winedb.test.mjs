@@ -12,6 +12,7 @@ import {
 import { checkEntry, VQ } from '../tools/winedb-validate.mjs';
 import { FIX } from './fixtures/winedb-fixture.mjs';
 import { build, encode, serialize, dedupe, synthEntries, sourceFiles } from '../tools/winedb-build.mjs';
+import { hunt } from '../tools/winedb-falsepos.mjs';
 
 // ---------- Fixture: realistic entries with tricky neighbours ----------
 
@@ -457,6 +458,17 @@ describe('real reference data', () => {
     }
     assert.ok(wrong.length <= Math.ceil(n * 0.005), `${wrong.length} of ${n} wrong:\n${wrong.slice(0, 10).join('\n')}`);
     assert.ok(ok / n >= 0.95, `exact ${ok}/${n}, pick list ${pick}`);
+  });
+
+  test('false-positive hunt: other producers\' names, producer + random appellation, generic labels', { skip: !has && 'no source files yet' }, () => {
+    // tools/winedb-falsepos.mjs on every 4th producer (run the tool for all of them and the details).
+    const res = hunt({ entries: real.entries, db, step: 4, self: false });
+    const t = res.total;
+    const show = res.wrong.filter((w) => !w.startsWith('second')).slice(0, 10).join('\n');
+    assert.ok(t.wrongEntry / t.n < 0.002, `confident wrong ${t.wrongEntry}/${t.n}\n${show}`);
+    assert.ok(t.wrongPick / t.n < 0.01, `wrong pick lists ${t.wrongPick}/${t.n}\n${show}`);
+    const s = res.second;
+    assert.ok(s.exact / s.n >= 0.75 && s.wrong <= Math.ceil(s.n * 0.03), `second wines by name: exact ${s.exact}/${s.n}, another wine ${s.wrong}`);
   });
 
   test('neighbours in the Bordeaux shard', { skip: !has && 'no source files yet' }, () => {
