@@ -143,6 +143,28 @@ How it compares:
   in order, so "Margaux" or "Château Palmer, Margaux" are not Château Margaux.
   A partial producer ("Lafite") counts only through rare, real name words, and
   becomes a pick list if another producer shares them ("Mouton").
+- A name that is only producer words, articles and short words ("Domaine A",
+  "Domaine de l'A", "Vineyard 29", "Dei") matches only as the whole name,
+  articles included: "Domaine A" is neither "Domaine de l'A" nor "Domaine Tempier".
+- The producer field must be explained: if it has distinctive words ("Tempier"
+  in "Domaine Tempier"; not producer, generic, grape or place words), a wine
+  whose names use none of them is not a candidate, nor its producer's pick list.
+  A producer named in full also beats another producer's cuvée found by its
+  name alone ("Bruno Rocca" vs Montefili's "Bruno di Rocca").
+- Near-misses count as producer words only within the producer field when it
+  names something ("Cascina Francia" in the wine name is not Franzia, "Morgon"
+  is not Morgan), and not when the query says another kind of house
+  ("Weingut Breba" is not "Bodegas Breca").
+- Place words come from the data's regions and appellations: a word is a place
+  when more wines come from a place of that name than have it in their
+  producer's name ("Margaux" is, "Latour" is not, despite Latour-de-France).
+  Place words of a producer's name ("Saint" of Château Saint-Pierre) count only
+  from the producer field when that names someone, so "Pic Saint-Loup" or
+  "Nuits-Saint-Georges" in the wine name are no producer evidence. Producers
+  named only by places and label words ("Château Saint-Georges", "Le Grand
+  Noir") need the whole name.
+- A cuvée whose full name carries a rare word of its producer ("La Croix de
+  Beaucaillou", "Les Forts de Latour") names the producer too.
 - Grape words are optional in a named cuvée but required when they are the
   name (Yellow Tail Shiraz vs Shiraz Cabernet); the varietal field and the
   wine's colour can fill them in (a white Haut-Brion is the "Blanc").
@@ -156,6 +178,18 @@ How it compares:
   a little. Country contradictions cost 0.2; the appellation breaks ties.
 
 `explainMatch(fields, db)` lists every scored candidate with its reasons, for tuning.
+`db.byId(id)` / `entryById(db, id)` give the entry with that id (a wine's
+`refId`), O(1) after a one-off pass over the ids.
+
+`node wine-cellar/tools/winedb-falsepos.mjs [-v]` hunts for false matches on the
+real data: every producer queried with another producer's name (alone and with
+this producer's cuvée), with a random appellation as the wine name, and made-up
+names in generic labels ("Domaine Xyz Rouge", "Weingut Q Riesling Kabinett"),
+plus every wine by its own producer and wine, and second wines by their own name.
+On 19,170 wines: confident wrong matches 16 of 22,216 queries (0.07%; 12.0%
+before the fixes of December 2026), wrong pick lists 0.34% (2.9%), self-match
+exact 99.2%. The remaining hits are mostly made-up names one letter from a real
+one (OCR tolerance) and appellation fields that hold a wine name.
 
 ## Windows
 

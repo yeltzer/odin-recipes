@@ -24,7 +24,7 @@ async function expectedWindow(page, id, wine) {
     const { loadWineDb } = await import('./js/winedb.js');
     const { referenceFields } = await import('./js/windows.js');
     const db = await loadWineDb();
-    const entry = db.entries.find((e) => e.id === id);
+    const entry = db.byId(id);
     return entry && referenceFields(entry, wine, new Date());
   }, { id, wine });
 }
@@ -217,6 +217,14 @@ test('Settings: match the sample cellar, review, apply', async () => {
   await h.withApp({ timeout: 20000 }, async ({ page }) => {
     await h.openApp(page);
     await h.loadSample(page);
+    // Every sample wine without a window of its own now matches outright (the pick lists the
+    // sample used to get came from false matches: Franzia for "Cascina Francia", Morgan Winery
+    // for "Morgon"), so add one whose cuvée the table can't tell: Penfolds has many Shirazes.
+    const add = await openAdd(page);
+    await add.locator('[name=producer]').fill('Penfolds');
+    await add.locator('[name=name]').fill('Shiraz');
+    await add.getByRole('button', { name: 'Add to cellar' }).click();
+    await page.waitForFunction(() => !document.getElementById('view-cellar').hidden);
     const before = await h.dbAll(page, 'wines');
     const own = before.filter((w) => w.drinkFrom !== '' && w.drinkFrom != null).map((w) => w.id);
     assert.ok(own.length >= 3, 'the sample has wines with their own windows');
