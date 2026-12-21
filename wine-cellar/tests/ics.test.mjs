@@ -182,7 +182,7 @@ describe('planToEvents (quarterly)', () => {
   test('title and description list wines with counts and window end', () => {
     const evs = planToEvents([rioja, montrose], TODAY);
     const q4 = evs.find((e) => e.quarter === 'Q4 2026');
-    assert.equal(q4.title, `Cellarbook: open ${q4.count} bottles this quarter`);
+    assert.equal(q4.title, `Cellarbook: ${q4.count} bottles to enjoy this quarter`);
     assert.match(q4.description, /2× La Rioja Alta Gran Reserva 904 2012 \(window closes 2026\) — Rack B/);
     assert.match(q4.description, /Château Montrose Saint-Estèphe 2010 \(window closes 2028\)/);
     // Most urgent (earliest window end) first.
@@ -193,7 +193,7 @@ describe('planToEvents (quarterly)', () => {
   test('singular wording for one bottle', () => {
     const one = wine({ id: 'one', producer: 'Solo', vintage: 2020, quantity: 1, drinkFrom: 2025, drinkBy: 2026 });
     const [ev] = planToEvents([one], TODAY);
-    assert.equal(ev.title, 'Cellarbook: open 1 bottle this quarter');
+    assert.equal(ev.title, 'Cellarbook: 1 bottle to enjoy this quarter');
   });
 
   test('past-window bottles get one ASAP event dated tomorrow', () => {
@@ -202,7 +202,7 @@ describe('planToEvents (quarterly)', () => {
     assert.equal(asap.length, 1);
     assert.equal(asap[0].date, '2026-12-21');
     assert.equal(asap[0].count, 3);
-    assert.match(asap[0].title, /3 bottles past their window/);
+    assert.match(asap[0].title, /3 bottles best enjoyed soon/);
     assert.match(asap[0].description, /3× Penfolds Bin 389 2017 \(window closed 2025\)/);
     assert.equal(evs[0].kind, 'asap', 'sorted first');
     // And never also in a quarter.
@@ -265,7 +265,7 @@ describe('planToEvents (perBottle)', () => {
     for (const e of evs) {
       assert.equal(e.kind, 'bottle');
       assert.equal(e.count, 1);
-      assert.match(e.title, /^Cellarbook: open Château Montrose Saint-Estèphe 2010$/);
+      assert.match(e.title, /^Cellarbook: Château Montrose Saint-Estèphe 2010 to enjoy$/);
       assert.ok(e.date >= '2026-12-21' && e.date <= '2027-12-31');
     }
     assert.deepEqual(evs.map((e) => e.date), [...evs.map((e) => e.date)].sort());
@@ -275,7 +275,7 @@ describe('planToEvents (perBottle)', () => {
     const evs = planToEvents([penfolds], TODAY, { mode: 'perBottle' });
     assert.equal(evs.length, 1);
     assert.equal(evs[0].date, '2026-12-21');
-    assert.equal(evs[0].title, 'Cellarbook: open 3× Penfolds Bin 389 2017 soon');
+    assert.equal(evs[0].title, 'Cellarbook: 3× Penfolds Bin 389 2017, best enjoyed soon');
   });
 
   test('UIDs differ by mode and are stable', () => {

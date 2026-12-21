@@ -208,6 +208,6 @@ describe('windowProvenance', () => {
     assert.equal(cleanWindowSources([{ url: 'https://e.com/x' }])[0].title, 'e.com');
   });
   test('the stored kinds', () => {
-    assert.deepEqual(WINDOW_SOURCE_KINDS, ['manual', 'import', 'claude', 'web']);
+    assert.deepEqual(WINDOW_SOURCE_KINDS, ['manual', 'import', 'claude', 'web', 'reference']);
   });
 });

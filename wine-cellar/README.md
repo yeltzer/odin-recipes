@@ -82,10 +82,19 @@ Every wine shows where its window comes from, as a small outlined label next to 
 | **Your window** | Years you typed (also any older record with a stored window). | As good as your source. |
 | **Imported from CellarTracker** / **Vivino** / **Imported** | `BeginConsume`/`EndConsume` or a drinking-window column in a CSV, or a backup. | Usually a critic's or the community's window for that exact wine and vintage, so generally good. |
 | **Published sources (n)** | A web lookup (below): windows published by critics, the winery, merchants and community sites, with links. | Best available for that wine and vintage when the sources agree; the lookup shows its confidence and every source it used. |
+| **Cellarbook reference** | The wine matched an entry in Cellarbook's built-in reference table (below): that wine's typical window, adjusted for the vintage. | Good for well-known wines (high confidence); medium and low entries are educated guesses, and low ones are marked as rough. |
 | **Claude's estimate** | Claude's suggestion while reading a label. | A reasoned guess from the producer, region and vintage, without looking anything up. Treat it as rough. |
 | **Estimated from style** | No stored window: about 145 style rules (Barolo, classified Bordeaux, Mosel Spätlese…), adjusted for price, bottle size and vintage quality. | Right in broad strokes for typical bottles; can be years out for a particular producer. |
 
 **Vintage quality.** For 14 regions whose wines age (red and sweet Bordeaux, red and white Burgundy, Northern and Southern Rhône, Champagne, Piedmont, Tuscany, Rioja/Ribera, Napa Cabernet, German Riesling, declared Port years, South Australia) a built-in table rates each harvest since 1990 from 1 (poor) to 5 (great). It is our own coarse summary of broad consensus, not taken from any publication's vintage chart, and years without a clear consensus are left out. It only adjusts style-rule estimates: great years open a little later and last about 25% longer; weak and poor years are ready about 30% sooner and fade sooner. The estimate's note says so, e.g. “adjusted for a strong 2016 Bordeaux vintage”.
+
+**Which window wins.** When a wine has more than one, the app uses, in order: your window > an imported window > published sources > a high-confidence reference entry > Claude's estimate > a medium- or low-confidence reference entry > the style rules. A curated, well-documented reference entry is more reliable than Claude's from-memory guess from a label; a less certain one is not. A reference match never replaces your, imported or published windows: it is kept alongside them.
+
+**The reference table.** `data/winedb/winedb.json` lists thousands of specific wines (producer and cuvée, from Bordeaux classed growths to supermarket brands) with a typical drinking window in years after the vintage. It was written independently, from general wine knowledge; it is not copied from CellarTracker, Vivino, critics' publications or any other database. Each entry has a confidence level: **high** (well-documented, widely known), **medium**, or **low** (an educated guess, shown as rough). Where vintage variation matters the entry names its vintage-quality region, and the same adjustment as for the style rules is applied (so a reference window says, for example, “Adjusted for a strong 2010 South Australian vintage”); large formats last longer. See `data/winedb/README.md` for the format and how matching works.
+
+- **Matching.** After a label scan (on-device or Claude) and while you type the producer, wine name or vintage (after a short pause), the app loads the table (once, in the background; then it's cached for offline use) and looks the wine up. A confident match shows a small “Matched: Penfolds Bin 389 Cabernet Shiraz” chip with the window, and fills type, grapes, appellation, region and country only where they are blank; **Not this wine** undoes it. When only the producer is clear (“Penfolds”), a short list of its wines (up to 8, plus **None of these**) appears under the name. No match: nothing changes and the style rules apply.
+- **What is stored.** The entry's id and confidence, plus the window worked out when it matched, so the cellar list never needs the table. The window isn't copied into your drinking-window fields, so it doesn't turn into “your window”, and it follows the vintage if you change it.
+- **Existing wines.** **Match to reference** in a wine's sheet, or **Settings → Reference table → Match my cellar to the reference table** for every wine without a window of its own (and wines with only Claude's estimate, which a high-confidence entry outranks). It shows how many matched and how many need a pick, and nothing is saved until you review the list and choose **Apply**.
 
 **Looking up a published window.** In a wine's detail sheet or the edit form, **Look up published window** asks Claude (with your API key) to search the web for published drinking windows for that wine. Pressing it is your consent to send the wine's producer, name, vintage, appellation, region, country, grapes, type and bottle size to Anthropic; notes, prices, locations and photos are never sent. Claude runs up to 5 web searches and reports a window, a confidence and its sources. The app keeps a source only if its link actually came back from the search (so an invented link is dropped), keeps the years within a plausible range for the vintage, and never invents a window: if nothing reliable turns up, it says so. Nothing changes until you choose **Use this window** (or **Replace your window with this**, when the current window is yours) or **Keep current**; you can cancel while it runs. The sources are saved with the window and listed, with the date checked, in the detail sheet.
 
@@ -156,7 +165,9 @@ wine-cellar/
   css/features.css      List/Map toggle, calendar button, value chart
   css/racks.css         storage map and unit editor
   js/app.js             UI, routing, dashboard, cellar, history, settings
-  js/windows.js         drinking-window estimates, readiness, quarterly drink plan (pure, tested)
+  js/windows.js         drinking-window estimates, reference windows and their precedence, readiness, quarterly drink plan (pure, tested)
+  js/winedb.js          reference table: load, match a wine, window for an entry (pure apart from the fetch, tested)
+  data/winedb/          reference table: sources (src/*.jsonl), built winedb.json, README
   js/label.js           photo resize, on-device OCR, Claude vision, label-text parser
   js/lookup.js          published drinking windows: Claude + web search, source checking, cost (pure, tested)
   js/charts.js          dependency-free SVG charts (bar, line, proportion) with tooltips + table views
@@ -174,6 +185,8 @@ wine-cellar/
     windows.test.mjs, windows-tz.test.mjs   drinking windows, readiness, drink plan, time zones
     label.test.mjs                          label-text parser, Claude request and error handling
     lookup.test.mjs, vintage.test.mjs       web lookup (mocked client), vintage quality, window provenance
+    reference.test.mjs                      reference windows: vintage adjustment, precedence, provenance, storage
+    winedb.test.mjs, winedb-reported.test.mjs   reference matching; known matching problems (todo)
     csv.test.mjs                            CSV import/export
     data-sanitize.test.mjs, data-db.test.mjs   validation and storage
     data-erase.test.mjs                     eraseEverything() against an in-memory IndexedDB stand-in

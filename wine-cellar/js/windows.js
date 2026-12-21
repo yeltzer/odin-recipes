@@ -1,6 +1,8 @@
 // Drinking-window estimation and drink-plan scheduling.
 // Pure functions only (no DOM), so they can be unit-tested under Node.
 
+import { windowFromEntry, entryLabel } from './winedb.js';
+
 export const WINE_TYPES = ['Red', 'White', 'Rosé', 'Sparkling', 'Dessert', 'Fortified', 'Orange'];
 
 // ---------- Text helpers ----------
@@ -391,6 +393,155 @@ function adjustForVintage(fromOff, toOff, rating) {
   return [fromOff, toOff];
 }
 
+// ---------- Reference-table windows ----------
+//
+// A wine matched to Cellarbook's reference table (js/winedb.js) keeps the
+// entry's id and confidence (refId, refConf), plus a cache of the window
+// worked out when it was matched (refFrom, refTo, refPeak, refNv, refLabel).
+// The years are never copied into drinkFrom/drinkBy: they are computed from
+// the entry whenever the table is loaded (so a changed vintage or a corrected
+// entry shows straight away) and taken from the cache otherwise, so the
+// cellar list renders without loading the table.
+
+/** Entry lookup by id, set by the app once the table has loaded (null: use the cache). */
+let referenceResolver = null;
+/** @param {((id: string) => object|null)|null} fn */
+export function setReferenceResolver(fn) {
+  referenceResolver = typeof fn === 'function' ? fn : null;
+}
+
+export const REF_CONFS = ['high', 'medium', 'low'];
+const REF_ID = /^[a-z0-9-]{1,90}$/;
+export const isRefId = (v) => typeof v === 'string' && REF_ID.test(v);
+
+/**
+ * Calendar window for a reference entry, adjusted for the vintage exactly as
+ * a rules estimate is: great years later and longer, weak years sooner. No
+ * price adjustment (the entry is this very wine); large formats age slower.
+ * @param ew  windowFromEntry(entry, w.vintage, today, { acquired })
+ * @param w   the wine (for its bottle size)
+ * @param {boolean} [entryNv] the entry is a non-vintage wine (else a missing vintage makes it rough)
+ * @returns {{from:number, to:number, peak:number, note:string, vintageNote:string,
+ *   vintageQuality:object|null, rough:boolean, nv:boolean, vintageKnown:boolean}}
+ */
+export function referenceWindow(ew, w = {}, entryNv = false) {
+  let { from: fromOff, to: toOff } = ew.offsets;
+  let vq = null;
+  let note = '';
+  let vintageNote = '';
+  if (!ew.nv && ew.vintageRegion && VINTAGE_QUALITY[ew.vintageRegion]) {
+    const rating = VINTAGE_QUALITY[ew.vintageRegion][ew.base];
+    if (rating) {
+      vq = { region: ew.vintageRegion, rating, year: ew.base, label: VINTAGE_REGIONS[ew.vintageRegion] };
+      [fromOff, toOff] = adjustForVintage(fromOff, toOff, rating);
+      if (rating !== 3 && rating !== 4) {
+        note = ` — adjusted for ${VQ_WORDS[rating]} ${ew.base} ${VINTAGE_REGIONS[ew.vintageRegion]} vintage`;
+        vintageNote = `Adjusted for ${VQ_WORDS[rating]} ${ew.base} ${VINTAGE_REGIONS[ew.vintageRegion]} vintage.`;
+      }
+    }
+  }
+  const size = Number(w.sizeMl);
+  if (!ew.nv && size >= 1500) {
+    toOff = Math.round(toOff * 1.2);
+    note += ' (large format ages slower)';
+  }
+  const from = ew.base + fromOff;
+  const to = Math.max(from + 1, ew.base + toOff);
+  // Peak: the middle of the entry's peak range, stretched like the window; else 45% in.
+  let peak = Math.round(from + (to - from) * 0.45);
+  if (ew.offsets.peak) {
+    const k = (toOff - fromOff) / Math.max(1, ew.offsets.to - ew.offsets.from);
+    const mid = (ew.offsets.peak[0] + ew.offsets.peak[1]) / 2;
+    peak = Math.min(to, Math.max(from, Math.round(ew.base + fromOff + (mid - ew.offsets.from) * k)));
+  }
+  if (!ew.vintageKnown && !entryNv) note += ' (vintage unknown: counted from purchase)';
+  return { from, to, peak, note, vintageNote, vintageQuality: vq, rough: !!ew.rough, nv: !!entryNv, vintageKnown: !!ew.vintageKnown };
+}
+
+/**
+ * The fields to store on a wine matched to `entry`: id, confidence and the
+ * window cache. Never touches drinkFrom/drinkBy.
+ */
+export function referenceFields(entry, w, today = new Date()) {
+  const ew = windowFromEntry(entry, w.vintage, today, { acquired: acquiredYear(w, today) });
+  const r = referenceWindow(ew, w, !!entry.nv);
+  return {
+    refId: entry.id, refConf: REF_CONFS.includes(entry.conf) ? entry.conf : 'low',
+    refFrom: r.from, refTo: r.to, refPeak: r.peak, refNv: !!entry.nv, refLabel: entryLabel(entry),
+  };
+}
+
+/** Every reference field, for clearing a match. */
+export const REF_FIELDS = ['refId', 'refConf', 'refFrom', 'refTo', 'refPeak', 'refNv', 'refLabel'];
+
+/**
+ * A wine's reference window, from the loaded table when possible, else from
+ * the cache saved at match time; null when it has none.
+ * @returns {{from, to, peak, note, vintageNote, vintageQuality, rough, conf, label, live:boolean}|null}
+ */
+export function referenceWindowOf(w, today = new Date()) {
+  if (!w || !isRefId(w.refId)) return null;
+  const conf = REF_CONFS.includes(w.refConf) ? w.refConf : 'low';
+  const entry = referenceResolver ? referenceResolver(w.refId) : null;
+  if (entry) {
+    const ew = windowFromEntry(entry, w.vintage, today, { acquired: acquiredYear(w, today) });
+    const r = referenceWindow(ew, w, !!entry.nv);
+    // The stored confidence is what the person saw when matching; the entry's wins if it changed.
+    return { ...r, conf: entry.conf || conf, rough: entry.conf === 'low' || r.rough, label: entryLabel(entry), live: true };
+  }
+  // Cache. Records written with the window in drinkFrom/drinkBy and windowSource 'reference' work too.
+  const legacy = w.windowSource === 'reference';
+  let from = toYear(w.refFrom ?? (legacy ? w.drinkFrom : null));
+  let to = toYear(w.refTo ?? (legacy ? w.drinkBy : null));
+  if (from == null || to == null) return null;
+  if (from > to) [from, to] = [to, from];
+  const p = toYear(w.refPeak);
+  const peak = p != null ? Math.min(to, Math.max(from, p)) : Math.round(from + (to - from) * 0.45);
+  const vintageKnown = parseVintage(w.vintage, today) != null;
+  const label = typeof w.refLabel === 'string' ? w.refLabel.trim().slice(0, 200) : '';
+  return {
+    from, to, peak, note: '', vintageNote: '', vintageQuality: null, conf, label, live: false,
+    rough: conf === 'low' || (!vintageKnown && w.refNv !== true), nv: w.refNv === true, vintageKnown,
+  };
+}
+
+// Precedence of drinking-window sources, highest first:
+//   manual > import > web > reference (conf high) > claude > reference (conf medium/low) > rules
+// A curated, well-documented reference entry beats Claude's from-memory guess
+// from a label; a medium or low one doesn't.
+const STRONG_SOURCES = new Set(['manual', 'import', 'web']);
+
+/**
+ * Where a wine's effective window comes from:
+ * 'manual' | 'import' | 'web' | 'claude' | 'reference' | 'rules'.
+ */
+export function activeWindowSource(w, today = new Date(), ref = referenceWindowOf(w, today)) {
+  const { from, to } = storedYears(w);
+  const stored = from != null || to != null ? windowSourceOf(w) : null;
+  if (stored && STRONG_SOURCES.has(stored)) return stored;
+  if (ref && (!stored || ref.conf === 'high')) return 'reference';
+  return stored || 'rules';
+}
+
+/**
+ * Whether a reference match with confidence `conf` would become this wine's
+ * window (it never replaces manual, imported or published windows, and
+ * replaces Claude's estimate only when it is high-confidence).
+ */
+export function referenceWouldApply(w, conf) {
+  const { from, to } = storedYears(w);
+  if (from == null && to == null) return true;
+  const stored = windowSourceOf(w);
+  if (STRONG_SOURCES.has(stored)) return false;
+  return conf === 'high';
+}
+
+/** drinkFrom/drinkBy as years, or null. A legacy 'reference' record's years are a reference cache, not a stored window. */
+function storedYears(w) {
+  if (!w || w.windowSource === 'reference') return { from: null, to: null };
+  return { from: toYear(w.drinkFrom), to: toYear(w.drinkBy) };
+}
+
 // ---------- Number / date parsing ----------
 
 const MIN_YEAR = 1800;
@@ -554,8 +705,18 @@ export function estimateWindow(w, today = new Date()) {
  */
 export function effectiveWindow(w, today = new Date()) {
   const est = estimateWindow(w, today);
-  let from = toYear(w.drinkFrom);
-  let to = toYear(w.drinkBy);
+  const ref = referenceWindowOf(w, today);
+  const source = activeWindowSource(w, today, ref);
+  if (source === 'reference') {
+    return {
+      from: ref.from, to: ref.to, peak: ref.peak, manual: false, source, rough: ref.rough,
+      basis: `Cellarbook reference: typical window for ${ref.label || 'this wine'}${ref.note}`,
+      vintageQuality: ref.vintageQuality,
+    };
+  }
+  const stored = storedYears(w);
+  let from = stored.from;
+  let to = stored.to;
   const manual = from != null && to != null;
   const span = est.to - est.from;
   if (manual) {
@@ -575,11 +736,14 @@ export function effectiveWindow(w, today = new Date()) {
   let basis;
   const src = windowSourceOf(w);
   if (manual) basis = STORED_BASIS[src](w);
-  else if (toYear(w.drinkFrom) != null) basis = `${STORED_START[src]}; end estimated (${est.basis})`;
-  else if (toYear(w.drinkBy) != null) basis = `${STORED_END[src]}; start estimated (${est.basis})`;
+  else if (stored.from != null) basis = `${STORED_START[src]}; end estimated (${est.basis})`;
+  else if (stored.to != null) basis = `${STORED_END[src]}; start estimated (${est.basis})`;
   else basis = est.basis;
-  const rulesOnly = toYear(w.drinkFrom) == null && toYear(w.drinkBy) == null;
-  return { from, to, peak, manual, basis, vintageQuality: rulesOnly ? est.vintageQuality : null };
+  const rulesOnly = stored.from == null && stored.to == null;
+  return {
+    from, to, peak, manual, basis, vintageQuality: rulesOnly ? est.vintageQuality : null,
+    source, rough: !manual || source === 'claude',
+  };
 }
 
 // ---------- Window provenance ----------
@@ -592,11 +756,13 @@ export function effectiveWindow(w, today = new Date()) {
 //   'web'     published drinking windows found by a web lookup; windowSources
 //             lists them ([{ title, url, publisher }]) and windowCheckedAt is
 //             the ISO date of the lookup
+//   'reference' matched to Cellarbook's reference table: refId/refConf and a
+//             cache of the years (see referenceWindowOf). No drinkFrom/drinkBy.
 // A wine with no drinkFrom/drinkBy has no stored window: it uses the rules
 // ('rules', "Estimated from style"), which is never stored.
 
 /** The stored-window sources, in the order the UI offers them. */
-export const WINDOW_SOURCE_KINDS = ['manual', 'import', 'claude', 'web'];
+export const WINDOW_SOURCE_KINDS = ['manual', 'import', 'claude', 'web', 'reference'];
 
 /** Normalised windowSource of a wine's stored window ('manual' if missing or unknown). */
 export function windowSourceOf(w) {
@@ -613,9 +779,10 @@ const STORED_BASIS = {
   import: (w) => `${importedName(w)} drinking window`,
   claude: () => 'Drinking window suggested by Claude',
   web: () => 'Drinking window from published sources',
+  reference: () => 'Typical window from Cellarbook’s reference table',
 };
-const STORED_START = { manual: 'Your start year', import: 'Imported start year', claude: 'Claude’s start year', web: 'Published start year' };
-const STORED_END = { manual: 'Your drink-by year', import: 'Imported drink-by year', claude: 'Claude’s drink-by year', web: 'Published drink-by year' };
+const STORED_START = { manual: 'Your start year', import: 'Imported start year', claude: 'Claude’s start year', web: 'Published start year', reference: 'Reference start year' };
+const STORED_END = { manual: 'Your drink-by year', import: 'Imported drink-by year', claude: 'Claude’s drink-by year', web: 'Published drink-by year', reference: 'Reference drink-by year' };
 
 /** http(s) URL or ''. */
 function safeUrl(u) {
@@ -651,14 +818,27 @@ function fmtCheckedAt(v) {
 
 /**
  * Where a wine's drinking window comes from, for the UI's provenance badge.
- * @returns {{kind:'manual'|'import'|'claude'|'web'|'rules', label:string, detail:string,
+ * @returns {{kind:'manual'|'import'|'claude'|'web'|'reference'|'rules', label:string, detail:string,
  *   sources:{title:string,url:string,publisher:string}[], rough:boolean,
  *   checkedAt:string, vintageQuality:object|null}}
  *   rough: an estimate rather than a window someone published or chose
  */
 export function windowProvenance(w, today = new Date()) {
-  const from = toYear(w.drinkFrom);
-  const to = toYear(w.drinkBy);
+  const ref = referenceWindowOf(w, today);
+  if (activeWindowSource(w, today, ref) === 'reference') {
+    const extra = [
+      ref.vintageNote,
+      ref.conf === 'low' ? 'An educated guess: treat it as rough.' : '',
+      !ref.vintageKnown && !ref.nv ? 'Vintage unknown: counted from when you bought it.' : '',
+    ].filter(Boolean).join(' ');
+    return {
+      kind: 'reference',
+      label: 'Cellarbook reference',
+      detail: `Typical window for this wine, from Cellarbook’s reference table${ref.label ? ` (${ref.label})` : ''}.${extra ? ` ${extra}` : ''}`,
+      sources: [], rough: ref.rough, checkedAt: '', vintageQuality: ref.vintageQuality, conf: ref.conf, refLabel: ref.label,
+    };
+  }
+  const { from, to } = storedYears(w);
   if (from == null && to == null) {
     const est = estimateWindow(w, today);
     return { kind: 'rules', label: 'Estimated from style', detail: est.basis, sources: [], rough: true, checkedAt: '', vintageQuality: est.vintageQuality };

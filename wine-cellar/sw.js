@@ -5,6 +5,12 @@
 //   in their own cache, filled the first time they're used. Their paths carry
 //   their version, so a cached copy never goes stale, and the cache survives
 //   VERSION bumps (the OCR core is ~4 MB).
+// - The reference table (data/winedb/winedb.json, ~0.5–1.5 MB): not precached,
+//   since it's only needed once a wine is scanned or typed. The first use
+//   caches it in its own cache; later uses get the cached copy at once while
+//   a fresh copy is fetched in the background for next time. The cache name
+//   carries no VERSION, so app updates keep it; change DATA_CACHE's number
+//   only to throw it away.
 // - Everything else (the Anthropic API, the OCR language data on jsDelivr, POSTs,
 //   range requests) goes straight to the network untouched.
 // The fonts are self-hosted (fonts/) and part of the shell.
@@ -12,16 +18,18 @@
 // file changes without its path changing. Only caches with our own prefix are
 // ever deleted: on a shared origin (e.g. GitHub Pages) other apps' caches live
 // next to ours. js/db.js eraseEverything() deletes every cache but the shell.
-const VERSION = 'v5';
+const VERSION = 'v6';
 const PREFIX = 'cellarbook-';
 const SHELL_CACHE = `${PREFIX}shell-${VERSION}`;
 const VENDOR_CACHE = `${PREFIX}vendor-1`;
+const DATA_CACHE = `${PREFIX}data-1`;
+const WINEDB_PATH = new URL('./data/winedb/winedb.json', self.location.href).pathname;
 const SHELL = [
   './', './index.html', './privacy.html', './css/styles.css', './css/fonts.css', './css/legal.css', './manifest.webmanifest',
   './fonts/archivo-latin.woff2', './fonts/archivo-latin-ext.woff2', './fonts/archivo-vietnamese.woff2',
   './icons/icon.svg', './icons/icon-192.png', './icons/icon-512.png',
   './js/app.js', './js/db.js', './js/windows.js', './js/label.js', './js/charts.js', './js/csv.js', './js/sample.js',
-  './js/sanitize.js', './js/racks.js', './js/ics.js', './js/valuehistory.js', './js/lookup.js', './js/legal.js', './css/racks.css', './css/features.css',
+  './js/sanitize.js', './js/winedb.js', './js/racks.js', './js/ics.js', './js/valuehistory.js', './js/lookup.js', './js/legal.js', './css/racks.css', './css/features.css',
 ];
 // Vendored files we may cache; anything else under vendor/ is left out (and
 // pruned from the vendor cache when a new version activates).
@@ -47,7 +55,7 @@ self.addEventListener('install', (e) => {
 
 self.addEventListener('activate', (e) => {
   e.waitUntil((async () => {
-    const keep = new Set([SHELL_CACHE, VENDOR_CACHE]);
+    const keep = new Set([SHELL_CACHE, VENDOR_CACHE, DATA_CACHE]);
     const keys = await caches.keys();
     await Promise.all(keys.filter((k) => k.startsWith(PREFIX) && !keep.has(k)).map((k) => caches.delete(k)));
     const vendor = await caches.open(VENDOR_CACHE);
@@ -105,6 +113,24 @@ async function cacheFirst(event) {
   return res;
 }
 
+/** Cached copy straight away (refreshed in the background), else the network. */
+async function cacheFirstRevalidate(event, name) {
+  const cache = await caches.open(name);
+  const cached = await cache.match(event.request, { ignoreSearch: true });
+  const network = fetch(event.request).then((res) => {
+    if (res.status === 200 && res.type === 'basic' && !res.redirected) {
+      const saved = cache.put(event.request, res.clone()).catch(() => {});
+      try { event.waitUntil(saved); } catch { /* event already finished */ }
+    }
+    return res;
+  });
+  if (cached) {
+    event.waitUntil(network.then(() => {}, () => {}));
+    return cached;
+  }
+  return network;
+}
+
 function offlinePage() {
   return new Response('<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Offline</title>'
     + '<p style="font-family:system-ui;padding:2rem">Cellarbook is offline and hasn’t been cached yet. Connect once to install it.</p>', {
@@ -121,6 +147,7 @@ self.addEventListener('fetch', (e) => {
     // Stay inside our scope; leave sibling apps on a shared origin alone.
     if (!url.href.startsWith(self.registration.scope)) return;
     if (VENDOR_URLS.has(url.origin + url.pathname)) e.respondWith(cacheFirst(e).catch(() => Response.error()));
+    else if (url.pathname === WINEDB_PATH) e.respondWith(cacheFirstRevalidate(e, DATA_CACHE).catch(() => Response.error()));
     else e.respondWith(networkFirst(e));
   }
   // Anything else: not intercepted (Anthropic API, OCR language data on jsDelivr, ...).

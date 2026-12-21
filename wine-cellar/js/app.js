@@ -2,7 +2,9 @@ import { db as rawDb, uid, persistStorage, estimateUsage, isQuotaError, eraseEve
 import {
   WINE_TYPES, effectiveWindow, estimateWindow, readiness, READINESS_LABELS, buildPlan, PLAN_BUCKETS,
   quarterLabel, nextOpenDate, bottlesByDrinkBy, parseLocalDate, MAX_BOTTLES, windowProvenance,
+  setReferenceResolver, referenceFields, referenceWouldApply, activeWindowSource, REF_FIELDS,
 } from './windows.js';
+import { loadWineDb, matchWine, entryLabel } from './winedb.js';
 import { lookupWindow, lookupToWineFields, estimateLookupCost, formatCost } from './lookup.js';
 import { resizeImage, resizeImageSet, ocrLabel, claudeReadLabel, terminateOcr, BOTTLE_SIZES } from './label.js';
 import { barChart, proportionBars, dataTable, lineChart } from './charts.js';
@@ -131,6 +133,7 @@ async function init() {
   setupCellarFilters();
   setupAdd();
   setupSettings();
+  setupRefBulk();
   setupDrinkDialog();
   setupPicks();
   setupPlanExport();
@@ -945,10 +948,10 @@ async function changeQty(id, delta) {
 
 // ---------- Window provenance & published-window lookup ----------
 
-/** A window that is an estimate (style rules, or Claude reading the label). */
-const roughWindow = (w, win) => !win.manual || w.windowSource === 'claude';
+/** A window that is an estimate (style rules, Claude reading the label, a rough reference entry). */
+const roughWindow = (w, win) => (win.source ? win.rough : !win.manual || w.windowSource === 'claude');
 
-const PROV_MOD = { manual: 'manual', import: 'import', web: 'web' };
+const PROV_MOD = { manual: 'manual', import: 'import', web: 'web', reference: 'reference' };
 function provBadge(p) {
   const cls = `win-src${p.rough ? ' win-src--rough' : ''}${PROV_MOD[p.kind] ? ` win-src--${PROV_MOD[p.kind]}` : ''}`;
   return `<span class="${cls}" data-win-src="${esc(p.kind)}">${esc(p.label)}</span>`;
@@ -1079,6 +1082,64 @@ async function startLookup({ wine, panel, trigger, current, onUse, auto = false 
   });
 }
 
+// ---------- Reference table (js/winedb.js) ----------
+// Loaded on first use only (a scan, typing a wine, a match action), never at
+// start-up: the cellar list uses the window cached on each wine at match time.
+
+let refDb = null;
+let refIdx = null;
+/** The reference table, or null if it can't be loaded (offline on first use…): then the rules apply. */
+async function getRefDb() {
+  if (refDb) return refDb;
+  let loaded;
+  try { loaded = await loadWineDb(); } catch { return null; }
+  if (!refDb) {
+    refDb = loaded;
+    setReferenceResolver(refEntry);
+  }
+  return refDb;
+}
+/** The entry with this id, once the table is loaded (the id index is built on first use). */
+function refEntry(id) {
+  if (!refDb || !id) return null;
+  if (!refIdx) { refIdx = new Map(); for (let i = 0; i < refDb.n; i++) refIdx.set(refDb.entry(i).id, i); }
+  const i = refIdx.get(id);
+  return i == null ? null : refDb.entry(i);
+}
+const matchFieldsOf = (d) => ({
+  producer: d.producer, name: d.name, vintage: d.vintage, type: d.type, varietal: d.varietal,
+  region: d.region, appellation: d.appellation, country: d.country,
+});
+/** matchWine on a wine's fields; null when the table is unavailable or nothing fits. */
+async function matchReference(d) {
+  if (!String(d.producer || '').trim() && !String(d.name || '').trim()) return null;
+  const tbl = await getRefDb();
+  if (!tbl) return null;
+  try { return matchWine(matchFieldsOf(d), tbl); } catch { return null; }
+}
+const REF_TYPES = { red: 'Red', white: 'White', rose: 'Rosé', sparkling: 'Sparkling', dessert: 'Dessert', fortified: 'Fortified', orange: 'Orange' };
+/** A wine without its reference match. */
+function withoutRef(w) {
+  const o = { ...w };
+  for (const k of REF_FIELDS) delete o[k];
+  if (o.windowSource === 'reference') o.windowSource = '';
+  return o;
+}
+/** A wine with `entry` as its reference match (its own window, if any, is kept). */
+function withRef(w, entry, now = today()) {
+  const o = { ...withoutRef(w), ...referenceFields(entry, w, now) };
+  const hasYears = (o.drinkFrom !== '' && o.drinkFrom != null) || (o.drinkBy !== '' && o.drinkBy != null);
+  if (!hasYears) o.windowSource = 'reference';
+  return o;
+}
+const refYears = (f) => `${f.refFrom}–${f.refTo}`;
+/** Pick-list hint for an entry: its years for this vintage, or its ageing span when the vintage isn't known yet. */
+const refDrinkHint = (e, w, now = today()) => (!e.nv && !(Number(w.vintage) > 0)
+  ? (e.to - e.from > 0 ? `${e.from}–${e.to} yrs after vintage` : 'drink young')
+  : `drink ${refYears(referenceFields(e, w, now))}`);
+/** "Château Margaux" for the grand vin, else the cuvée. */
+const refWineName = (e) => e.wine || `${e.producer} (main wine)`;
+
 // ---------- Wine detail ----------
 function openWine(id, focusAct = null, { slot = null } = {}) {
   const w = state.wines.find((x) => x.id === id);
@@ -1097,6 +1158,7 @@ function openWine(id, focusAct = null, { slot = null } = {}) {
   const where = findWineSlots(w, state.racks);
   const loose = unplacedCount(w);
   const body = $('#dlg-wine-body');
+  body.dataset.wine = id;
   body.innerHTML = `
     <div class="detail-head">
       ${safePhoto(w) ? `<img class="detail-photo" src="${esc(safePhoto(w))}" alt="Label of ${esc(wineTitle(w))}" />` : thumb(w)}
@@ -1110,7 +1172,9 @@ function openWine(id, focusAct = null, { slot = null } = {}) {
     ${windowBar(w, win, now)}
     ${provenanceHTML(w, now)}
     <p class="muted small disclaimer">Drinking windows are guidance, not a guarantee: storage and bottles vary.</p>
-    <div class="lookup-row">${lookupButtonHTML('detail')}</div>
+    <div class="lookup-row">${lookupButtonHTML('detail')}
+      ${w.refId ? '<button class="btn btn-sm" type="button" data-ref-unmatch>Remove reference match</button>' : '<button class="btn btn-sm" type="button" data-ref-match>Match to reference</button>'}</div>
+    <div class="lookup-panel ref-panel" id="ref-panel-detail" aria-live="polite" hidden></div>
     <div class="lookup-panel" id="lookup-panel-detail" aria-live="polite" hidden></div>
     <dl class="facts">${facts.map(([k, v]) => `<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join('')}</dl>
     ${where.length ? `<p class="small find-where" id="wine-where"><strong>In:</strong> ${esc(slotSummary(where, 6))}${loose ? `. ${esc(plural(loose, 'bottle'))} not placed` : ''}</p>` : ''}
@@ -1172,6 +1236,18 @@ function openWine(id, focusAct = null, { slot = null } = {}) {
       toast('Drinking window updated from published sources');
     },
   });
+  setupRefActions(id, body);
+  // A matched wine: once the table is loaded, show its live window and vintage note.
+  if (w.refId && !refDb) {
+    getRefDb().then((tbl) => {
+      if (!tbl || !dlg.open || body.dataset.wine !== id || !body.querySelector('.detail-head + .winbar')) return;
+      const cur = state.wines.find((x) => x.id === id);
+      if (!cur) return;
+      const n = today();
+      body.querySelector('.winbar')?.replaceWith(htmlEl(windowBar(cur, effectiveWindow(cur, n), n)));
+      body.querySelector('.win-prov')?.replaceWith(htmlEl(provenanceHTML(cur, n)));
+    });
+  }
   body.querySelector('[data-act="delete"]').onclick = async () => {
     const notes = hist.length ? ` and its ${hist.length} history ${hist.length === 1 ? 'entry' : 'entries'}` : '';
     if (!confirm(`Delete ${wineTitle(w)} ${vintageLabel(w)}${notes}? This can’t be undone.\n\nTo log bottles you drank, use “Open a bottle” instead.`)) return;
@@ -1188,7 +1264,80 @@ function openWine(id, focusAct = null, { slot = null } = {}) {
     toast(`Deleted ${wineTitle(w)}`);
   };
   if (!dlg.open) { rememberOpener(); dlg.showModal(); }
-  if (focusAct) body.querySelector(focusAct === 'lookup' ? '[data-lookup="detail"]' : `[data-act="${focusAct}"]`)?.focus();
+  const actSel = { lookup: '[data-lookup="detail"]', match: '[data-ref-match]', unmatch: '[data-ref-unmatch]' }[focusAct] || `[data-act="${focusAct}"]`;
+  if (focusAct) body.querySelector(actSel)?.focus();
+}
+
+/** First element of an HTML string. */
+function htmlEl(html) {
+  const t = document.createElement('template');
+  t.innerHTML = html.trim();
+  return t.content.firstElementChild;
+}
+
+/** Save a wine's reference match (or its removal) and redraw the sheet. */
+async function saveRefMatch(id, entry, msg) {
+  const cur = (await freshWine(id)) || state.wines.find((x) => x.id === id);
+  if (!cur) return;
+  const next = { ...(entry ? withRef(cur, entry) : withoutRef(cur)), updatedAt: new Date().toISOString() };
+  try {
+    await db.put('wines', next);
+  } catch (err) {
+    dbError(err, 'save the match');
+    return;
+  }
+  setWine(next);
+  rerender();
+  openWine(id, entry ? 'unmatch' : 'match');
+  toast(msg);
+}
+
+/** "Match to reference" and "Not this wine" in the wine sheet. */
+function setupRefActions(id, body) {
+  const panel = body.querySelector('#ref-panel-detail');
+  body.querySelector('[data-ref-unmatch]')?.addEventListener('click', () => saveRefMatch(id, null, 'Reference match removed'));
+  const btn = body.querySelector('[data-ref-match]');
+  btn?.addEventListener('click', async () => {
+    const w = state.wines.find((x) => x.id === id);
+    if (!w) return;
+    btn.disabled = true;
+    panel.hidden = false;
+    panel.innerHTML = '<p role="status">Checking Cellarbook’s reference table…</p>';
+    const tbl = await getRefDb();
+    const m = tbl ? await matchReference(w) : null;
+    btn.disabled = false;
+    if (!panel.isConnected) return;
+    const close = () => { panel.hidden = true; panel.innerHTML = ''; btn.focus(); };
+    const kept = (f) => (referenceWouldApply(w, f.refConf) ? '' : ' Your own window is kept; the reference is stored for comparison.');
+    if (!tbl) {
+      panel.innerHTML = '<p>Couldn’t load the reference table. Check your connection and try again.</p><div class="lookup-actions"><button class="btn btn-sm" type="button" data-ref-close>Close</button></div>';
+    } else if (m?.entry) {
+      const f = referenceFields(m.entry, w, today());
+      panel.innerHTML = `<p class="ref-chip-text" tabindex="-1">Matched: <strong>${esc(entryLabel(m.entry))}</strong> <span class="ref-chip-win">Drink ${esc(refYears(f))}${f.refConf === 'low' ? ' (rough)' : ''}</span></p>
+        ${kept(f) ? `<p class="small muted">${esc(kept(f).trim())}</p>` : ''}
+        <div class="lookup-actions"><button class="btn btn-primary btn-sm" type="button" data-ref-use>Use this match</button>
+        <button class="btn btn-sm" type="button" data-ref-close>Not this wine</button></div>`;
+      panel.querySelector('[data-ref-use]').addEventListener('click', () => saveRefMatch(id, m.entry, `Matched to ${entryLabel(m.entry)}`));
+    } else if (m?.producerOnly) {
+      const cands = m.candidates.slice(0, 8);
+      const group = `ref-detail-${uid()}`;
+      panel.innerHTML = `<fieldset class="ref-pick-list"><legend>Which ${esc(m.producer)} wine is it?</legend>
+        ${cands.map((e, i) => `<label class="ref-opt"><input type="radio" name="${group}" value="${i}" /> <span><span class="ref-opt-name">${esc(refWineName(e))}</span>
+          <span class="ref-opt-meta">${esc([REF_TYPES[e.type], e.appellation || e.region, refDrinkHint(e, w)].filter(Boolean).join(' · '))}</span></span></label>`).join('')}
+        <label class="ref-opt"><input type="radio" name="${group}" value="" checked /> <span class="ref-opt-name">None of these</span></label></fieldset>
+        <div class="lookup-actions"><button class="btn btn-primary btn-sm" type="button" data-ref-use>Use this wine</button>
+        <button class="btn btn-sm" type="button" data-ref-close>Cancel</button></div>`;
+      panel.querySelector('[data-ref-use]').addEventListener('click', () => {
+        const v = panel.querySelector(`input[name="${group}"]:checked`)?.value;
+        if (v === '' || v == null) { close(); return; }
+        saveRefMatch(id, cands[Number(v)], `Matched to ${entryLabel(cands[Number(v)])}`);
+      });
+    } else {
+      panel.innerHTML = '<p tabindex="-1">This wine isn’t in Cellarbook’s reference table. Its window stays as it is.</p><div class="lookup-actions"><button class="btn btn-sm" type="button" data-ref-close>Close</button></div>';
+    }
+    panel.querySelector('[data-ref-close]')?.addEventListener('click', close);
+    (panel.querySelector('[tabindex="-1"]') || panel.querySelector('input:checked') || panel.querySelector('button'))?.focus();
+  });
 }
 
 const starsRo = (rating) => {
@@ -1435,6 +1584,7 @@ function editWine(id) {
   cancelSheetLookup();
   const dlg = $('#dlg-wine');
   const body = $('#dlg-wine-body');
+  body.dataset.wine = '';
   body.innerHTML = `<div class="detail-head"><h2 id="dlg-wine-title">Edit ${esc(wineTitle(w))}</h2><button class="icon-btn close" type="button" aria-label="Close" data-close>×</button></div>`;
   body.querySelector('[data-close]').onclick = () => { if (confirmDiscard()) dlg.close(); };
   body.appendChild(wineForm(w, '', () => { dlg.close(); rerender(); openWine(id); }, () => openWine(id)));
@@ -1463,6 +1613,10 @@ function wineForm(w, message, onSavedCb, onCancel = null) {
     <div class="form-grid">
       <label class="span-2">Producer <input name="producer" value="${v('producer')}" placeholder="Château Montrose" autocomplete="off" /></label>
       <label class="span-2">Wine / cuvée <input name="name" value="${v('name')}" placeholder="Saint-Estèphe" autocomplete="off" /></label>
+      <div class="span-4 ref-match">
+        <p class="ref-chip" role="status" aria-live="polite"></p>
+        <div class="ref-pick" hidden></div>
+      </div>
       <label>Vintage <input name="vintage" type="number" min="1900" max="${maxVintage()}" value="${v('vintage')}" placeholder="NV" /></label>
       <label>Type <select name="type">${WINE_TYPES.map((t) => `<option ${t === (w.type || 'Red') ? 'selected' : ''}>${esc(t)}</option>`).join('')}</select></label>
       <label>Grape(s) <input name="varietal" value="${v('varietal')}" list="dl-grapes" /></label>
@@ -1521,24 +1675,44 @@ function wineForm(w, message, onSavedCb, onCancel = null) {
       box.hidden = !photo0;
     }
   });
+  // Reference-table match for what's in the form: { fields (refId, refConf, cached
+  // window…), entry } or null. Starts as the stored match of the wine being edited.
+  let ref = w.refId ? { fields: Object.fromEntries(REF_FIELDS.filter((k) => k in w).map((k) => [k, w[k]])), entry: null } : null;
+  const withFormRef = (o) => {
+    const base = withoutRef(o);
+    if (!ref) return base;
+    const merged = { ...base, ...ref.fields };
+    const hasYears = (merged.drinkFrom !== '' && merged.drinkFrom != null) || (merged.drinkBy !== '' && merged.drinkBy != null);
+    if (!hasYears) merged.windowSource = 'reference';
+    return merged;
+  };
+  /** The form as a wine, its window years tagged with where they came from (no reference match). */
+  const formWindowWine = (data = readForm(form)) => {
+    if (data.drinkFrom === '' && data.drinkBy === '') return { ...data, drinkFrom: '', drinkBy: '' };
+    const same = w.drinkFrom === data.drinkFrom && w.drinkBy === data.drinkBy;
+    return same ? withoutRef({ ...w, ...data }) : { ...data, windowSource: 'manual' };
+  };
   const estEl = form.querySelector('.window-est');
   const updateEst = () => {
     const data = readForm(form);
-    const est = estimateWindow(data, today());
+    const now = today();
+    const est = estimateWindow(data, now);
     const fromV = form.drinkFrom.value;
     const byV = form.drinkBy.value;
-    form.drinkFrom.placeholder = est.from;
-    form.drinkBy.placeholder = est.to;
+    // With both years blank, the window is the reference match's (if any), else the rules estimate.
+    const blank = withFormRef({ ...w, ...data, drinkFrom: '', drinkBy: '' });
+    const fallback = effectiveWindow(blank, now);
+    const usesRef = fallback.source === 'reference';
+    form.drinkFrom.placeholder = fallback.from;
+    form.drinkBy.placeholder = fallback.to;
+    const fbText = usesRef ? 'the reference window' : 'our estimate';
     estEl.innerHTML = (fromV && byV)
-      ? `${w.windowNote ? `${esc(w.windowNote)} ` : ''}Our estimate: ${esc(`${est.from}–${est.to}`)}. <button type="button" class="btn-text" data-use-est>Use estimate</button>`
-      : `Leave blank to use our estimate: <strong>${esc(`${est.from}–${est.to}`)}</strong> (${esc(est.basis)}).`;
+      ? `${w.windowNote ? `${esc(w.windowNote)} ` : ''}${usesRef ? 'Reference window' : 'Our estimate'}: ${esc(`${fallback.from}–${fallback.to}`)}. <button type="button" class="btn-text" data-use-est>Use ${usesRef ? 'reference' : 'estimate'}</button>`
+      : `Leave blank to use ${fbText}: <strong>${esc(`${fallback.from}–${fallback.to}`)}</strong> (${esc(usesRef ? fallback.basis : est.basis)}).`;
     estEl.querySelector('[data-use-est]')?.addEventListener('click', () => { form.drinkFrom.value = ''; form.drinkBy.value = ''; updateEst(); });
     // Where the window in the form comes from (it becomes yours once you change it).
-    const same = w.drinkFrom === data.drinkFrom && w.drinkBy === data.drinkBy;
-    const shown = (fromV || byV)
-      ? (same ? w : { ...data, windowSource: 'manual' })
-      : { ...data, drinkFrom: '', drinkBy: '' };
-    const p = windowProvenance(shown, today());
+    const shown = withFormRef(formWindowWine(data));
+    const p = windowProvenance(shown, now);
     form.querySelector('.window-prov').innerHTML = `${provBadge(p)}${p.kind === 'web' ? sourcesHTML(p.sources, { checkedAt: p.checkedAt }) : ''}`;
   };
   form.addEventListener('input', debounce(updateEst, 150));
@@ -1583,6 +1757,152 @@ function wineForm(w, message, onSavedCb, onCancel = null) {
   form.addEventListener('change', (e) => { if (e.target.name) touched.add(e.target.name); });
   let formSaved = false;
   form.isDirty = () => !formSaved && touched.size > 0;
+
+  // ----- Reference-table match while typing and after a scan -----
+  const refChip = form.querySelector('.ref-chip');
+  const refPick = form.querySelector('.ref-pick');
+  const rejected = new Set(); // entries the person said this isn't ("Not this wine", "None of these")
+  let refFilled = {}; // fields this form filled in from the matched entry: { name: value }
+  let pickKey = ''; // producer of the pick list on show
+  let matchSeq = 0;
+  let typeFromScan = false; // a scan set the type explicitly (not the reader's Red fallback)
+  const lockedType = () => touched.has('type') || !!w.id || typeFromScan;
+  /** Fill blank fields from the entry; never anything the person typed. */
+  const fillFromEntry = (e) => {
+    const vals = {
+      varietal: (e.grapes || []).join(', '), appellation: e.appellation || '', region: e.region || '', country: e.country || '',
+    };
+    for (const [k, val] of Object.entries(vals)) {
+      const el = form.elements.namedItem(k);
+      if (!val || touched.has(k) || el.value.trim() !== '') continue;
+      el.value = val;
+      refFilled[k] = val;
+    }
+    const t = REF_TYPES[e.type];
+    const typeEl = form.elements.namedItem('type');
+    if (t && !lockedType() && typeEl.value !== t) {
+      refFilled.type = { value: t, was: typeEl.value };
+      typeEl.value = t;
+    }
+  };
+  /** Undo what fillFromEntry did, where the person hasn't changed it since. */
+  const unfill = () => {
+    for (const [k, val] of Object.entries(refFilled)) {
+      const el = form.elements.namedItem(k);
+      if (touched.has(k)) continue;
+      if (k === 'type') { if (el.value === val.value) el.value = val.was; } else if (el.value === val) el.value = '';
+    }
+    refFilled = {};
+  };
+  const setRef = (entry) => {
+    if (ref?.entry && ref.entry.id !== entry.id) unfill();
+    ref = { entry, fields: referenceFields(entry, readForm(form), today()) };
+    fillFromEntry(entry);
+  };
+  const clearRef = () => {
+    unfill();
+    ref = null;
+  };
+  const showChip = () => {
+    if (!ref) { refChip.replaceChildren(); return; }
+    const f = ref.fields;
+    const label = f.refLabel || (ref.entry ? entryLabel(ref.entry) : 'the reference table');
+    const applies = referenceWouldApply(formWindowWine(), f.refConf);
+    refChip.innerHTML = `<span class="ref-chip-text">Matched: <strong>${esc(label)}</strong>
+      <span class="ref-chip-win">${applies ? `Drink ${esc(refYears(f))}` : `Reference ${esc(refYears(f))}; your window is kept`}${f.refConf === 'low' ? ' (rough)' : ''}</span></span>
+      <button type="button" class="btn-text" data-ref-undo>Not this wine</button>`;
+    refChip.querySelector('[data-ref-undo]').addEventListener('click', () => {
+      if (ref?.fields.refId) rejected.add(ref.fields.refId);
+      clearRef();
+      hidePick();
+      showChip();
+      updateEst();
+      sayRef('Reference match removed.');
+      form.elements.namedItem('name').focus();
+    });
+  };
+  const sayRef = (msg) => {
+    refChip.textContent = msg;
+  };
+  const hidePick = () => { refPick.hidden = true; refPick.replaceChildren(); pickKey = ''; };
+  const showPick = (m) => {
+    const cands = m.candidates.filter((e) => !rejected.has(e.id)).slice(0, 8);
+    if (!cands.length) { hidePick(); return; }
+    const key = `${m.producer}|${cands.map((e) => e.id).join(',')}`;
+    if (key === pickKey && !refPick.hidden) {
+      // Same list: keep it (and the choice), just refresh the checked state.
+      const chosen = refPick.querySelector(`input[value="${CSS.escape(ref?.fields.refId || '')}"]`);
+      if (chosen) chosen.checked = true;
+      return;
+    }
+    pickKey = key;
+    const tie = /several wines fit/.test(m.reasons?.[0] || '');
+    const groupName = `ref-pick-${uid()}`;
+    const now = today();
+    const data = readForm(form);
+    refPick.hidden = false;
+    refPick.innerHTML = `<fieldset class="ref-pick-list">
+      <legend>${esc(tie ? 'Which wine is it?' : `Which ${m.producer} wine is it?`)}</legend>
+      ${cands.map((e) => {
+        return `<label class="ref-opt"><input type="radio" name="${esc(groupName)}" value="${esc(e.id)}" ${ref?.fields.refId === e.id ? 'checked' : ''} />
+          <span><span class="ref-opt-name">${esc(tie ? entryLabel(e) : refWineName(e))}</span>
+          <span class="ref-opt-meta">${esc([REF_TYPES[e.type], e.appellation || e.region, refDrinkHint(e, data, now)].filter(Boolean).join(' · '))}</span></span></label>`;
+      }).join('')}
+      <label class="ref-opt"><input type="radio" name="${esc(groupName)}" value="" ${ref ? '' : ''} /> <span class="ref-opt-name">None of these</span></label>
+    </fieldset>`;
+    refPick.querySelectorAll('input[type=radio]').forEach((r) => r.addEventListener('change', () => {
+      if (!r.checked) return;
+      const e = cands.find((c) => c.id === r.value);
+      if (e) {
+        setRef(e);
+        const nameEl = form.elements.namedItem('name');
+        if (!touched.has('name') && !nameEl.value.trim() && e.wine) { nameEl.value = e.wine; refFilled.name = e.wine; }
+      } else {
+        clearRef();
+        for (const c of cands) rejected.add(c.id);
+      }
+      showChip();
+      updateEst();
+    }));
+  };
+  /** Match what's in the form against the reference table (async; the table loads on first use). */
+  const runMatch = async () => {
+    const seq = ++matchSeq;
+    const data = readForm(form);
+    if (!data.producer && !data.name) {
+      if (ref?.entry) clearRef();
+      hidePick(); showChip(); updateEst();
+      return;
+    }
+    const m = await matchReference(data);
+    if (seq !== matchSeq || !form.isConnected) return; // typed again meanwhile
+    if (m?.entry && !rejected.has(m.entry.id)) {
+      hidePick();
+      setRef(m.entry);
+    } else if (m?.producerOnly) {
+      // Keep a wine chosen from this producer's list; otherwise the person picks.
+      const keep = ref && m.candidates.some((e) => e.id === ref.fields.refId);
+      if (keep) setRef(ref.entry || refEntry(ref.fields.refId) || m.candidates.find((e) => e.id === ref.fields.refId));
+      else if (ref) clearRef();
+      showPick(m);
+    } else {
+      // No match: nothing visible, and no stale match left behind.
+      if (ref) clearRef();
+      hidePick();
+    }
+    showChip();
+    updateEst();
+  };
+  form.runMatch = runMatch;
+  const debouncedMatch = debounce(runMatch, 300);
+  for (const k of ['producer', 'name', 'vintage']) {
+    form.elements.namedItem(k).addEventListener('input', () => {
+      getRefDb(); // start loading the table while the person types
+      debouncedMatch();
+    });
+  }
+  // A stored match: show it; the chip's years follow the vintage once the table is loaded.
+  showChip();
   // A clear message for a vintage in the future (a typo, or a misread label).
   const vintageCheck = () => {
     const y = Number(form.vintage.value);
@@ -1619,12 +1939,14 @@ function wineForm(w, message, onSavedCb, onCancel = null) {
     }
     if (fields?.confidence) w = { ...w, confidence: fields.confidence };
     if (scanPhoto) w = { ...w, photo: scanPhoto };
+    if (filled.includes('type') && fields.type !== 'Red') typeFromScan = true;
     const anyTyped = [...touched].some((k) => k in (fields || {}));
     const note = form.querySelector('.notice');
     note.textContent = anyTyped && msg ? `${msg} What you typed was kept.` : msg;
     note.hidden = !note.textContent;
     updateEst();
     if (!note.hidden) note.scrollIntoView({ block: 'nearest' });
+    if (fields && (fields.producer || fields.name)) runMatch();
   };
 
   /** Say where a scanned value came from: Claude's estimates are in US dollars. */
@@ -1713,6 +2035,14 @@ function wineForm(w, message, onSavedCb, onCancel = null) {
     if (saved.windowSource !== 'web') { delete saved.windowSources; delete saved.windowCheckedAt; }
     if (saved.windowSource !== 'import') delete saved.windowImportedFrom;
     delete saved.confidence;
+    // Reference match: the form's, its window worked out for the saved vintage and size.
+    for (const k of REF_FIELDS) delete saved[k];
+    if (ref) {
+      const entry = ref.entry || refEntry(ref.fields.refId);
+      Object.assign(saved, entry ? referenceFields(entry, saved, today()) : ref.fields);
+    }
+    const hasYears = (saved.drinkFrom !== '' && saved.drinkFrom != null) || (saved.drinkBy !== '' && saved.drinkBy != null);
+    if (!hasYears) saved.windowSource = ref ? 'reference' : '';
     // Storage map: a new wine is placed automatically when units exist
     // (preferring a unit named like its location); an edit that lowers the
     // count frees the last slots, one that raises it places the extra bottles.
@@ -2223,6 +2553,99 @@ function setupSettings() {
     renderSettings();
     toast('All data erased');
     go('dashboard');
+  });
+}
+
+// ---------- Match the whole cellar to the reference table ----------
+// One-off, from Settings: matches every wine that has no reference match and
+// no window of its own (or only Claude's estimate, which a high-confidence
+// entry outranks), then lets the person review before anything is saved.
+// Manual, imported and published windows are never touched.
+function setupRefBulk() {
+  const btn = $('#ref-bulk');
+  const panel = $('#ref-bulk-panel');
+  const close = () => { panel.hidden = true; panel.innerHTML = ''; btn.disabled = false; btn.focus(); };
+  btn.addEventListener('click', async () => {
+    btn.disabled = true;
+    panel.hidden = false;
+    panel.innerHTML = '<p role="status">Loading the reference table…</p>';
+    const tbl = await getRefDb();
+    if (!tbl) {
+      panel.innerHTML = '<p role="alert">Couldn’t load the reference table. Check your connection and try again.</p><div class="lookup-actions"><button class="btn btn-sm" type="button" data-ref-close>Close</button></div>';
+      panel.querySelector('[data-ref-close]').addEventListener('click', close);
+      btn.disabled = false;
+      return;
+    }
+    const now = today();
+    const matched = [];
+    const picks = [];
+    const todo = state.wines.filter((w) => !w.refId && ['rules', 'claude'].includes(activeWindowSource(w, now)));
+    for (const w of todo) {
+      let m = null;
+      try { m = matchWine(matchFieldsOf(w), tbl); } catch { /* skip this wine */ }
+      if (!m) continue;
+      if (m.entry) {
+        if (referenceWouldApply(w, m.entry.conf)) matched.push({ w, entry: m.entry });
+      } else if (m.producerOnly) {
+        const cands = m.candidates.filter((e) => referenceWouldApply(w, e.conf)).slice(0, 8);
+        if (cands.length) picks.push({ w, cands });
+      }
+    }
+    const summary = `${plural(matched.length, 'wine')} matched, ${plural(picks.length, 'wine')} need${picks.length === 1 ? 's' : ''} a pick`;
+    if (!matched.length && !picks.length) {
+      panel.innerHTML = `<p class="ref-bulk-summary" tabindex="-1">${esc(todo.length
+        ? `None of your ${plural(todo.length, 'wine')} without a window of their own are in the reference table.`
+        : 'Every wine already has a window of its own or a reference match.')}</p>
+        <div class="lookup-actions"><button class="btn btn-sm" type="button" data-ref-close>Close</button></div>`;
+    } else {
+      const row = (w) => `${esc(wineTitle(w))} <span class="vintage">${esc(vintageLabel(w))}</span>`;
+      panel.innerHTML = `<p class="ref-bulk-summary" tabindex="-1">${esc(summary)}.</p>
+        <p class="small muted">Check the matches, then apply. Nothing changes until you do. Untick a wine that isn’t right.</p>
+        ${matched.length ? `<fieldset class="ref-bulk-list"><legend>Matched</legend>
+          ${matched.map(({ w, entry }, i) => {
+            const f = referenceFields(entry, w, now);
+            return `<label class="ref-opt"><input type="checkbox" data-bulk-match="${i}" checked />
+              <span><span class="ref-opt-name">${row(w)}</span>
+              <span class="ref-opt-meta">${esc(`${entryLabel(entry)} · drink ${refYears(f)}${f.refConf === 'low' ? ' (rough)' : ''}`)}</span></span></label>`;
+          }).join('')}</fieldset>` : ''}
+        ${picks.length ? `<fieldset class="ref-bulk-list"><legend>Need a pick</legend>
+          ${picks.map(({ w, cands }, i) => `<label class="ref-bulk-pick"><span class="ref-opt-name">${row(w)}</span>
+            <select data-bulk-pick="${i}"><option value="">None of these</option>
+            ${cands.map((e, j) => `<option value="${j}">${esc(`${entryLabel(e)} (drink ${refYears(referenceFields(e, w, now))})`)}</option>`).join('')}</select></label>`).join('')}</fieldset>` : ''}
+        <div class="lookup-actions"><button class="btn btn-primary btn-sm" type="button" data-ref-apply>Apply</button>
+          <button class="btn btn-sm" type="button" data-ref-close>Cancel</button></div>`;
+      panel.querySelector('[data-ref-apply]').addEventListener('click', async (e) => {
+        e.currentTarget.disabled = true;
+        const chosen = [
+          ...matched.filter((_, i) => panel.querySelector(`[data-bulk-match="${i}"]`).checked),
+          ...picks.map(({ w, cands }, i) => {
+            const v = panel.querySelector(`[data-bulk-pick="${i}"]`).value;
+            return v === '' ? null : { w, entry: cands[Number(v)] };
+          }).filter(Boolean),
+        ];
+        const stamp = new Date().toISOString();
+        const next = [];
+        for (const { w, entry } of chosen) {
+          const cur = (await freshWine(w.id)) || w;
+          // Re-check against the stored record: another tab may have set a window meanwhile.
+          if (cur.refId || !referenceWouldApply(cur, entry.conf)) continue;
+          next.push({ ...withRef(cur, entry, now), updatedAt: stamp });
+        }
+        try {
+          if (next.length) await db.putMany('wines', next);
+        } catch (err) {
+          dbError(err, 'save the matches');
+          e.currentTarget.disabled = false;
+          return;
+        }
+        next.forEach(setWine);
+        close();
+        rerender();
+        toast(next.length ? `Matched ${plural(next.length, 'wine')} to the reference table` : 'Nothing changed');
+      });
+    }
+    panel.querySelector('[data-ref-close]').addEventListener('click', close);
+    panel.querySelector('.ref-bulk-summary')?.focus();
   });
 }
 

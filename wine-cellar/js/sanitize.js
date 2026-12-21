@@ -27,7 +27,9 @@ export const LIMITS = {
 
 export const CONSUMED_REASONS = ['drank', 'gifted', 'sold', 'spoiled'];
 // Where a stored drinking window came from (see windowProvenance in windows.js).
-export const WINDOW_SOURCES = ['', 'manual', 'import', 'claude', 'web'];
+export const WINDOW_SOURCES = ['', 'manual', 'import', 'claude', 'web', 'reference'];
+export const REF_CONFS = ['high', 'medium', 'low'];
+const REF_ID = /^[a-z0-9-]+$/;
 export const WINDOW_SOURCES_MAX = 10;
 
 const ID_RE = /^[A-Za-z0-9_-][A-Za-z0-9_.:-]{0,99}$/;
@@ -169,7 +171,8 @@ function cleanExtras(src, out, known) {
 const WINE_TEXT = ['producer', 'name', 'varietal', 'appellation', 'region', 'country', 'location', 'bin'];
 const WINE_KNOWN = new Set([...WINE_TEXT, 'id', 'vintage', 'type', 'sizeMl', 'quantity', 'purchaseDate', 'purchasePrice',
   'value', 'drinkFrom', 'drinkBy', 'peak', 'score', 'notes', 'photo', 'windowNote', 'windowSource', 'createdAt', 'updatedAt',
-  'confidence', 'slots', 'windowImportedFrom', 'windowSources', 'windowCheckedAt']);
+  'confidence', 'slots', 'windowImportedFrom', 'windowSources', 'windowCheckedAt',
+  'refId', 'refConf', 'refFrom', 'refTo', 'refPeak', 'refNv', 'refLabel']);
 
 /** http(s) URL of at most 500 characters, else ''. */
 export function cleanHttpUrl(v) {
@@ -227,6 +230,13 @@ export function cleanWineFields(src, { dateDayFirst = false } = {}) {
   if ('windowSource' in src) w.windowSource = WINDOW_SOURCES.includes(src.windowSource) ? src.windowSource : '';
   if ('windowImportedFrom' in src) w.windowImportedFrom = cleanText(src.windowImportedFrom, 40);
   if ('windowSources' in src) w.windowSources = cleanWindowSources(src.windowSources);
+  // Reference-table match (js/winedb.js): entry id, its confidence and the window cached at match time.
+  if ('refId' in src) w.refId = typeof src.refId === 'string' && src.refId.length <= 90 && REF_ID.test(src.refId) ? src.refId : '';
+  if ('refConf' in src) w.refConf = REF_CONFS.includes(src.refConf) ? src.refConf : '';
+  for (const k of ['refFrom', 'refTo', 'refPeak']) if (k in src) w[k] = cleanYear(src[k], 1800, 2300);
+  if ('refNv' in src) w.refNv = src.refNv === true;
+  if ('refLabel' in src) w.refLabel = cleanText(src.refLabel, 200);
+  if (w.refId === '') for (const k of ['refConf', 'refFrom', 'refTo', 'refPeak', 'refNv', 'refLabel']) delete w[k];
   if ('windowCheckedAt' in src) w.windowCheckedAt = normalizeDate(typeof src.windowCheckedAt === 'string' ? src.windowCheckedAt.slice(0, 10) : src.windowCheckedAt);
   return w;
 }
