@@ -14,7 +14,13 @@ database. Each entry carries a confidence level; treat every window as guidance.
 
 `src/*.jsonl`: one JSON object per line, one file per region group (`example.jsonl` shows the format and is not part of the data). Check them with:
 
-    node wine-cellar/tools/winedb-validate.mjs wine-cellar/data/winedb/src/*.jsonl
+    node wine-cellar/tools/winedb-validate.mjs      # all src files; or name files
+
+Besides the schema, the validator rejects an appellation that holds a list or
+the producer's name (a label name typed into the wrong field; estate-named
+appellations such as Château-Grillet are fine), an appellation that contains
+the wine name plus words no other producer's appellation or region uses, and
+Champagne tagged `everyday`.
 
 ## Entry schema
 
