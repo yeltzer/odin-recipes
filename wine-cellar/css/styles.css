@@ -518,6 +518,40 @@ main { max-width: 1080px; margin: 0 auto; padding: 2rem clamp(1rem, 4vw, 2.5rem)
 .win-src--import { border-color: var(--field-line); color: var(--text-2); }
 button.win-src { cursor: pointer; font-family: inherit; }
 button.win-src:hover { background: var(--surface-2); }
+.win-src--reference { border-color: var(--text-2); }
+
+/* Reference-table match in the add/edit form, the wine sheet and Settings.
+   Slate only: a quiet outlined chip and a plain radio list. */
+.ref-match { display: flex; flex-direction: column; gap: 0.4rem; min-width: 0; }
+.ref-match:has(.ref-chip:empty):has(.ref-pick[hidden]) { display: none; }
+.ref-chip {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 0 0.75rem; margin: 0;
+  padding: 0.15rem 0.2rem 0.15rem 0.75rem; border: 1px solid var(--field-line); border-radius: var(--radius-sm);
+  background: var(--surface); font-size: 0.875rem; font-weight: 400; color: var(--text);
+}
+.ref-chip:empty { display: none; }
+.ref-chip .btn-text { min-height: 40px; padding: 0 0.55rem; }
+.ref-chip-text { flex: 1 1 14rem; min-width: 0; padding: 0.35rem 0; overflow-wrap: anywhere; }
+.ref-chip-text strong { font-weight: 600; }
+.ref-chip-win { display: block; color: var(--text-2); font-size: 0.8125rem; }
+.ref-pick[hidden] { display: none; }
+.ref-pick-list, .ref-bulk-list { display: flex; flex-direction: column; gap: 0; padding: 0.35rem 0.75rem 0.4rem; margin: 0.25rem 0 0; background: var(--surface); }
+.ref-pick-list legend, .ref-bulk-list legend { font-size: 0.875rem; font-weight: 600; padding: 0 0.3rem; }
+.ref-pick-list .ref-opt, .ref-bulk-list .ref-opt {
+  display: flex; flex-direction: row; align-items: flex-start; gap: 0.6rem; min-height: 44px; padding: 0.45rem 0;
+  border-top: 1px solid var(--line); font-weight: 400; cursor: pointer;
+}
+.ref-pick-list .ref-opt:first-of-type, .ref-bulk-list .ref-opt:first-of-type { border-top: 0; }
+.ref-opt input { width: 18px; height: 18px; margin: 0.1rem 0 0; flex: none; accent-color: var(--accent); }
+.ref-opt-name { display: block; font-weight: 600; color: var(--text); }
+.ref-opt-meta { display: block; color: var(--text-2); font-size: 0.8125rem; }
+.ref-bulk-list { margin-top: 0.6rem; }
+.ref-bulk-list .ref-bulk-pick { display: flex; flex-direction: column; gap: 0.3rem; padding: 0.5rem 0; border-top: 1px solid var(--line); font-size: 0.875rem; }
+.ref-bulk-list .ref-bulk-pick:first-of-type { border-top: 0; }
+.ref-bulk-pick select { max-width: 100%; }
+.ref-bulk-summary { font-size: 1.0625rem; font-weight: 700; margin: 0 0 0.25rem; }
+.ref-panel .ref-chip-text { padding: 0; margin: 0 0 0.25rem; }
+
 /* Compact marker for cellar list rows ("est."). */
 .win-est { color: var(--text-2); font-style: italic; white-space: nowrap; }
 
