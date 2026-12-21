@@ -109,6 +109,11 @@ const PRODUCER_WORDS = words('chateau domaine domaines bodegas weingut tenuta te
   + 'herederos hijos sons son fils freres pere co company vins vin weinkellerei kellerei sektkellerei '
   + 'casa cooperative cooperativa societa sas srl sa spa gmbh ltd inc llc hnos hermanos schloss castello');
 
+// Producer words that say what kind of house it is: a fuzzy producer match is not
+// trusted when the query says another kind ("Weingut Breba" is not "Bodegas Breca").
+const HOUSE_KINDS = words('chateau domaine bodegas weingut tenuta tenute quinta cantina cantine schloss castello '
+  + 'fattoria podere maison azienda herdade adega celler cascina estate winery vineyards vineyard cellars wines');
+
 // Producer words long enough to be misread by OCR and still recognised.
 const PRODUCER_PREFIXES = ['chateau', 'domaine', 'bodegas', 'weingut', 'tenuta', 'quinta', 'cantina', 'maison',
   'champagne', 'vineyards', 'winery', 'estate', 'cellars', 'fattoria', 'podere', 'castello', 'schloss'];
@@ -223,12 +228,27 @@ const allowedEdits = (len) => (len >= 9 ? 2 : len >= 5 ? 1 : 0);
 
 // ---------- Entry text ----------
 
-/** Producer tokens without articles: { all (producer words kept), core (producer words removed) }. */
+/**
+ * Producer tokens without articles: { all (producer words kept), core (producer words removed), weak }.
+ * A name that is nothing but producer words and articles keeps its last word
+ * ("Domaine de l'A" → core ['a'], "Dei" → ['dei']). weak: the core is only
+ * short words (letters, numbers: "Domaine A", "Vineyard 29", "K5"), or empty
+ * ("Château" alone): such a name is matched only as a whole (see producerScore).
+ */
 export function producerTokens(producer) {
-  const all = tokens(producer).filter((t) => !STOP.has(t));
+  const toks = tokens(producer);
+  let all = toks.filter((t) => !STOP.has(t));
   let core = all.filter((t) => !PRODUCER_WORDS.has(t));
-  if (!core.length) core = all.slice();
-  return { all, core };
+  if (!core.length) {
+    const rest = toks.filter((t) => !PRODUCER_WORDS.has(t));
+    if (rest.length) {
+      const last = rest[rest.length - 1];
+      core = [last];
+      all = toks.filter((t, k) => !STOP.has(t) || (t === last && k === toks.lastIndexOf(last)));
+    }
+  }
+  const weak = !core.length || core.every((t) => t.length <= 2 || isNumeric(t) || STOP.has(t));
+  return { all, core, weak };
 }
 
 /** Wine-name tokens without articles. */
@@ -416,11 +436,17 @@ function makeIndex(src, meta) {
   for (const t of NOT_PLACES) places.delete(t);
 
   // Producer and wine-name word lists, one per distinct string.
+  // weak: matched only as a whole name (producerTokens); its key keeps the articles so
+  // "Domaine A" and "Domaine de l'A" stay apart. allPlace: every word is a place or a
+  // generic word ("Château Margaux", "Château Saint-Georges", "Domaine de la Côte").
+  // kinds: the producer words that say what kind of house it is (Château, Bodegas…).
   const prodInfo = src.producers.map((producer) => {
-    const { all, core } = producerTokens(producer);
+    const { all, core, weak } = producerTokens(producer);
+    const key = weak ? tokens(producer).filter((t) => !PRODUCER_WORDS.has(t)).join(' ') || all.join(' ') : core.join(' ');
     return {
-      all, core, key: core.join(' '), compact: core.length > 1 ? core.join('') : '', prefixed: all.length > core.length,
-      allPlace: core.every((t) => places.has(t) || GENERIC.has(t)),
+      all, core, key, weak, compact: core.length > 1 && !weak ? core.join('') : '', prefixed: all.length > core.length,
+      allPlace: !weak && core.every((t) => places.has(t) || GENERIC.has(t) || NOT_PLACES.includes(t)),
+      kinds: all.filter((t) => HOUSE_KINDS.has(t)),
     };
   });
   const byKey = new Map(); // folded wine words → shared info
@@ -757,6 +783,48 @@ function expand(query, db) {
   return { sims, joins, producerish };
 }
 
+/**
+ * Query words and their expansions, with what the producer field says:
+ * evidence (positions of its distinctive words: not articles, producer, generic,
+ * label, grape or place words; "Tempier" in "Domaine Tempier", not "Bandol"),
+ * kinds (Château, Bodegas…) and exactFrom (where near-misses stop counting as
+ * producer words: the name field, when the producer field names something).
+ */
+function prepare(fields, db) {
+  const query = makeQuery(fields || {});
+  if (!query.ident) return null;
+  const x = expand(query, db);
+  const evidence = [];
+  for (let k = 0; k < query.nProd; k++) {
+    const t = query.q[k];
+    if (STOP.has(t) || PRODUCER_WORDS.has(t) || x.producerish.has(t) || GENERIC.has(t) || BOILERPLATE.has(t) || GRAPES.has(t)
+      || db.places.has(t) || PLACES.includes(t) || isYear(t) || isSizeOrAlc(t)) continue;
+    evidence.push(k);
+  }
+  const kinds = [];
+  for (let k = 0; k < (query.nProd || query.ident); k++) {
+    const t = query.q[k];
+    if (HOUSE_KINDS.has(t)) kinds.push(t);
+    else if (x.producerish.has(t)) for (const w of x.sims.get(t).keys()) if (HOUSE_KINDS.has(w)) kinds.push(w);
+  }
+  query.evidence = evidence;
+  query.kinds = kinds;
+  query.exactFrom = evidence.length ? query.nProd : Infinity;
+  query.prodWords = new Set(query.q.slice(0, query.nProd));
+  return { query, x };
+}
+
+/**
+ * Whether a path's used query words explain the producer field: at least one of
+ * its distinctive words ("Domaine Tempier" is not Domaine de l'A), all of them
+ * for a producer that is only short words.
+ */
+function explainsProducer(used, query, weak) {
+  const ev = query.evidence;
+  if (!ev.length) return true;
+  return weak ? ev.every((k) => used[k]) : ev.some((k) => used[k]);
+}
+
 function simOf(x, qt, et) {
   if (qt === et) return 1;
   const m = x.sims.get(qt);
@@ -767,9 +835,10 @@ function simOf(x, qt, et) {
  * Match entry words against unused query words (positions < limit), marking
  * those used. Returns the idf-weighted coverage 0..1 (mult: per-word weight;
  * 0 = optional) and how many optional words were missing. Words in `skip` are
- * left out (already accounted for).
+ * left out (already accounted for). Query words at positions ≥ exactFrom count
+ * only when they are the same word (not a near-miss).
  */
-function cover(toks, mult, query, x, used, limit, idf, fuzzy, skip) {
+function cover(toks, mult, query, x, used, limit, idf, fuzzy, skip, exactFrom = Infinity) {
   let got = 0;
   let total = 0;
   let softMissing = 0;
@@ -786,6 +855,7 @@ function cover(toks, mult, query, x, used, limit, idf, fuzzy, skip) {
     for (let i = 0; i < limit; i++) {
       if (used[i]) continue;
       const s = simOf(x, query.q[i], et);
+      if (s < 1 && i >= exactFrom) continue; // near-misses only within the producer field
       if (s > best) { best = s; bi = i; if (s === 1) break; }
     }
     if (bi >= 0) {
@@ -800,13 +870,51 @@ function cover(toks, mult, query, x, used, limit, idf, fuzzy, skip) {
   return { cov: total ? got / total : 1, softMissing, missing };
 }
 
-/** Producer coverage 0..1 for entry i, honouring place-name producers ("Château Margaux"). */
+const KIND_SAME = { tenute: 'tenuta', cantine: 'cantina', vineyard: 'vineyards', cellar: 'cellars', wine: 'wines', bodega: 'bodegas' };
+const sameKind = (a, b) => (KIND_SAME[a] || a) === (KIND_SAME[b] || b);
+/** The query says one kind of house (Weingut) and the producer is another (Bodegas). */
+const kindConflict = (p, query) => query.kinds.length > 0 && p.kinds.length > 0
+  && !p.kinds.some((k) => query.kinds.some((q) => sameKind(k, q)));
+
+/**
+ * Producer coverage 0..1 for entry i, honouring place-name producers ("Château Margaux")
+ * and names that are only short words ("Domaine A"). Near-misses (OCR noise) count only
+ * in the producer field when it names something, and not when the query says another
+ * kind of house.
+ */
 function producerScore(i, query, x, db, used, fuzzy) {
   const p = db.P[i];
   const lim = query.ident;
+  const exactFrom = query.exactFrom;
+  const near = (k, t) => {
+    const s = simOf(x, query.q[k], t);
+    return s >= 1 || (s > 0 && k < exactFrom && !kindConflict(p, query));
+  };
+  if (p.weak) {
+    // "Domaine A", "Vineyard 29", "Dei": the whole name, exactly, in the producer field
+    // (anywhere when there is none), with one of its producer words if it has any.
+    if (!p.core.length) return 0;
+    const end = query.nProd || lim;
+    const pos = [];
+    for (let k = 0; k < end; k++) if (!used[k] && (!STOP.has(query.q[k]) || p.all.includes(query.q[k]))) pos.push(k);
+    let at = -1;
+    for (let s = 0; s + p.core.length <= pos.length && at < 0; s++) {
+      if (p.core.every((t, k) => query.q[pos[s + k]] === t)) at = s;
+    }
+    if (at < 0) return 0;
+    const pw = p.all.filter((t) => PRODUCER_WORDS.has(t));
+    let pk = -1;
+    if (pw.length) {
+      for (let k = 0; k < end && pk < 0; k++) if (!used[k] && pw.some((t) => simOf(x, query.q[k], t) > 0)) pk = k;
+      if (pk < 0) return 0;
+      used[pk] = 1;
+    }
+    for (let k = 0; k < p.core.length; k++) used[pos[at + k]] = 1;
+    return 1;
+  }
   if (p.compact) {
     for (let k = 0; k < lim; k++) {
-      if (!used[k] && simOf(x, query.q[k], p.compact) > 0) { used[k] = 1; return 1; }
+      if (!used[k] && near(k, p.compact)) { used[k] = 1; return 1; }
     }
     for (const j of x.joins) {
       if (j.t === p.compact && !used[j.at] && !used[j.at + 1]) { used[j.at] = 1; used[j.at + 1] = 1; return 1; }
@@ -818,21 +926,22 @@ function producerScore(i, query, x, db, used, fuzzy) {
     if (!p.prefixed) {
       // Unprefixed ("Petaluma", "Rutherford Hill"): the producer field must be just that name.
       const pc = query.prodCore;
-      if (pc.length !== p.core.length || !pc.every((t, k) => simOf(x, t, p.core[k]) > 0)) return 0;
+      if (pc.length !== p.core.length || !pc.every((t, k) => simOf(x, t, p.core[k]) >= 1 || (simOf(x, t, p.core[k]) > 0 && !kindConflict(p, query)))) return 0;
     }
     const need = p.prefixed ? p.all : p.core;
     const pos = query.content; // identity word positions without articles
     for (let s = 0; s + need.length <= pos.length; s++) {
       let ok = true;
-      for (let k = 0; k < need.length && ok; k++) ok = !used[pos[s + k]] && simOf(x, query.q[pos[s + k]], need[k]) > 0;
+      for (let k = 0; k < need.length && ok; k++) ok = !used[pos[s + k]] && near(pos[s + k], need[k]);
       if (ok) { for (let k = 0; k < need.length; k++) used[pos[s + k]] = 1; return 1; }
     }
     return 0;
   }
   const trial = used.slice();
   const fz = [];
-  const { cov, missing } = cover(p.core, null, query, x, trial, lim, db.idf, fz);
+  const { cov, missing } = cover(p.core, null, query, x, trial, lim, db.idf, fz, null, exactFrom);
   if (cov <= 0) return 0;
+  if (fz.length && kindConflict(p, query)) return 0;
   let score = cov;
   if (missing) {
     // A partial producer counts only through words that are neither places nor generic.
@@ -844,8 +953,9 @@ function producerScore(i, query, x, db, used, fuzzy) {
       // Only through rare, real name words: not places, generic or short words ("Roy"), nor
       // words many producers share ("Saint", "Fleur").
       if (db.places.has(t) || GENERIC.has(t) || NOT_PLACES.includes(t) || t.length < 4 || (db.postings.get(t)?.length || 0) > 6) continue;
+      // (exact words only: a near-miss of part of a name is too little)
       let s = 0;
-      for (let k = 0; k < lim; k++) if (trial[k] && !used[k]) s = Math.max(s, simOf(x, query.q[k], t));
+      for (let k = 0; k < lim; k++) if (trial[k] && !used[k] && query.q[k] === t) s = 1;
       w += wt * s;
     }
     score = Math.min(cov, tot ? w / tot : 0);
@@ -955,7 +1065,7 @@ function scoreEntry(i, query, x, db) {
         // Another producer named in the producer field: probably not this wine.
         let other = 0;
         for (let k = 0; k < query.nProd; k++) if (!used[k] && !STOP.has(query.q[k]) && !PRODUCER_WORDS.has(query.q[k])) other = 0.15;
-        paths.push({ base: 0.78 * r.cov - other, used, fuzzy, P: 0, why: 'distinctive wine name matched without the producer' });
+        paths.push({ base: 0.78 * r.cov - other, used, fuzzy, P: 0, viaWine: true, why: 'distinctive wine name matched without the producer' });
       }
     }
   }
@@ -968,14 +1078,15 @@ function scoreEntry(i, query, x, db) {
       paths.push({ base: r.cov - (namedLikeGrandVin(i, al, null, db) ? 0.05 : 0), used, fuzzy, P: paths.length ? paths[0].P : 0, why: 'alias matched' });
     }
   }
-  if (!paths.length) return null;
   let best = null;
   for (const pth of paths) {
+    if (!explainsProducer(pth.used, query, db.P[i].weak)) continue;
     const why = [];
     pth.value = pth.base - leftoverPenalty(i, query, x, db, pth.used, why);
     pth.notes = why;
     if (!best || (best.partial && !pth.partial) || (!!best.partial === !!pth.partial && pth.value > best.value)) best = pth;
   }
+  if (!best) return null;
   reasons.unshift(best.why);
   if (best.fuzzy.length) reasons.push(`read through OCR noise: ${best.fuzzy.join(', ')}`);
   reasons.push(...best.notes);
@@ -1000,11 +1111,15 @@ function scoreEntry(i, query, x, db) {
   if (db.nv[i] && Number.isInteger(vint) && vint > 1800) adj -= 0.02;
   // Unclipped, so that tie-breaks still count for wines that both match fully.
   const value = Math.max(0, best.base + adj);
-  return { score: best.partial ? 0 : value, rank: value, reasons, producerScore: best.P };
+  return { score: best.partial ? 0 : value, rank: value, reasons, producerScore: best.P, viaWine: !!best.viaWine };
 }
 
-/** Candidate entry ids: every entry sharing an exact or fuzzy identity word with the query. */
-function candidates(x, db) {
+/**
+ * Candidate entry ids: every entry sharing an exact or fuzzy identity word with the query.
+ * A near-miss of a name-field word doesn't bring in producers when the producer
+ * field names something ("Cascina Francia" doesn't bring in Franzia).
+ */
+function candidates(query, x, db) {
   const seen = new Set();
   const wp = db.winePostings();
   const addAll = (t) => {
@@ -1013,7 +1128,13 @@ function candidates(x, db) {
     const q = wp.get(t);
     if (q) for (const i of q) seen.add(i);
   };
-  for (const m of x.sims.values()) for (const t of m.keys()) addAll(t);
+  const strict = query.evidence.length > 0;
+  for (const [qt, m] of x.sims) {
+    const nameOnly = strict && !query.prodWords.has(qt);
+    for (const [t, sim] of m) {
+      if (sim < 1 && nameOnly) { const q = wp.get(t); if (q) for (const i of q) seen.add(i); } else addAll(t);
+    }
+  }
   for (const j of x.joins) addAll(j.t);
   return seen;
 }
@@ -1034,14 +1155,20 @@ const round = (v) => Math.round(v * 1000) / 1000;
  */
 export function matchWine(fields, db) {
   if (!fields || !db || !db.n) return null;
-  const query = makeQuery(fields);
-  if (!query.ident) return null;
-  const x = expand(query, db);
-  const cands = candidates(x, db);
-  const scored = [];
+  const prep = prepare(fields, db);
+  if (!prep) return null;
+  const { query, x } = prep;
+  const cands = candidates(query, x, db);
+  let scored = [];
   for (const i of cands) {
     const s = scoreEntry(i, query, x, db);
     if (s) scored.push({ i, ...s });
+  }
+  // A producer named in full beats another producer's wine found by its name alone
+  // ("Bruno Rocca" is the producer, not Montefili's cuvée "Bruno di Rocca").
+  if (scored.some((s) => s.viaWine)) {
+    const named = new Set(scored.filter((s) => s.producerScore >= PRODUCER_NAMED).map((s) => db.P[s.i].key));
+    if (named.size) scored = scored.filter((s) => !s.viaWine || named.has(db.P[s.i].key));
   }
   scored.sort((a, b) => b.score - a.score || db.tier[a.i] - db.tier[b.i]);
   const top = scored[0];
@@ -1070,7 +1197,8 @@ export function matchWine(fields, db) {
   if (key == null) {
     // Every wine of the producer may have been ruled out (type, name): check the producer alone.
     for (const i of cands) {
-      if (producerScore(i, query, x, db, new Uint8Array(query.q.length), []) >= PRODUCER_NAMED) { key = db.P[i].key; best = 0; break; }
+      const used = new Uint8Array(query.q.length);
+      if (producerScore(i, query, x, db, used, []) >= PRODUCER_NAMED && explainsProducer(used, query, db.P[i].weak)) { key = db.P[i].key; best = 0; break; }
     }
   }
   if (key == null) return null;
@@ -1080,11 +1208,11 @@ export function matchWine(fields, db) {
 
 /** Every scored candidate for a query, best first (for tuning and debugging). */
 export function explainMatch(fields, db) {
-  const query = makeQuery(fields || {});
-  if (!db || !query.ident) return [];
-  const x = expand(query, db);
+  const prep = db ? prepare(fields, db) : null;
+  if (!prep) return [];
+  const { query, x } = prep;
   const out = [];
-  for (const i of candidates(x, db)) {
+  for (const i of candidates(query, x, db)) {
     const s = scoreEntry(i, query, x, db);
     if (s) out.push({ label: entryLabel(db.entry(i)), score: round(s.score), rank: round(s.rank), producerScore: round(s.producerScore), reasons: s.reasons });
   }
