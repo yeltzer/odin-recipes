@@ -98,8 +98,8 @@ describe('aging rules: the right rule for the wine', () => {
     [{ name: 'Dom Pérignon', appellation: 'Champagne', type: 'Sparkling' }, /Prestige/],
     [{ producer: 'Charles Krug', varietal: 'Cabernet Sauvignon', region: 'Napa Valley', type: 'Red' }, /Napa/],
     [{ producer: 'Charles Krug', varietal: 'Cabernet Sauvignon', region: 'Napa Valley' }, /Napa/], // no type
-    [{ appellation: 'Champagne', type: 'Sparkling' }, /Champagne-method/],
-    [{ name: 'Blanc de Noirs', varietal: 'Pinot Noir', appellation: 'Champagne' }, /Champagne-method/], // no type
+    [{ appellation: 'Champagne', type: 'Sparkling' }, /Traditional-method/],
+    [{ name: 'Blanc de Noirs', varietal: 'Pinot Noir', appellation: 'Champagne' }, /Traditional-method/], // no type
     [{ name: 'Prosecco Superiore', type: 'Sparkling' }, /Fresh sparkling/],
     [{ name: 'Lambrusco', type: 'Red' }, /Fresh sparkling/],
     [{ name: 'Riesling Spätlese', region: 'Mosel', type: 'White' }, /Spätlese/],

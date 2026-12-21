@@ -82,7 +82,7 @@
             <li>label photos you attach, reduced to at most 640 pixels;</li>
             <li>your history of bottles opened, gifted, sold or spoiled, with dates, ratings and tasting notes;</li>
             <li>your storage map and a monthly record of your cellar’s value;</li>
-            <li>your settings, including your Anthropic API key if you add one.</li>
+            <li>your settings, including your Anthropic API key if you add one (unless you choose to keep it only until you close the tab), and whether you allowed label photos to be sent to Anthropic.</li>
           </ul>
           <p>The app also keeps its own files (code, styles, fonts and icons) in the browser’s cache so that it works offline, and, if you use on-device text recognition, the language data for it (see section 5).</p>
           <p>If you install the app on a phone, your device’s own backup (for example iCloud or Google backup) may include this storage, depending on your device settings. That backup is governed by your device provider’s terms, not by us.</p>
@@ -92,7 +92,7 @@
           <h2 id="claude">3. Label reading with Claude (optional)</h2>
           <p>Label reading with Claude is off until you add your own Anthropic API key in Settings → Label reading. Claude is made by <strong>Anthropic, PBC</strong>, a company in the United States.</p>
           <h3>When a photo is sent</h3>
-          <p>Only when you add a bottle by photo and Claude is used to read it: the label reader is set to “Claude”, or to “Auto” with an API key saved. The app asks for your permission before it sends the first photo, and you can choose to read labels on this device instead. Set the reader to “On-device” or “Off”, or remove your key, to stop sending photos.</p>
+          <p>Only when you add a bottle by photo and Claude is used to read it: the label reader is set to “Claude”, or to “Auto” with an API key saved. The app asks for your permission before it sends the first photo, and you can choose to read labels on this device instead. Set the reader to “On-device” or “Off”, choose “Stop sending photos to Anthropic”, or remove your key, to stop sending photos.</p>
           <h3>What is sent</h3>
           <ul>
             <li>The label photo, reduced to at most 1280 pixels and re-encoded as a JPEG. Re-encoding removes the photo’s metadata, such as location (GPS), camera details and the time it was taken. Anything visible in the picture itself is still sent, so frame the label.</li>
@@ -175,7 +175,7 @@
 
         <section aria-labelledby="security">
           <h2 id="security">13. Security</h2>
-          <p>Your data and API key are stored unencrypted in this browser’s storage, like other website data, and anyone who can use your device can see them. In the web version, other websites served from the same address (the same <code>github.io</code> origin) can technically read this storage too. Use an API key you create only for this app, set a monthly spending limit on it in the Anthropic Console, and revoke it if your device is lost.</p>
+          <p>Your data and API key are stored unencrypted in this browser’s storage, like other website data, and anyone who can use your device can see them. In the web version, other websites served from the same address (the same <code>github.io</code> origin) can technically read this storage too. To keep the key out of lasting storage, choose Settings → Label reading → Keep the key → “Only until I close this tab”. Use an API key you create only for this app, set a monthly spending limit on it in the Anthropic Console, and revoke it if your device is lost.</p>
         </section>
 
         <section aria-labelledby="changes">

@@ -167,7 +167,7 @@ test('dark theme renders dark (explicit setting and system preference)', async (
     const fg = await page.evaluate(() => getComputedStyle(document.body).color);
     assert.ok(luminance(bg) < 0.2, `dark bg ${bg}`);
     assert.ok(luminance(fg) > 0.6, `light text ${fg}`);
-    assert.equal(await page.locator('meta[name="theme-color"]').getAttribute('content'), '#141010');
+    assert.equal(await page.locator('meta[name="theme-color"]').getAttribute('content'), '#191e22');
     // Light override wins over a dark system preference
     await h.setSetting(page, '#s-theme', 'light');
     await page.emulateMedia({ colorScheme: 'dark' });

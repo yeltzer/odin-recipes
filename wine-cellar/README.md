@@ -22,9 +22,9 @@ The Claude request is unit-tested against a stand-in SDK. To also run it against
 
 ## Research: what existing apps do
 
-I looked at the main cellar apps as of late 2026 to decide what to build.
+I looked at the main cellar apps in October 2026 to decide what to build. Cellarbook is independent and is not affiliated with, endorsed by or connected to any of these apps or their owners; their names are trademarks of their respective owners and appear here only to describe the market. Prices change; the ones below were checked in October 2026 and are for orientation only.
 
-| App | Strengths | Pricing (approx.) |
+| App | Strengths | Pricing (approx., Oct 2026) |
 |---|---|---|
 | **CellarTracker** | The largest community database and tasting notes. Label-photo search. Drinking-window guidance, with reminders when a wine is in its window or needs drinking up. Sort by "end drink date" to find bottles left too long. Wine-list reports. | Free; optional subscription $40–$500/yr by cellar size |
 | **InVintory** | "VinLocate" 3D racks and fridges to find a bottle. Drink windows on every bottle, which users can adjust. Notification when a wine enters its prime. Charts of colours, vintages, prices and consumption. Import from CellarTracker, Vivino or spreadsheets. | Free tier; premium about $125–150/yr |
@@ -32,18 +32,20 @@ I looked at the main cellar apps as of late 2026 to decide what to build.
 | **VinoCell** | Graphical cellar map, location tracking, maturity and "apogée" (peak) tracking. Filters for bottles that are ready. Pairing tools, CSV/Excel import and export, device sync. | One-time purchase, about $10 |
 | **OENI** and newer apps (Corkwell, Cru, CellarLog…) | 3D cellars, AI label scanning, drinking-window alerts. | Mostly freemium |
 
-### Features Cellarbook copies, and how
+### Features in other apps, and how Cellarbook approaches them
+
+The ideas below are common across the category. Cellarbook's code, text, data and design are its own.
 
 | Seen in | Feature | In Cellarbook |
 |---|---|---|
 | Vivino, CellarTracker, newer AI apps | **Add by photographing the label** | **Add → Take photo.** Two readers. **Claude vision** (with your own API key) identifies producer, cuvée, vintage, grapes and region, and also suggests a producer- and vintage-specific drinking window and a typical value. **On-device OCR** (free, no key; reads English, French, Italian, Spanish, German and Portuguese labels) reads the text and matches vintage, grape, appellation, region, country and bottle size against built-in vocabularies. You always review the details before saving. |
 | All | **Inventory**: quantity, size, location / bin, price, value, score, notes | **Cellar** view: search, filter by type, readiness and location, six sort orders, +/− bottle buttons, and a "show finished" option. |
 | CellarTracker, InVintory | **Drinking windows**, estimated or set by you | Every wine gets an estimate from about 145 style rules (Barolo, classified Bordeaux, Mosel Spätlese, Vouvray, NV Champagne…), adjusted for price tier and large formats. Type your own window or accept Claude's to override it. The detail view draws the window on a timeline with *peak* and *now* markers. |
-| CellarTracker (drink-up reminders), InVintory (entering prime) | **When to drink** | **Dashboard → Drink plan.** Each wine's remaining bottles are spread across what's left of its window. For example, 12 bottles with three years left works out to about one a quarter. The result is grouped into **Past window**, **This quarter**, **Next quarter**, **Following 6 months** and **Later**, with "open one" buttons. |
+| CellarTracker (drink-up reminders), InVintory (entering prime) | **When to drink** | **Dashboard → Drink plan.** Each wine's remaining bottles are spread across what's left of its window. For example, 12 bottles with three years left works out to about one a quarter. The result is grouped into **Past window**, **This quarter**, **Next quarter**, **Within a year** and **Later**, with "open one" buttons. Windows are guidance, not a guarantee: storage and bottles vary. |
 | CellarTracker | **Readiness status** | Badges for *Hold*, *Nearly ready*, *Ready*, *At peak*, *Drink soon* and *Past window*. Each has an icon and a label, so the status isn't shown by colour alone. |
 | All | **Take bottles out**, with tasting notes | **Open** on any bottle logs *drank, gifted, sold* or *spoiled*, with date, 1–5 stars, occasion and notes. An Undo toast appears, and every history entry can be returned to the cellar. |
 | InVintory | **Analytics** | KPI tiles (bottles, estimated value, ready-to-drink share, opened this year with average rating). A *cellar mix* chart by type. A *when windows close* chart by year. *Bottles opened* over the last 12 months. Every chart has a table view. |
-| VinoCell | **Food pairing** | **What to open tonight.** Pick a dish (steak, fish, pasta, spicy, cheese…) and it suggests ready bottles that match, the most urgent first. |
+| VinoCell | **Food pairing** | **Pick a bottle for tonight.** Pick a dish (steak, fish, pasta, spicy, cheese…) and it suggests ready bottles that match, the most urgent first. Pairings are general guidance. |
 | InVintory (VinLocate), VinoCell | **Cellar map**: where each bottle is | **Cellar → Map.** Draw your racks, fridges, shelves and boxes as grids. New bottles are placed automatically (next to bottles of the same wine, or in a unit named like their location), opening one frees its slot, and Undo puts it back. **Find in map** on any wine highlights its bottles. "Create units from my locations" turns the locations you've typed into units in one step. Every slot is a labelled button, with arrow-key navigation. |
 | CellarTracker, InVintory | **Reminders** | **Drink plan → Add to calendar** downloads an `.ics` file of the plan for your phone's calendar: one reminder a quarter listing what to open, or one per bottle (Settings → Display). Apple Calendar and Outlook update reminders you imported before; Google Calendar's import adds them again. |
 | InVintory | **Value over time** | **Dashboard → Value over time.** Your cellar's value and what you paid, by month, for the last 24 months. Earlier months are estimated from purchase dates and your history; from now on a snapshot is recorded each month. Has a table view. |
@@ -54,7 +56,11 @@ Not included yet: shared or multi-user cellars, a 3D rack view (the map is a fla
 
 ## Label reading with Claude
 
-Under **Settings → Label reading**, paste an Anthropic API key. Signing in at console.anthropic.com is the usual way to create one. The key is stored only in this browser and is sent only to `api.anthropic.com` when you scan a label.
+Under **Settings → Label reading**, paste an Anthropic API key. Signing in at console.anthropic.com is the usual way to create one. The key is stored in this browser on this device (or, with **Keep the key → Only until I close this tab**, in the tab's session storage, never in the database) and is sent only to `api.anthropic.com` when you scan a label or look up a window.
+
+**Saving a key is not consent to send photos.** The first time a photo would go to Anthropic (reader "Claude", or "Auto" with a key), the app explains what is sent, to whom, and what it costs, and offers **Send to Anthropic** (remembered), **Read on this device instead** (this photo only) or **Cancel** (nothing is read; the photo stays attached). **Stop sending photos to Anthropic** in Settings withdraws the choice, and **Remove key** deletes the key and the choice. Web lookups don't use this prompt: pressing **Look up published window**, or turning on look-up-after-scanning, is the consent for those (see below).
+
+Claude's value is a typical US retail price in US dollars. It fills the value field only when the currency setting is US dollars (`$`, `US$` or `USD`). With any other currency the field is left empty and the figure is shown next to it, labelled as US dollars, so a dollar amount is never displayed under another currency's symbol. Values are estimates, not appraisals.
 
 Each scan is one request to `claude-opus-5-5` (you can change the model in Settings). It uses the official `@anthropic-ai/sdk` 1.23.0, vendored in `vendor/` (see [Third-party code and licences](#third-party-code-and-licences)), with:
 

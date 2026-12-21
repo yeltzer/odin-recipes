@@ -50,6 +50,13 @@ function claudeMocks(calls, { status = 200, label = LABEL } = {}) {
   };
 }
 
+// The first photo sent to Anthropic needs the user's go-ahead (see consent.e2e.cjs).
+async function sendToAnthropic(page) {
+  const dlg = page.locator('#dlg-consent');
+  await dlg.waitFor({ state: 'visible' });
+  await dlg.getByRole('button', { name: 'Send to Anthropic' }).click();
+}
+
 test('add by photo with reader off attaches the photo', async () => {
   await h.withApp(async ({ page, external }) => {
     await h.openApp(page);
@@ -88,6 +95,7 @@ test('Claude reader (mocked API) prefills the form from the label', async (t) =>
     await h.nav(page, 'add');
     assert.match(await page.locator('#reader-hint').innerText(), /Claude will read the label/);
     await page.locator('#photo-library').setInputFiles(png);
+    await sendToAnthropic(page);
     const notice = page.locator('#add-form-host p.notice');
     await notice.waitFor({ timeout: 30000 });
     assert.match(await notice.innerText(), /Label read/);
@@ -140,6 +148,7 @@ test('Claude reader: low confidence and API errors fall back to the form', async
     await h.setSetting(page, '#s-key', 'sk-ant-e2e-dummy-key');
     await h.nav(page, 'add');
     await page.locator('#photo-library').setInputFiles(png);
+    await sendToAnthropic(page);
     const notice = page.locator('#add-form-host p.notice');
     await notice.waitFor({ timeout: 30000 });
     assert.match(await notice.innerText(), /Low confidence/);
@@ -164,6 +173,7 @@ test('Claude reader: low confidence and API errors fall back to the form', async
     await h.setSetting(page, '#s-key', 'sk-ant-bad');
     await h.nav(page, 'add');
     await page.locator('#photo-library').setInputFiles(png);
+    await sendToAnthropic(page);
     const notice = page.locator('#add-form-host p.notice');
     await notice.waitFor({ timeout: 30000 });
     assert.match(await notice.innerText(), /Couldn’t read the label|Used on-device reading instead/);

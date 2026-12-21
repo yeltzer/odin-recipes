@@ -147,7 +147,7 @@
 .rke-field { display: grid; gap: 0.2rem; font-size: 0.78rem; font-weight: 600; color: var(--text-2); }
 .rke-field input, .rke-field select {
   padding: 0.45rem 0.6rem; border-radius: 10px; border: 1px solid var(--line); background: var(--surface); color: var(--text);
-  min-height: 40px; font-weight: 400; font-size: 0.95rem;
+  min-height: 44px; font-weight: 400; font-size: 0.95rem;
 }
 .rke-field input[type='number'] { width: 5.2rem; }
 .rke-name { flex: 1 1 12rem; }

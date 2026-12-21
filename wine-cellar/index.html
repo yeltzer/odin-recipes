@@ -47,7 +47,7 @@
           <div class="panel-head">
             <div>
               <h2 id="plan-title">Drink plan</h2>
-              <p class="muted small">Each wine's bottles are spread over what's left of its drinking window, so none fades before you open it.</p>
+              <p class="muted small">Each wine's bottles are spread over what's left of its drinking window, to help you open them while they're at their best. Windows are guidance, not a guarantee.</p>
             </div>
             <button class="btn btn-sm" type="button" id="btn-ics" title="Download reminders for your phone's calendar" hidden>
               <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 2v2H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6a2 2 0 0 0-2-2h-2V2h-2v2H9V2zm-2 8h14v10H5z"/></svg>
@@ -60,7 +60,7 @@
 
         <div class="grid-2">
           <section class="panel" aria-labelledby="pick-title">
-            <div class="panel-head"><h2 id="pick-title">What to open tonight</h2></div>
+            <div class="panel-head"><div><h2 id="pick-title">Pick a bottle for tonight</h2><p class="muted small">Ideas by style and readiness. Pairings are guidance, not a guarantee.</p></div></div>
             <div class="chips" id="food-chips" role="group" aria-label="What are you eating?"></div>
             <ol class="picks" id="picks"></ol>
           </section>
@@ -88,7 +88,7 @@
           <div class="panel-head">
             <div>
               <h2 id="value-title">Value over time</h2>
-              <p class="muted small" id="value-sub">Last 24 months. Months before Cellarbook started recording are estimated from purchase dates and your history, at today's prices.</p>
+              <p class="muted small" id="value-sub">Last 24 months. Months before Cellarbook started recording are estimated from purchase dates and your history, at today's prices. Values are estimates, not an appraisal.</p>
             </div>
             <button class="btn-text" type="button" data-toggle-table="value" aria-expanded="false" aria-controls="table-value">Show table</button>
           </div>
@@ -174,14 +174,10 @@
             <p>Photograph the front label</p>
           </div>
           <div class="capture-actions">
-            <label class="btn btn-primary btn-lg">
-              <input type="file" accept="image/*" capture="environment" id="photo-camera" hidden />
-              Take photo
-            </label>
-            <label class="btn btn-lg">
-              <input type="file" accept="image/*" id="photo-library" hidden />
-              Choose photo
-            </label>
+            <button class="btn btn-primary btn-lg" type="button" data-pick="photo-camera">Take photo</button>
+            <button class="btn btn-lg" type="button" data-pick="photo-library">Choose photo</button>
+            <input type="file" accept="image/*" capture="environment" id="photo-camera" hidden tabindex="-1" aria-hidden="true" />
+            <input type="file" accept="image/*" id="photo-library" hidden tabindex="-1" aria-hidden="true" />
             <button class="btn btn-lg btn-ghost" id="manual-entry" type="button">Type it in</button>
           </div>
           <p class="muted small" id="reader-hint"></p>
@@ -213,16 +209,30 @@
           <div class="form-grid">
             <label>Reader
               <select id="s-reader">
-                <option value="auto">Auto: Claude if a key is set, otherwise on-device</option>
+                <option value="auto">Auto: Claude if a key is set (asks before the first photo), otherwise on-device</option>
                 <option value="claude">Claude (most accurate)</option>
                 <option value="ocr">On-device text recognition (free)</option>
                 <option value="off">Off: just attach the photo</option>
               </select>
             </label>
             <label>Anthropic API key
-              <input id="s-key" type="password" autocomplete="off" placeholder="sk-ant-…" />
-              <small class="muted">Kept only on this device. Sent only to api.anthropic.com when you scan a label or look up a drinking window. Each scan costs about one cent.</small>
+              <input id="s-key" type="password" autocomplete="off" placeholder="sk-ant-…" aria-describedby="s-key-note" />
+              <small class="muted" id="s-key-note">Stored in this browser on this device, and sent only to api.anthropic.com when you scan with Claude or look up a drinking window. Scans are billed to your Anthropic account (usually a few cents each). Use a key made just for this app, with a spending limit.</small>
             </label>
+            <label>Keep the key
+              <select id="s-key-storage" aria-describedby="s-key-storage-note">
+                <option value="device">On this device</option>
+                <option value="session">Only until I close this tab</option>
+              </select>
+              <small class="muted" id="s-key-storage-note">“Only until I close this tab” keeps the key in memory for this tab, so you enter it again next time. Other pages on the same web address can read what this app stores.</small>
+            </label>
+            <div class="span-2 consent-status" id="claude-consent-status">
+              <p class="small" id="claude-consent-text"></p>
+              <div class="btn-row">
+                <button class="btn btn-sm" type="button" id="claude-consent-revoke" hidden>Stop sending photos to Anthropic</button>
+                <button class="btn btn-sm btn-ghost" type="button" id="s-key-remove" hidden>Remove key</button>
+              </div>
+            </div>
             <label>Claude model
               <input id="s-model" type="text" placeholder="claude-opus-5-5" />
             </label>
@@ -252,19 +262,42 @@
 
         <section class="panel">
           <h2>Your data</h2>
-          <p class="muted small">Everything is stored in this browser. Export a backup regularly. CSV import accepts files exported from CellarTracker, Vivino, InVintory or a spreadsheet. Imported files are checked field by field, and restoring a backup replaces your cellar in one step: if anything goes wrong, your current data is left as it was.</p>
+          <p class="muted small">Everything is stored in this browser. Export a backup regularly. CSV import accepts files exported from other cellar apps (for example CellarTracker, Vivino or InVintory) or a spreadsheet. Imported files are checked field by field, and restoring a backup replaces your cellar in one step: if anything goes wrong, your current data is left as it was.</p>
           <div class="btn-row">
             <button class="btn" id="export-csv" type="button">Export CSV</button>
             <button class="btn" id="export-history-csv" type="button">Export history CSV</button>
-            <label class="btn">Import CSV<input type="file" accept=".csv,.tsv,.txt,text/csv" id="import-csv" hidden /></label>
+            <button class="btn" type="button" data-pick="import-csv">Import CSV</button>
             <button class="btn" id="export-json" type="button">Full backup (JSON)</button>
-            <label class="btn">Restore backup<input type="file" accept=".json,application/json" id="import-json" hidden /></label>
+            <button class="btn" type="button" data-pick="import-json">Restore backup</button>
+            <input type="file" accept=".csv,.tsv,.txt,text/csv" id="import-csv" hidden tabindex="-1" aria-hidden="true" />
+            <input type="file" accept=".json,application/json" id="import-json" hidden tabindex="-1" aria-hidden="true" />
           </div>
           <p class="muted small" id="storage-usage" hidden></p>
           <div class="btn-row">
             <button class="btn btn-ghost" id="load-sample" type="button">Load sample cellar</button>
-            <button class="btn btn-danger" id="clear-all" type="button">Erase all data</button>
+            <button class="btn btn-danger" id="clear-all" type="button">Erase all data on this device</button>
           </div>
+          <p class="muted small">Sample wines are for illustration only: names belong to their owners, and the values, scores and notes are invented.</p>
+        </section>
+
+        <section class="panel about" aria-labelledby="about-title">
+          <h2 id="about-title">About</h2>
+          <p class="small">Drinking windows, values and food pairings are general estimates, from built-in rules, published sources or AI (Claude), and can be wrong. Storage, bottle variation and markets differ. They are not a professional, financial or insurance valuation: check important figures with a merchant or appraiser.</p>
+          <p class="small">Please enjoy wine responsibly and in moderation. Don’t drink and drive. Cellarbook is for adults of legal drinking age. If you’re pregnant, ask your doctor about alcohol.</p>
+          <ul class="link-list">
+            <li><a href="privacy.html">Privacy policy</a></li>
+            <li><a href="vendor/THIRD_PARTY_NOTICES.txt">Open-source licences</a></li>
+          </ul>
+          <details class="licences">
+            <summary>Open-source components</summary>
+            <ul class="small">
+              <li><a href="vendor/tesseract.js-5.1.1/LICENSE.txt">tesseract.js 5.1.1</a> and <a href="vendor/tesseract.js-core-5.1.1/LICENSE.txt">tesseract.js-core 5.1.1</a> (on-device text recognition): Apache License 2.0. The engine includes Tesseract (Apache 2.0), Leptonica, libjpeg, libpng, libtiff, zlib, giflib, libwebp and openlibm under their own licences.</li>
+              <li><a href="vendor/anthropic-sdk-1.23.0/LICENSE">Anthropic TypeScript SDK 1.23.0</a>: Apache License 2.0, with components under MIT, BSD and Unlicense terms.</li>
+              <li><a href="fonts/OFL.txt">Archivo typeface</a>: SIL Open Font License 1.1.</li>
+              <li><a href="vendor/tessdata_best-LICENSE.txt">Tesseract language data</a> (downloaded on first use): Apache License 2.0.</li>
+            </ul>
+          </details>
+          <p class="muted small">Claude is a trademark of Anthropic, PBC. CellarTracker, Vivino and InVintory are trademarks of their respective owners. Cellarbook is not affiliated with or endorsed by any of them.</p>
         </section>
       </section>
     </main>
@@ -301,6 +334,28 @@
         <div class="btn-row end">
           <button class="btn btn-ghost" type="button" id="drink-cancel">Cancel</button>
           <button class="btn btn-primary" type="submit" value="ok">Log it</button>
+        </div>
+      </form>
+    </dialog>
+
+    <!-- Permission to send label photos to Anthropic (asked before the first Claude scan) -->
+    <dialog id="dlg-consent" class="sheet sheet-sm" aria-labelledby="consent-title" aria-describedby="consent-body">
+      <form method="dialog" class="sheet-body">
+        <h2 id="consent-title">Read this label with Claude?</h2>
+        <div id="consent-body">
+          <p>To identify the wine, Cellarbook will send this photo to <strong>Anthropic</strong> (the maker of Claude) in the United States, using <strong>your</strong> Anthropic API key. The photo is reduced in size and its location data is removed first.</p>
+          <ul class="small consent-list">
+            <li>Anthropic handles it under your Anthropic account and its terms, and deletes it within 30 days (longer only if flagged for misuse).</li>
+            <li>Claude’s suggestions (grape, drinking window, typical price) are AI estimates and can be wrong. Check them before saving.</li>
+            <li>Each scan is billed to your Anthropic account (usually a few cents).</li>
+            <li id="consent-lookup" hidden>You’ve also turned on looking up published windows after a scan, so the wine’s details (not the photo) will then be sent for a web search, as set in Settings.</li>
+          </ul>
+          <p class="small">If you choose Send, Cellarbook won’t ask again. You can stop sending photos, or remove your key, at any time in Settings. <a href="privacy.html" target="_blank" rel="noopener">Privacy policy</a></p>
+        </div>
+        <div class="btn-row end consent-actions">
+          <button class="btn btn-ghost" type="submit" value="cancel">Cancel</button>
+          <button class="btn" type="submit" value="device">Read on this device instead</button>
+          <button class="btn btn-primary" type="submit" value="send">Send to Anthropic</button>
         </div>
       </form>
     </dialog>

@@ -139,7 +139,7 @@ button, input, select, textarea { font: inherit; font-stretch: 100%; color: inhe
 :focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 /* Headings get programmatic focus on navigation; don't draw a ring around them. */
 [tabindex='-1']:focus { outline: none; }
-.skip-link { position: absolute; left: 0.5rem; top: -3rem; z-index: 100; background: var(--accent); color: var(--accent-ink); padding: 0.6rem 1rem; border-radius: var(--radius-sm); font-weight: 600; }
+.skip-link { position: absolute; left: 0.5rem; top: -3rem; z-index: 100; background: var(--accent); color: var(--accent-ink); padding: 0.6rem 1rem; border-radius: var(--radius-sm); font-weight: 600; max-width: calc(100% - 1rem); overflow-wrap: anywhere; }
 .skip-link:focus { top: 0.5rem; }
 .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; border: 0; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 .muted { color: var(--text-2); }
@@ -225,14 +225,20 @@ main { max-width: 1080px; margin: 0 auto; padding: 2rem clamp(1rem, 4vw, 2.5rem)
 }
 
 /* ---------- Summary figures ---------- */
-.kpis { display: flex; flex-wrap: wrap; gap: 0.75rem 2.25rem; margin: -0.5rem 0 2rem; }
-.kpi { display: flex; flex-direction: column; min-width: 0; }
-.kpi-value { order: -1; font-family: var(--serif); font-stretch: var(--narrow); font-size: 1.75rem; font-weight: 700; line-height: 1.1; overflow-wrap: anywhere; }
-.kpi-label { font-size: 0.875rem; color: var(--text); font-weight: 500; }
-.kpi-sub { font-size: 0.8125rem; color: var(--text-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.kpis { margin: -0.5rem 0 2rem; }
+/* The summary is one sentence: the figures sit inline in the narrow display face. */
+.ledger { margin: 0; max-width: 60ch; font-size: 1.125rem; line-height: 1.55; color: var(--text-2); overflow-wrap: anywhere; }
+.ledger .kpi, .ledger .kpi-label, .ledger .kpi-sub { display: inline; }
+.kpi-value {
+  font-family: var(--serif); font-stretch: var(--narrow); font-size: 1.75rem; font-weight: 700; line-height: 1.1;
+  color: var(--text); font-variant-numeric: tabular-nums;
+}
+.kpi-label { color: var(--text-2); }
+.kpi-sub { color: var(--text-2); }
 .kpi-sub:empty { display: none; }
 @media (max-width: 760px) {
-  .kpis { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.9rem 1rem; margin-bottom: 1.75rem; }
+  .kpis { margin-bottom: 1.75rem; }
+  .ledger { font-size: 1rem; }
   .kpi-value { font-size: 1.5rem; }
 }
 
@@ -251,11 +257,14 @@ main { max-width: 1080px; margin: 0 auto; padding: 2rem clamp(1rem, 4vw, 2.5rem)
 .btn-danger { color: var(--critical-ink); }
 .btn-sm { min-height: 34px; padding: 0.3rem 0.8rem; font-size: 0.875rem; }
 .btn-lg { min-height: 48px; padding: 0.7rem 1.3rem; font-size: 1rem; }
-.btn-text { background: none; border: 0; padding: 0.25rem 0; color: var(--text); font-weight: 600; cursor: pointer; font-size: 0.875rem; text-decoration: underline; text-underline-offset: 0.2em; white-space: nowrap; }
+.btn-text { min-height: 44px; background: none; border: 0; padding: 0.25rem 0; color: var(--text); font-weight: 600; cursor: pointer; font-size: 0.875rem; text-decoration: underline; text-underline-offset: 0.2em; white-space: nowrap; }
 .btn-row { display: flex; flex-wrap: wrap; gap: 0.5rem; margin-top: 1rem; }
 .btn-row.end { justify-content: flex-end; }
+.btn-row > .btn, .rack-suggest { white-space: normal; text-align: center; }
 .icon-btn { background: none; border: 0; width: 40px; height: 40px; border-radius: 50%; cursor: pointer; font-size: 1.25rem; color: var(--text-2); flex: none; }
 .icon-btn:hover { background: var(--surface-2); color: var(--text); }
+/* At large text sizes buttons wrap rather than overflow. */
+.btn, .btn-sm, .btn-text { max-width: 100%; }
 @media (max-width: 760px) {
   .btn, .btn-sm { min-height: 44px; }
   .icon-btn { width: 44px; height: 44px; }
@@ -353,16 +362,13 @@ main { max-width: 1080px; margin: 0 auto; padding: 2rem clamp(1rem, 4vw, 2.5rem)
 .type-dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 0.45rem; vertical-align: 0; }
 
 @media (max-width: 640px) {
-  .plan-item, .wine-row {
-    display: grid; grid-template-columns: 44px minmax(0, 1fr) auto auto;
-    grid-template-areas: 'thumb main main main' 'thumb badge qty act';
-    gap: 0.5rem 0.75rem; align-items: center;
-  }
-  .plan-item > .thumb, .wine-row > .thumb { grid-area: thumb; align-self: start; }
-  .plan-item > .row-main, .wine-row > .row-main { grid-area: main; }
-  .plan-item > .badge, .wine-row > .badge { grid-area: badge; justify-self: start; }
-  .plan-item > .plan-qty, .wine-row > .qty { grid-area: qty; }
-  .plan-item > .btn, .wine-row > .btn { grid-area: act; }
+  /* Two lines: thumb + title, then badge, count and action. A wrapping flex row
+     rather than a fixed grid, so large text sizes wrap instead of overflowing. */
+  .plan-item, .wine-row { flex-wrap: wrap; gap: 0.5rem 0.75rem; }
+  .plan-item > .thumb, .wine-row > .thumb { align-self: start; }
+  .plan-item > .row-main, .wine-row > .row-main { flex: 1 1 calc(100% - 44px - 0.75rem); }
+  .plan-item > .badge, .wine-row > .badge { flex: 1 1 0; margin-left: calc(44px + 0.75rem); min-width: 3.5rem; max-width: calc(100% - 44px - 0.75rem); }
+  .plan-item > .btn, .wine-row > .btn { margin-left: auto; }
   .row-sub { white-space: normal; }
   .pick { align-items: flex-start; }
   .plan-item > .badge, .wine-row > .badge { white-space: normal; align-items: flex-start; line-height: 1.2; }
@@ -370,12 +376,11 @@ main { max-width: 1080px; margin: 0 auto; padding: 2rem clamp(1rem, 4vw, 2.5rem)
   .wine-list, .plan-items, .picks, .history-list { padding: 0 0.75rem; }
 }
 @media (max-width: 380px) {
-  .plan-item, .wine-row {
-    grid-template-columns: 44px minmax(0, 1fr) auto;
-    grid-template-areas: 'thumb main main' 'thumb badge badge' '. qty act';
-  }
-  .plan-item > .plan-qty, .wine-row > .qty { justify-self: end; }
+  .plan-item > .badge, .wine-row > .badge { flex-basis: calc(100% - 44px - 0.75rem); }
+  .plan-item > .plan-qty, .wine-row > .qty { margin-left: auto; }
+  .plan-item > .btn, .wine-row > .btn { margin-left: 0; }
 }
+
 
 /* ---------- Picks ---------- */
 .chips { display: flex; flex-wrap: wrap; gap: 0.4rem; margin-bottom: 0.75rem; }
@@ -388,6 +393,13 @@ main { max-width: 1080px; margin: 0 auto; padding: 2rem clamp(1rem, 4vw, 2.5rem)
 @media (max-width: 760px) { .chip { min-height: 44px; } }
 .picks { background: var(--surface); border-radius: var(--radius); padding: 0 1rem; }
 .pick .row-sub .badge { font-size: 0.8125rem; }
+.pick { flex-wrap: wrap; }
+.pick > .row-main { flex: 1 1 12rem; }
+.match { font-size: 0.8125rem; font-weight: 600; color: var(--text); }
+.where {
+  display: inline-block; padding: 0 0.4rem; margin-right: 0.15rem; border: 1px solid var(--line); border-radius: 4px;
+  font-size: 0.75rem; font-weight: 600; letter-spacing: 0.02em; color: var(--text); vertical-align: 0.05em;
+}
 
 /* ---------- Charts ---------- */
 .chart { display: block; overflow: visible; }
@@ -407,7 +419,8 @@ main { max-width: 1080px; margin: 0 auto; padding: 2rem clamp(1rem, 4vw, 2.5rem)
 }
 .empty-chart { color: var(--text-2); padding: 2rem 0; text-align: center; margin: 0; }
 .prop-bars { list-style: none; padding: 0; margin: 0; display: grid; gap: 0.7rem; }
-.prop-bars li { display: grid; grid-template-columns: 7rem minmax(0, 1fr) minmax(4.5rem, auto); align-items: center; gap: 0.75rem; }
+.prop-bars li { display: grid; grid-template-columns: minmax(0, 7rem) minmax(1.5rem, 1fr) auto; align-items: center; gap: 0.75rem; }
+.prop-label { overflow-wrap: anywhere; }
 .prop-label { font-size: 0.9375rem; font-weight: 500; display: flex; align-items: center; gap: 0.5rem; min-width: 0; }
 .swatch { width: 12px; height: 12px; border-radius: 50%; flex: none; }
 .prop-track { height: 10px; background: var(--surface-2); border-radius: 0 2px 2px 0; }
@@ -453,11 +466,11 @@ main { max-width: 1080px; margin: 0 auto; padding: 2rem clamp(1rem, 4vw, 2.5rem)
 .group-head h2 span { font-family: var(--sans); font-stretch: 100%; font-size: 0.8125rem; font-weight: 500; opacity: 0.85; }
 .group-head + .wine-row { border-top: 0; }
 .qty { display: flex; align-items: center; border: 1px solid var(--field-line); border-radius: var(--radius-sm); overflow: hidden; flex: none; }
-.qty-btn { width: 36px; height: 36px; border: 0; background: transparent; cursor: pointer; font-size: 1.125rem; }
+.qty-btn { width: 40px; height: 40px; border: 0; background: transparent; cursor: pointer; font-size: 1.125rem; }
 .qty-btn:hover { background: var(--surface-2); }
 .qty-btn:disabled { opacity: 0.35; cursor: not-allowed; }
 .qty-n { min-width: 2rem; text-align: center; font-weight: 700; font-variant-numeric: tabular-nums; }
-@media (max-width: 760px) { .qty-btn { width: 40px; height: 44px; } .qty-n { min-width: 1.75rem; } .wine-row > .btn-sm, .plan-item > .btn-sm { padding: 0.3rem 0.75rem; } }
+@media (max-width: 760px) { .qty-btn { width: 44px; height: 44px; } .qty-n { min-width: 1.75rem; } .wine-row > .btn-sm, .plan-item > .btn-sm { padding: 0.3rem 0.75rem; } }
 .empty { padding: 2rem 0.5rem; text-align: center; color: var(--text-2); }
 .empty p { margin: 0 auto 0.75rem; max-width: 46ch; }
 .empty .btn-row { justify-content: center; }
@@ -635,6 +648,7 @@ body:has(dialog[open]) { overflow: hidden; }
 .h-body { flex: 1; min-width: 0; }
 .h-notes { margin: 0.35rem 0 0; font-size: 0.9375rem; max-width: 68ch; }
 .linkish { background: none; border: 0; padding: 0; cursor: pointer; text-align: left; }
+.row-title.linkish { display: block; min-height: 44px; width: 100%; color: inherit; font: inherit; font-weight: 650; }
 .linkish:hover { text-decoration: underline; text-underline-offset: 0.2em; }
 
 /* ---------- Toast ---------- */
@@ -646,6 +660,12 @@ body:has(dialog[open]) { overflow: hidden; }
 .toast.show { opacity: 1; transform: translate(-50%, 0); pointer-events: auto; }
 .toast.error { background: #b42a2c; color: #fff; }
 .toast .btn-text { color: inherit; }
+.toast > span { min-width: 0; overflow-wrap: anywhere; }
+.toast-close {
+  flex: none; width: 44px; height: 44px; margin: -0.5rem -0.6rem -0.5rem -0.5rem; border: 0; border-radius: 50%;
+  background: none; color: inherit; font-size: 1.375rem; line-height: 1; cursor: pointer;
+}
+.toast-close:hover { background: color-mix(in srgb, currentColor 12%, transparent); }
 @media (min-width: 761px) { .toast { bottom: 1.5rem; } body { padding-bottom: 0; } }
 
 @media (prefers-reduced-motion: reduce) {
@@ -658,3 +678,45 @@ body:has(dialog[open]) { overflow: hidden; }
   .plan-tile[aria-selected='true'] .plan-count { border-width: 3px; }
   .chart .bar { fill: CanvasText; }
 }
+
+/* ---------- Settings: consent, about ---------- */
+.consent-status { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem 1rem; }
+.consent-status p { margin: 0; flex: 1 1 16rem; }
+.value-note { display: block; }
+.disclaimer { margin-top: 0.75rem; }
+.about p { max-width: 68ch; }
+.link-list { list-style: none; padding: 0; margin: 0.75rem 0; display: flex; flex-wrap: wrap; gap: 0 1.5rem; }
+.link-list a { display: inline-flex; align-items: center; min-height: 44px; color: var(--text); font-weight: 600; }
+.licences summary { display: flex; align-items: center; min-height: 44px; cursor: pointer; font-weight: 600; }
+.licences ul { padding-left: 1.1rem; margin: 0.25rem 0 0; }
+.licences li { margin: 0.4rem 0; max-width: 68ch; overflow-wrap: anywhere; }
+.licences a { color: var(--text); }
+dialog .consent-list { padding-left: 1.1rem; }
+dialog .consent-list li { margin: 0.35rem 0; }
+
+/* iOS: follow the system text size (Dynamic Type) in Safari and home-screen apps. */
+@supports (font: -apple-system-body) and (-webkit-touch-callout: none) {
+  html { font: -apple-system-body; }
+}
+
+/* ---------- Very large text (iOS Larger Text, browser zoom) ----------
+   Let long words and fixed-width pieces wrap instead of widening the page. */
+h1, h2 { overflow-wrap: break-word; }
+.view-head { flex-wrap: wrap; }
+.view-head > div { flex: 1 1 10rem; }
+.row-sub, .h-notes, .check, label { overflow-wrap: anywhere; }
+.check { min-width: 0; }
+.h-date { max-width: 25%; overflow-wrap: anywhere; }
+.layout-toggle { max-width: 100%; }
+.layout-toggle .btn, .wine-form .btn-sm { white-space: normal; }
+@media (max-width: 760px) {
+  /* Tab labels stop growing at a size that still fits five across, as iOS tab bars do. */
+  .tabs a { font-size: min(0.75rem, 13px); overflow-wrap: anywhere; }
+  .tabs a span { min-width: 0; max-width: 100%; }
+}
+.layout-toggle { flex-wrap: wrap; }
+@media (max-width: 760px) {
+  /* Five tiles share the width: the figures stop growing before they overflow it. */
+  .plan-count { font-size: min(2rem, 44px); padding-inline: min(0.5rem, 8px); }
+}
+@media (max-width: 760px) { .prop-value { white-space: normal; } }
