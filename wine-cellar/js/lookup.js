@@ -10,11 +10,11 @@
 //
 // Pure helpers (no DOM), so the whole module runs under Node with an injected
 // client or SDK; see tests/lookup.test.mjs.
-import { LabelError, friendlyClaudeError } from './label.js';
+import { LabelError, friendlyClaudeError, CLAUDE_SDK_URL } from './label.js';
 import { parseVintage } from './windows.js';
 
 // Same SDK build that label.js loads, so the browser caches one copy.
-const SDK_URL = 'https://esm.sh/@anthropic-ai/sdk@1.23.0';
+const SDK_URL = CLAUDE_SDK_URL;
 
 export const LOOKUP_MODEL = 'claude-opus-5-5';
 export const LOOKUP_TIMEOUT_MS = 120_000;
@@ -438,7 +438,7 @@ export function interpretLookup(responses, wine, today = new Date()) {
  *   timeoutMs  whole lookup, all requests (default 120 s)
  *   onProgress ({ requests, searches }) after each API response
  *   client     an Anthropic client (tests); or
- *   sdk        { Anthropic } to construct one instead of loading it from esm.sh,
+ *   sdk        { Anthropic } to construct one instead of loading the vendored copy,
  *   fetch      custom fetch passed to that client (tests)
  * @returns {Promise<{drinkFrom:number|null, drinkBy:number|null, summary:string,
  *   confidence:'high'|'medium'|'low', sources:{title,url,publisher,window?}[],

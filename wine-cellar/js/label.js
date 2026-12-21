@@ -4,13 +4,24 @@
 // Everything below "Pure helpers" runs under Node (no DOM) so it can be unit-tested.
 import { WINE_TYPES } from './windows.js';
 
-const TESSERACT_URL = 'https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js';
+// Third-party code is vendored in ../vendor/ (pinned versions, licences alongside; see
+// vendor/THIRD_PARTY_NOTICES.txt), so nothing executable is fetched from a CDN at run time.
+// Absolute URLs: the OCR worker resolves them from its own location, not the page's.
+const vendor = (path) => new URL(`../vendor/${path}`, import.meta.url).href;
+const TESSERACT_URL = vendor('tesseract.js-5.1.1/tesseract.min.js');
+const TESSERACT_WORKER_URL = vendor('tesseract.js-5.1.1/worker.min.js');
+// A folder: tesseract.js picks tesseract-core-(simd-)lstm.wasm.js from it to suit the device.
+const TESSERACT_CORE_URL = vendor('tesseract.js-core-5.1.1');
 // Wine labels are mostly French, Italian, Spanish, German, Portuguese or English.
 // Loading all six reads accents (é, à, ü, ñ, ã) far better than English alone.
-// Each language is ~2–4 MB; Tesseract caches the data in IndexedDB, so it downloads once.
+// Each language is ~2–4 MB. The language data (not code) still comes from jsDelivr
+// (tesseract.js's default langPath); Tesseract caches it in IndexedDB, so it downloads once.
 export const OCR_LANGS = 'eng+fra+ita+spa+deu+por';
-const SDK_URL = 'https://esm.sh/@anthropic-ai/sdk@1.23.0';
-const SDK_SCHEMA_URL = 'https://esm.sh/@anthropic-ai/sdk@1.23.0/helpers/beta/json-schema';
+// @anthropic-ai/sdk 1.23.0 as esm.sh's self-contained ES-module bundles (no imports).
+// Exported so other modules (the web lookup) import the same same-origin copy.
+export const CLAUDE_SDK_URL = vendor('anthropic-sdk-1.23.0/sdk.bundle.mjs');
+const SDK_URL = CLAUDE_SDK_URL;
+const SDK_SCHEMA_URL = vendor('anthropic-sdk-1.23.0/json-schema.bundle.mjs');
 
 /** Bottle sizes the add/edit form offers (ml). Parsed sizes snap to one of these. */
 export const BOTTLE_SIZES = [187, 375, 500, 750, 1500, 3000, 6000];
@@ -188,9 +199,20 @@ function getOcrWorker() {
           constructor(...args) { super(...args); spawned.push(this); }
         };
       }
+      // A failed language download reaches errorHandler but never settles createWorker:
+      // turn it into a prompt failure instead of waiting for the timeout.
+      let failStart = () => {};
+      const startFailed = new Promise((_, reject) => { failStart = reject; });
+      startFailed.catch(() => {});
       let creating;
       try {
         creating = globalThis.Tesseract.createWorker(OCR_LANGS, 1, {
+          errorHandler: (msg) => failStart(new Error(String(msg || 'Text recognition failed to start'))),
+          workerPath: TESSERACT_WORKER_URL,
+          corePath: TESSERACT_CORE_URL,
+          // Start the worker from its same-origin file rather than a blob: URL wrapper,
+          // so the CSP needs no blob: workers.
+          workerBlobURL: false,
           logger: (m) => {
             if (m.status === 'recognizing text') ocrProgress(0.2 + 0.8 * (m.progress || 0), 'recognizing');
             else if (typeof m.progress === 'number') ocrProgress(0.2 * m.progress, 'loading');
@@ -200,7 +222,7 @@ function getOcrWorker() {
         if (RealWorker) globalThis.Worker = RealWorker;
       }
       try {
-        const worker = await withTimeout(creating, Math.max(1, ms - (Date.now() - started)), timedOut);
+        const worker = await withTimeout(Promise.race([creating, startFailed]), Math.max(1, ms - (Date.now() - started)), timedOut);
         // Auto page segmentation copes better with scattered label text than the
         // single-block default; keep spaces between words that are far apart.
         // Photos carry no DPI; telling Tesseract 300 avoids its low-resolution guess.
@@ -1521,7 +1543,7 @@ async function loadSdk() {
  * sent only to api.anthropic.com.
  *
  * opts (all optional): signal (AbortSignal to cancel), fetch (custom fetch, for tests),
- * sdk ({ Anthropic, betaJSONSchemaOutputFormat }, to inject the SDK instead of loading it from esm.sh).
+ * sdk ({ Anthropic, betaJSONSchemaOutputFormat }, to inject the SDK instead of loading the vendored copy).
  * Throws LabelError with a user-facing message and a `code`.
  */
 export async function claudeReadLabel(dataUrl, apiKey, model = 'claude-opus-5-5', opts = {}) {

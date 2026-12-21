@@ -42,7 +42,7 @@ test('manual add shows the window estimate and saves to the cellar', async () =>
     const rows = await h.cellarRows(page);
     assert.equal(rows.length, 1);
     assert.equal(rows[0].qty, 3);
-    assert.match(rows[0].text, new RegExp(`Window ${from}–${to} \\(est\\.\\)`));
+    assert.match(rows[0].text, new RegExp(`Drink ${from}–${to} \\(estimated\\)`));
     assert.match(rows[0].text, /Rack Z/);
     const [w] = await h.dbAll(page, 'wines');
     assert.equal(w.vintage, Y - 5);
@@ -67,7 +67,7 @@ test('manual window, NV wines, validation and duplicate merge', async () => {
     await page.waitForFunction(() => !document.getElementById('view-cellar').hidden);
     let rows = await h.cellarRows(page);
     assert.match(rows[0].title, /Bollinger Special Cuvée NV$/);
-    assert.match(rows[0].text, new RegExp(`Window ${Y}–${Y + 2}(?! \\(est)`));
+    assert.match(rows[0].text, new RegExp(`Drink ${Y}–${Y + 2}(?! \\(est)`));
     assert.equal((await h.dbAll(page, 'wines'))[0].windowSource, 'manual');
 
     // Same wine again → duplicate notice → merge

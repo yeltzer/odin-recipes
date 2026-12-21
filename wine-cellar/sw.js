@@ -1,25 +1,40 @@
 // Offline support.
 // - App shell (same-origin files): network-first, so updates show up on the
 //   next load, falling back to the cache offline or on a very slow network.
-// - Google Fonts: cache-first in a separate runtime cache.
-// - Everything else (the Anthropic API, the SDK and OCR engine on CDNs, POSTs,
+// - Vendored libraries (vendor/: the OCR engine and the Anthropic SDK): cache-first
+//   in their own cache, filled the first time they're used. Their paths carry
+//   their version, so a cached copy never goes stale, and the cache survives
+//   VERSION bumps (the OCR core is ~4 MB).
+// - Everything else (the Anthropic API, the OCR language data on jsDelivr, POSTs,
 //   range requests) goes straight to the network untouched.
-// Bump VERSION whenever SHELL changes. Only caches with our own prefix are
+// The fonts are self-hosted (fonts/) and part of the shell.
+// Bump VERSION whenever SHELL changes; bump VENDOR_CACHE's number if a vendored
+// file changes without its path changing. Only caches with our own prefix are
 // ever deleted: on a shared origin (e.g. GitHub Pages) other apps' caches live
-// next to ours.
-const VERSION = 'v4';
+// next to ours. js/db.js eraseEverything() deletes every cache but the shell.
+const VERSION = 'v5';
 const PREFIX = 'cellarbook-';
 const SHELL_CACHE = `${PREFIX}shell-${VERSION}`;
-const RUNTIME_CACHE = `${PREFIX}runtime-${VERSION}`;
+const VENDOR_CACHE = `${PREFIX}vendor-1`;
 const SHELL = [
-  './', './index.html', './css/styles.css', './manifest.webmanifest',
+  './', './index.html', './privacy.html', './css/styles.css', './css/fonts.css', './css/legal.css', './manifest.webmanifest',
+  './fonts/archivo-latin.woff2', './fonts/archivo-latin-ext.woff2', './fonts/archivo-vietnamese.woff2',
   './icons/icon.svg', './icons/icon-192.png', './icons/icon-512.png',
   './js/app.js', './js/db.js', './js/windows.js', './js/label.js', './js/charts.js', './js/csv.js', './js/sample.js',
-  './js/sanitize.js', './js/racks.js', './js/ics.js', './js/valuehistory.js', './js/lookup.js', './css/racks.css', './css/features.css',
+  './js/sanitize.js', './js/racks.js', './js/ics.js', './js/valuehistory.js', './js/lookup.js', './js/legal.js', './css/racks.css', './css/features.css',
 ];
-const FONT_HOSTS = ['fonts.googleapis.com', 'fonts.gstatic.com'];
+// Vendored files we may cache; anything else under vendor/ is left out (and
+// pruned from the vendor cache when a new version activates).
+const VENDOR = [
+  './vendor/tesseract.js-5.1.1/tesseract.min.js',
+  './vendor/tesseract.js-5.1.1/worker.min.js',
+  './vendor/tesseract.js-core-5.1.1/tesseract-core-lstm.wasm.js',
+  './vendor/tesseract.js-core-5.1.1/tesseract-core-simd-lstm.wasm.js',
+  './vendor/anthropic-sdk-1.23.0/sdk.bundle.mjs',
+  './vendor/anthropic-sdk-1.23.0/json-schema.bundle.mjs',
+];
+const VENDOR_URLS = new Set(VENDOR.map((u) => new URL(u, self.location.href).href));
 const NAV_TIMEOUT_MS = 4000;
-const RUNTIME_MAX_ENTRIES = 30;
 
 self.addEventListener('install', (e) => {
   e.waitUntil((async () => {
@@ -32,9 +47,11 @@ self.addEventListener('install', (e) => {
 
 self.addEventListener('activate', (e) => {
   e.waitUntil((async () => {
-    const keep = new Set([SHELL_CACHE, RUNTIME_CACHE]);
+    const keep = new Set([SHELL_CACHE, VENDOR_CACHE]);
     const keys = await caches.keys();
     await Promise.all(keys.filter((k) => k.startsWith(PREFIX) && !keep.has(k)).map((k) => caches.delete(k)));
+    const vendor = await caches.open(VENDOR_CACHE);
+    await Promise.all((await vendor.keys()).filter((r) => !VENDOR_URLS.has(r.url)).map((r) => vendor.delete(r)));
     if (self.registration.navigationPreload) await self.registration.navigationPreload.enable().catch(() => {});
     await self.clients.claim();
   })());
@@ -46,12 +63,6 @@ self.addEventListener('message', (e) => {
 
 function timeout(ms) {
   return new Promise((_, reject) => setTimeout(() => reject(new Error('timeout')), ms));
-}
-
-async function trimCache(name, max) {
-  const cache = await caches.open(name);
-  const keys = await cache.keys();
-  await Promise.all(keys.slice(0, Math.max(0, keys.length - max)).map((k) => cache.delete(k)));
 }
 
 async function networkFirst(event) {
@@ -84,14 +95,12 @@ async function networkFirst(event) {
 }
 
 async function cacheFirst(event) {
-  const cache = await caches.open(RUNTIME_CACHE);
+  const cache = await caches.open(VENDOR_CACHE);
   const cached = await cache.match(event.request);
   if (cached) return cached;
   const res = await fetch(event.request);
-  // Fonts CSS is requested without CORS (opaque, status 0): its size can't be
-  // checked, so only store CORS/basic successes.
-  if (res.ok && (res.type === 'cors' || res.type === 'basic')) {
-    event.waitUntil(cache.put(event.request, res.clone()).then(() => trimCache(RUNTIME_CACHE, RUNTIME_MAX_ENTRIES)).catch(() => {}));
+  if (res.status === 200 && res.type === 'basic' && !res.redirected) {
+    event.waitUntil(cache.put(event.request, res.clone()).catch(() => {}));
   }
   return res;
 }
@@ -111,9 +120,8 @@ self.addEventListener('fetch', (e) => {
   if (url.origin === self.location.origin) {
     // Stay inside our scope; leave sibling apps on a shared origin alone.
     if (!url.href.startsWith(self.registration.scope)) return;
-    e.respondWith(networkFirst(e));
-  } else if (FONT_HOSTS.includes(url.hostname)) {
-    e.respondWith(cacheFirst(e).catch(() => Response.error()));
+    if (VENDOR_URLS.has(url.origin + url.pathname)) e.respondWith(cacheFirst(e).catch(() => Response.error()));
+    else e.respondWith(networkFirst(e));
   }
-  // Anything else: not intercepted (Anthropic API, esm.sh, jsDelivr, ...).
+  // Anything else: not intercepted (Anthropic API, OCR language data on jsDelivr, ...).
 });

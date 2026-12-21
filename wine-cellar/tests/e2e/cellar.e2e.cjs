@@ -119,10 +119,10 @@ test('every sort option produces a sane order', async () => {
       const rows = await h.cellarRows(page);
       assert.equal(rows.length, wines.filter((w) => w.quantity > 0).length, `${opt}: all rows`);
       if (opt === 'urgency') {
-        const dates = rows.map((r) => { const m = r.text.match(/open next by (\w{3}) (\d{4})/); return m ? Number(m[2]) * 12 + MONTHS[m[1]] : Infinity; });
+        const dates = rows.map((r) => { const m = r.text.match(/Next bottle by (\w{3}) (\d{4})/); return m ? Number(m[2]) * 12 + MONTHS[m[1]] : Infinity; });
         assert.ok(nondecreasing(dates), `urgency: ${dates}`);
       } else if (opt === 'drinkBy') {
-        const ends = rows.map((r) => Number(r.text.match(/Window (\d{4})–(\d{4})/)[2]));
+        const ends = rows.map((r) => Number(r.text.match(/Drink (\d{4})–(\d{4})/)[2]));
         assert.ok(nondecreasing(ends), `drinkBy: ${ends}`);
       } else if (opt === 'producer') {
         const titles = rows.map((r) => r.title.replace(/\s+(NV|\d{4})$/, '').toLowerCase());

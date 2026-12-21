@@ -2,7 +2,7 @@
 
 Cellarbook is a small, installable web app for tracking a home wine cellar. You add a bottle by photographing its label, log each bottle you open, and see a dashboard of what to drink this quarter, next quarter and later.
 
-There's no server and no account. Your data stays in your browser (IndexedDB) and you can export it to CSV or JSON at any time.
+There's no server, no account and no analytics. Your data stays in your browser (IndexedDB) and you can export it to CSV or JSON at any time. See [Privacy](#privacy-security-and-your-data) and the in-app [privacy policy](privacy.html).
 
 ## Running it
 
@@ -14,7 +14,7 @@ python3 -m http.server 8000
 # open http://localhost:8000
 ```
 
-To use it on your phone (camera, home-screen install, offline), host the folder on any static host over HTTPS. Turning on GitHub Pages for this repository and opening `/wine-cellar/` is enough. Once installed it works offline. Only label reading needs a connection.
+To use it on your phone (camera, home-screen install, offline), host the folder on any static host over HTTPS. Turning on GitHub Pages for this repository and opening `/wine-cellar/` is enough. Once installed it works offline. Only label reading with Claude needs a connection (and on-device reading, once, to download its language data).
 
 Tests (Node 18+): `node --test wine-cellar/tests/*.test.mjs`
 
@@ -22,9 +22,9 @@ The Claude request is unit-tested against a stand-in SDK. To also run it against
 
 ## Research: what existing apps do
 
-I looked at the main cellar apps as of late 2026 to decide what to build.
+I looked at the main cellar apps in October 2026 to decide what to build. Cellarbook is independent and is not affiliated with, endorsed by or connected to any of these apps or their owners; their names are trademarks of their respective owners and appear here only to describe the market. Prices change; the ones below were checked in October 2026 and are for orientation only.
 
-| App | Strengths | Pricing (approx.) |
+| App | Strengths | Pricing (approx., Oct 2026) |
 |---|---|---|
 | **CellarTracker** | The largest community database and tasting notes. Label-photo search. Drinking-window guidance, with reminders when a wine is in its window or needs drinking up. Sort by "end drink date" to find bottles left too long. Wine-list reports. | Free; optional subscription $40–$500/yr by cellar size |
 | **InVintory** | "VinLocate" 3D racks and fridges to find a bottle. Drink windows on every bottle, which users can adjust. Notification when a wine enters its prime. Charts of colours, vintages, prices and consumption. Import from CellarTracker, Vivino or spreadsheets. | Free tier; premium about $125–150/yr |
@@ -32,18 +32,20 @@ I looked at the main cellar apps as of late 2026 to decide what to build.
 | **VinoCell** | Graphical cellar map, location tracking, maturity and "apogée" (peak) tracking. Filters for bottles that are ready. Pairing tools, CSV/Excel import and export, device sync. | One-time purchase, about $10 |
 | **OENI** and newer apps (Corkwell, Cru, CellarLog…) | 3D cellars, AI label scanning, drinking-window alerts. | Mostly freemium |
 
-### Features Cellarbook copies, and how
+### Features in other apps, and how Cellarbook approaches them
+
+The ideas below are common across the category. Cellarbook's code, text, data and design are its own.
 
 | Seen in | Feature | In Cellarbook |
 |---|---|---|
 | Vivino, CellarTracker, newer AI apps | **Add by photographing the label** | **Add → Take photo.** Two readers. **Claude vision** (with your own API key) identifies producer, cuvée, vintage, grapes and region, and also suggests a producer- and vintage-specific drinking window and a typical value. **On-device OCR** (free, no key; reads English, French, Italian, Spanish, German and Portuguese labels) reads the text and matches vintage, grape, appellation, region, country and bottle size against built-in vocabularies. You always review the details before saving. |
 | All | **Inventory**: quantity, size, location / bin, price, value, score, notes | **Cellar** view: search, filter by type, readiness and location, six sort orders, +/− bottle buttons, and a "show finished" option. |
 | CellarTracker, InVintory | **Drinking windows**, estimated or set by you | Every wine gets an estimate from about 145 style rules (Barolo, classified Bordeaux, Mosel Spätlese, Vouvray, NV Champagne…), adjusted for price tier and large formats. Type your own window or accept Claude's to override it. The detail view draws the window on a timeline with *peak* and *now* markers. |
-| CellarTracker (drink-up reminders), InVintory (entering prime) | **When to drink** | **Dashboard → Drink plan.** Each wine's remaining bottles are spread across what's left of its window. For example, 12 bottles with three years left works out to about one a quarter. The result is grouped into **Past window**, **This quarter**, **Next quarter**, **Following 6 months** and **Later**, with "open one" buttons. |
+| CellarTracker (drink-up reminders), InVintory (entering prime) | **When to drink** | **Dashboard → Drink plan.** Each wine's remaining bottles are spread across what's left of its window. For example, 12 bottles with three years left works out to about one a quarter. The result is grouped into **Past window**, **This quarter**, **Next quarter**, **Within a year** and **Later**, with "open one" buttons. Windows are guidance, not a guarantee: storage and bottles vary. |
 | CellarTracker | **Readiness status** | Badges for *Hold*, *Nearly ready*, *Ready*, *At peak*, *Drink soon* and *Past window*. Each has an icon and a label, so the status isn't shown by colour alone. |
 | All | **Take bottles out**, with tasting notes | **Open** on any bottle logs *drank, gifted, sold* or *spoiled*, with date, 1–5 stars, occasion and notes. An Undo toast appears, and every history entry can be returned to the cellar. |
 | InVintory | **Analytics** | KPI tiles (bottles, estimated value, ready-to-drink share, opened this year with average rating). A *cellar mix* chart by type. A *when windows close* chart by year. *Bottles opened* over the last 12 months. Every chart has a table view. |
-| VinoCell | **Food pairing** | **What to open tonight.** Pick a dish (steak, fish, pasta, spicy, cheese…) and it suggests ready bottles that match, the most urgent first. |
+| VinoCell | **Food pairing** | **Pick a bottle for tonight.** Pick a dish (steak, fish, pasta, spicy, cheese…) and it suggests ready bottles that match, the most urgent first. Pairings are general guidance. |
 | InVintory (VinLocate), VinoCell | **Cellar map**: where each bottle is | **Cellar → Map.** Draw your racks, fridges, shelves and boxes as grids. New bottles are placed automatically (next to bottles of the same wine, or in a unit named like their location), opening one frees its slot, and Undo puts it back. **Find in map** on any wine highlights its bottles. "Create units from my locations" turns the locations you've typed into units in one step. Every slot is a labelled button, with arrow-key navigation. |
 | CellarTracker, InVintory | **Reminders** | **Drink plan → Add to calendar** downloads an `.ics` file of the plan for your phone's calendar: one reminder a quarter listing what to open, or one per bottle (Settings → Display). Apple Calendar and Outlook update reminders you imported before; Google Calendar's import adds them again. |
 | InVintory | **Value over time** | **Dashboard → Value over time.** Your cellar's value and what you paid, by month, for the last 24 months. Earlier months are estimated from purchase dates and your history; from now on a snapshot is recorded each month. Has a table view. |
@@ -54,18 +56,22 @@ Not included yet: shared or multi-user cellars, a 3D rack view (the map is a fla
 
 ## Label reading with Claude
 
-Under **Settings → Label reading**, paste an Anthropic API key. Signing in at console.anthropic.com is the usual way to create one. The key is stored only in this browser and is sent only to `api.anthropic.com` when you scan a label.
+Under **Settings → Label reading**, paste an Anthropic API key. Signing in at console.anthropic.com is the usual way to create one. The key is stored in this browser on this device (or, with **Keep the key → Only until I close this tab**, in the tab's session storage, never in the database) and is sent only to `api.anthropic.com` when you scan a label or look up a window.
 
-Each scan is one request to `claude-opus-5-5` (you can change the model in Settings). It uses the official `@anthropic-ai/sdk`, loaded from esm.sh, with:
+**Saving a key is not consent to send photos.** The first time a photo would go to Anthropic (reader "Claude", or "Auto" with a key), the app explains what is sent, to whom, and what it costs, and offers **Send to Anthropic** (remembered), **Read on this device instead** (this photo only) or **Cancel** (nothing is read; the photo stays attached). **Stop sending photos to Anthropic** in Settings withdraws the choice, and **Remove key** deletes the key and the choice. Web lookups don't use this prompt: pressing **Look up published window**, or turning on look-up-after-scanning, is the consent for those (see below).
+
+Claude's value is a typical US retail price in US dollars. It fills the value field only when the currency setting is US dollars (`$`, `US$` or `USD`). With any other currency the field is left empty and the figure is shown next to it, labelled as US dollars, so a dollar amount is never displayed under another currency's symbol. Values are estimates, not appraisals.
+
+Each scan is one request to `claude-opus-5-5` (you can change the model in Settings). It uses the official `@anthropic-ai/sdk` 1.23.0, vendored in `vendor/` (see [Third-party code and licences](#third-party-code-and-licences)), with:
 
 - the photo, downscaled to 1280 px JPEG, as an image block;
 - structured output (`betaJSONSchemaOutputFormat`), so the reply is always valid JSON for the form;
 - `effort: "low"`, since reading a label is a simple task;
 - server-side refusal fallbacks (`fallbacks: "default"`).
 
-A scan costs roughly a cent. If Claude can't be used (key rejected, no credit, rate limit, overloaded, network or server error, timeout), the app falls back to on-device reading and says why.
+A scan usually costs a few cents with the default model, billed by Anthropic to your account; other models can cost more. If Claude can't be used (key rejected, no credit, rate limit, overloaded, network or server error, timeout), the app falls back to on-device reading and says why.
 
-Calling the API from a browser exposes the key to anyone with access to that browser. That's fine for a personal app on your own device, but don't deploy it with a shared key.
+Calling the API from a browser exposes the key to anyone with access to that browser. That's fine for a personal app on your own device, but don't deploy it with a shared key. Use a key made only for this app, with a monthly spend limit, and revoke it if the device is lost.
 
 ## Drinking windows
 
@@ -85,23 +91,68 @@ Every wine shows where its window comes from, as a small outlined label next to 
 
 A lookup costs about $0.14–$0.49: $10 per 1,000 web searches plus tokens (search results count as input tokens, at $4 per million on `claude-opus-5-5`). The panel shows what each lookup actually cost. **Settings → Label reading → After scanning a label, look up published windows** (off by default) runs a lookup automatically after Claude reads a label; you still choose whether to use the window.
 
-## Security and your data
+## Privacy, security and your data
 
+The privacy policy is [`privacy.html`](privacy.html). It works offline and is precached by the service worker. Its contact and controller details are placeholders (marked in red dashed boxes) that the owner must fill in before publishing.
+
+- **Nothing leaves the device unless you use Claude.** Opening the app contacts only the site that hosts it: fonts, scripts and styles are all served from this folder, and there are no analytics, ads or cookies. A label photo goes to Anthropic only when Claude reads it (reader set to "Claude", or "Auto" with a key). The photo is downscaled to 1280 px and re-encoded, which drops its EXIF/GPS metadata. A drinking-window lookup sends only the details that identify the wine. Both use the user's own key and Anthropic account.
+- **On-device OCR** runs locally. Its first use downloads ~15 MB of language data from jsDelivr (data, not code), which tesseract.js then keeps in IndexedDB.
+- **Erasing.** `eraseEverything()` in `js/db.js` removes every wine, history entry and setting (the API key included), the app's `cellarbook.*` local/session storage keys, tesseract.js's language cache (only its `*.traineddata` entries in idb-keyval's `keyval-store`, and the database itself if nothing else is in it), and every `cellarbook-*` cache except the app shell, so the app still opens offline. It never touches other apps' data on a shared origin. `db.clearCellar()` still erases only wines and history.
+- **Shared origin.** Every GitHub Pages site under one `<user>.github.io` shares a single origin, so any of them can read this app's IndexedDB, including a saved API key. Hosting the app on its own origin (a custom domain, or a dedicated `<name>.github.io` user site) is safer.
 - **Everything is escaped.** Wine names, notes, history entries and anything imported or read from a label are inserted into the page as text, never as HTML. Label photos are shown only if they are plain base64 JPEG/PNG/WebP/GIF data URLs.
 - **Imports are validated.** A JSON backup or CSV file is checked field by field (`js/sanitize.js`): types, number ranges, text length, dates, ids and photos. Records that can't be read are skipped and counted.
 - **Restoring is all-or-nothing.** A backup replaces the cellar in a single database transaction. If anything fails, your current data is left exactly as it was (storage units and value history, which are saved alongside, are put back). Opening a bottle, undoing it and deleting a wine also update the bottle count and history together.
 - **Backups are complete.** A JSON backup holds your wines, history, storage units, each bottle's slot and the monthly value history. Slots are checked against the units on restore, so none points at a missing unit or is claimed twice.
 - **Several tabs.** Each change is announced to the app's other open tabs, which reload. Changes re-read the stored wine first, so an out-of-date tab can't overwrite a newer change.
 - **Storage.** After your first save the app asks the browser to keep its data persistent. **Settings → Your data** shows how much space it uses. If storage is full, you get a clear message and nothing is half-saved.
-- **Content-Security-Policy.** `index.html` allows scripts only from this site, jsDelivr (the OCR engine and its language data) and esm.sh (the Anthropic SDK), and network requests only to this site, jsDelivr and `api.anthropic.com`.
+- **Content-Security-Policy.** `index.html` allows scripts, workers, fonts and styles only from this site (plus `'wasm-unsafe-eval'` for the OCR engine), and network requests only to this site, `api.anthropic.com` and `cdn.jsdelivr.net` (OCR language data). `privacy.html` allows nothing but this site.
 - **Exports.** CSV exports guard against spreadsheet formula injection. Your cellar, your history (History → Export CSV) and a full JSON backup can each be exported.
+
+## Third-party code and licences
+
+All third-party code is vendored, pinned and served from this folder, so nothing executable is fetched from a CDN at run time. Licence texts sit next to each component, and [`vendor/THIRD_PARTY_NOTICES.txt`](vendor/THIRD_PARTY_NOTICES.txt) lists every component, what it bundles and its licence.
+
+| Component | Files | Licence | Source |
+|---|---|---|---|
+| `@anthropic-ai/sdk` 1.23.0 | `vendor/anthropic-sdk-1.23.0/sdk.bundle.mjs`, `json-schema.bundle.mjs` | Apache-2.0 (earlier contributions MIT); bundles @opentelemetry/api (Apache-2.0), standardwebhooks, @stablelib/base64, buffer, esm.sh shims (MIT), qs-derived code, ieee754 (BSD-3), fast-sha256 (Unlicense) | esm.sh's self-contained `es2022/*.bundle.mjs` builds of the npm package |
+| tesseract.js 5.1.1 | `vendor/tesseract.js-5.1.1/tesseract.min.js`, `worker.min.js` | Apache-2.0 | npm tarball, `dist/` |
+| tesseract.js-core 5.1.1 | `vendor/tesseract.js-core-5.1.1/tesseract-core-lstm.wasm.js`, `tesseract-core-simd-lstm.wasm.js` | Apache-2.0; the WASM contains Tesseract, Leptonica, libjpeg, libpng, libtiff, zlib, giflib, libwebp and openlibm (notices in `licenses/`) | npm tarball |
+| Archivo (variable, wght 400–800, wdth 62–100) | `fonts/archivo-*.woff2`, `css/fonts.css` | SIL OFL 1.1 (`fonts/OFL.txt`) | the files Google Fonts serves (archivo v25) |
+| Tesseract language data (eng, fra, ita, spa, deu, por, `4.0.0_best_int`) | downloaded at first OCR use from `cdn.jsdelivr.net/npm/@tesseract.js-data/…` | Apache-2.0 (tessdata_best; `vendor/tessdata_best-LICENSE.txt`) | not bundled: it is data, not code, and ~15 MB |
+
+Only the LSTM cores are vendored, because the app always runs Tesseract in LSTM-only mode (`createWorker(langs, 1)`). tesseract.js picks the SIMD build when the device supports it. The OCR worker starts from its own file (`workerBlobURL: false`), so the CSP needs no `blob:` workers. The service worker keeps the vendored files in a `cellarbook-vendor-1` cache, filling it on first use. That cache outlives app-shell version bumps, so on-device reading keeps working offline after its first run.
+
+SHA-256 of the vendored files, to check them against their sources:
+
+```
+92924589f5894bf5111624594fdcacba6c9f5a26bcf2d75744efc8e12fc70ea7  vendor/anthropic-sdk-1.23.0/sdk.bundle.mjs
+e537585987e6ecefce308f700bb99c061eb4b39a6e628ac60b153ad20bdc1163  vendor/anthropic-sdk-1.23.0/json-schema.bundle.mjs
+a8e29918d098b2b06e1012bdaeffb4aec0445c5d5654709023e0bd1f442a80e8  vendor/tesseract.js-5.1.1/tesseract.min.js
+aca1229639fc9907d86f96e825955a2b7c5716d17f3bc3acd71f9c7ab66181fc  vendor/tesseract.js-5.1.1/worker.min.js
+8f04aa0cc81e7bde33f80e92fa01a7a665f0b4884d098acf5de9c7104a11dfaa  vendor/tesseract.js-core-5.1.1/tesseract-core-lstm.wasm.js
+ce20eda9533cbed1e6c2b4276fbae1e0adc61b6754b5513084be601787b457cf  vendor/tesseract.js-core-5.1.1/tesseract-core-simd-lstm.wasm.js
+e3a28eade21a900c7155a247757f4b2834c07bb7ef07ad7efa55cebaac1e8f5e  fonts/archivo-latin.woff2
+5717f37059660ca5c899bad6c48ee22c3ac55cb3c484055241689d0f905a1a86  fonts/archivo-latin-ext.woff2
+332e6f66de84927cdffc60894e4e186ced783f5cb4b3e88200f45b7c1d306810  fonts/archivo-vietnamese.woff2
+```
+
+To update a component, download the new release into a new versioned folder, add its licence files, change the path in `js/label.js` and the `VENDOR` list in `sw.js`, and update this table and the notices file. The vendored SDK bundle is also exercised by `tests/label.test.mjs` with a canned `fetch`.
+
+## Legal
+
+- **Privacy policy:** [`privacy.html`](privacy.html). Fill in the developer name, contact email and (if required) address and representative before publishing.
+- **Trademarks:** Claude and Anthropic are trademarks of Anthropic, PBC. Cellarbook is not affiliated with or endorsed by Anthropic. Other product names mentioned in this README are trademarks of their respective owners and are named only to describe compatibility (for example, CSV import formats).
+- **Licences:** see [Third-party code and licences](#third-party-code-and-licences). The repository itself has no licence file yet; that, the app's name and store metadata are for the owner to decide.
 
 ## Files
 
 ```
 wine-cellar/
   index.html            app shell (5 views + dialogs)
+  privacy.html          privacy policy (offline, same design; js/legal.js applies the chosen theme)
   css/styles.css        theme, light/dark, layout
+  css/fonts.css         @font-face rules for the self-hosted Archivo (fonts/, OFL 1.1)
+  css/legal.css         layout for privacy.html
   css/features.css      List/Map toggle, calendar button, value chart
   css/racks.css         storage map and unit editor
   js/app.js             UI, routing, dashboard, cellar, history, settings
@@ -117,12 +168,15 @@ wine-cellar/
   js/db.js              IndexedDB storage (atomic multi-store writes, persistence, usage)
   js/sample.js          sample cellar for trying the app
   sw.js, manifest.webmanifest, icons/   offline + install
+  fonts/                Archivo woff2 subsets + OFL.txt
+  vendor/               tesseract.js, tesseract.js-core, @anthropic-ai/sdk (pinned, with licences; THIRD_PARTY_NOTICES.txt)
   tests/                unit tests (node --test):
     windows.test.mjs, windows-tz.test.mjs   drinking windows, readiness, drink plan, time zones
     label.test.mjs                          label-text parser, Claude request and error handling
     lookup.test.mjs, vintage.test.mjs       web lookup (mocked client), vintage quality, window provenance
     csv.test.mjs                            CSV import/export
     data-sanitize.test.mjs, data-db.test.mjs   validation and storage
+    data-erase.test.mjs                     eraseEverything() against an in-memory IndexedDB stand-in
     data-integration.test.mjs               backups with units, slots and value history; quantity cap
     racks.test.mjs, ics.test.mjs, valuehistory.test.mjs   storage map, calendar export, value history
     e2e/                                    browser end-to-end suite (run.sh; Playwright)

@@ -2,43 +2,14 @@
 // Look up published drinking windows: Claude + server-side web search, with
 // api.anthropic.com mocked by page.route. The real API is never called.
 //
-// The SDK comes from esm.sh, as in photo.e2e.cjs: the real one when esm.sh is
-// reachable, otherwise a tiny stub that posts the same request with fetch.
-// Force one with E2E_SDK=real or E2E_SDK=stub.
+// The SDK is the app's vendored copy (vendor/anthropic-sdk-1.23.0), as in photo.e2e.cjs.
 const { test, before, after } = require('node:test');
 const assert = require('node:assert/strict');
 const h = require('./helpers.cjs');
 
-let sdkMode = process.env.E2E_SDK || '';
-before(async () => {
-  await h.setup();
-  if (!sdkMode) {
-    try {
-      const r = await fetch('https://esm.sh/@anthropic-ai/sdk@1.23.0', { method: 'HEAD', signal: AbortSignal.timeout(5000) });
-      sdkMode = r.ok ? 'real' : 'stub';
-    } catch { sdkMode = 'stub'; }
-  }
-});
+before(h.setup);
 after(h.teardown);
 
-const STUB_SDK = `
-export default class Anthropic {
-  constructor({ apiKey }) {
-    const post = async ({ betas, ...body }, opts = {}) => {
-      const r = await fetch('https://api.anthropic.com/v1/messages?beta=true', {
-        method: 'POST', signal: opts.signal,
-        headers: { 'content-type': 'application/json', 'x-api-key': apiKey, 'anthropic-version': '2023-06-01',
-          'anthropic-beta': (betas || []).join(','), 'anthropic-dangerous-direct-browser-access': 'true' },
-        body: JSON.stringify(body),
-      });
-      if (!r.ok) { const e = new Error(r.status + ' ' + (await r.text())); e.status = r.status; throw e; }
-      return r.json();
-    };
-    this.beta = { messages: { create: post, parse: post } };
-  }
-}
-export const betaJSONSchemaOutputFormat = (schema) => ({ type: 'json_schema', schema });
-`;
 const CORS = {
   'access-control-allow-origin': '*', 'access-control-allow-headers': '*',
   'access-control-allow-methods': 'POST, OPTIONS', 'access-control-expose-headers': '*',
@@ -71,15 +42,9 @@ function lookupResponse(model) {
   };
 }
 
-/** Mocks for esm.sh and api.anthropic.com. `hold`: a promise the API waits on before answering. */
+/** Mocks for api.anthropic.com. `hold`: a promise the API waits on before answering. */
 function mocks(calls, { status = 200, hold = null } = {}) {
   return async (ctx) => {
-    await ctx.route('https://esm.sh/**', async (route) => {
-      if (sdkMode === 'real') {
-        try { return await route.fulfill({ response: await route.fetch() }); } catch { /* fall through to stub */ }
-      }
-      return route.fulfill({ status: 200, contentType: 'application/javascript', headers: CORS, body: STUB_SDK });
-    });
     await ctx.route('https://api.anthropic.com/**', async (route) => {
       const req = route.request();
       if (req.method() === 'OPTIONS') return route.fulfill({ status: 204, headers: CORS });

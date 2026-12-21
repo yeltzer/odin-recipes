@@ -1,0 +1,52 @@
+/* Legal pages (privacy.html): a reading column on the app's own surfaces.
+   Colours, type and focus come from styles.css; only layout lives here. */
+body.legal { padding-bottom: 3rem; }
+.legal .topbar { justify-content: space-between; flex-wrap: wrap; gap: 0.5rem 1rem; }
+.legal .topbar .btn { white-space: normal; text-align: center; }
+.legal article { overflow-wrap: anywhere; }
+.legal main { max-width: 46rem; }
+.legal h1 { margin-bottom: 0.75rem; }
+.legal h2 { margin: 2.5rem 0 0.75rem; scroll-margin-top: 80px; }
+.legal h3 { margin: 1.5rem 0 0.5rem; }
+.legal p, .legal li { max-width: 68ch; }
+.legal ul { padding-left: 1.25rem; margin: 0 0 0.75rem; }
+.legal li { margin-bottom: 0.4rem; }
+.legal a { overflow-wrap: anywhere; }
+.legal-meta { color: var(--text-2); margin-bottom: 1.5rem; }
+.legal-summary {
+  margin: 1.5rem 0 0; padding: 1rem 1.25rem; border-radius: var(--radius);
+  background: var(--surface); border: 1px solid var(--line);
+}
+.legal-summary ul { margin: 0; }
+.legal-summary li:last-child { margin-bottom: 0; }
+.legal-toc { margin: 2rem 0 0; }
+.legal-toc ol { padding-left: 1.4rem; columns: 2 16rem; column-gap: 2rem; }
+.legal-toc li { margin-bottom: 0.25rem; break-inside: avoid; }
+.legal-toc a { display: inline-block; min-height: 24px; padding: 0.1rem 0; }
+.legal table { width: 100%; border-collapse: collapse; margin: 0.5rem 0 1rem; font-size: 0.9375rem; }
+.legal th, .legal td { text-align: left; vertical-align: top; padding: 0.55rem 0.75rem 0.55rem 0; border-bottom: 1px solid var(--line); }
+.legal th { font-weight: 650; }
+.legal .table-wrap { overflow-x: auto; }
+.legal code { font-size: 0.875em; overflow-wrap: anywhere; }
+/* Details the developer must fill in before publishing. */
+.placeholder {
+  padding: 0.85rem 1rem; border: 2px dashed var(--critical-ink); border-radius: var(--radius-sm);
+  background: var(--surface);
+}
+.placeholder strong { color: var(--critical-ink); }
+.legal footer { margin-top: 3rem; padding-top: 1rem; border-top: 1px solid var(--line); color: var(--text-2); }
+@media (max-width: 760px) {
+  .legal main { padding-top: 1.25rem; }
+}
+/* Narrow screens and large text: one service per block instead of a wide table. */
+@media (max-width: 40rem) {
+  .legal table, .legal tbody, .legal tr, .legal td { display: block; width: auto; }
+  .legal thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+  .legal tr { padding: 0.6rem 0; border-bottom: 1px solid var(--line); }
+  .legal td { border: 0; padding: 0.15rem 0; }
+  .legal td::before { content: attr(data-label) ': '; font-weight: 650; }
+}
+@media print {
+  .legal .topbar, .legal .skip-link { display: none; }
+  .legal main { max-width: none; padding: 0; }
+}

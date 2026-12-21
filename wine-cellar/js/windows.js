@@ -91,7 +91,7 @@ const RULES = [
   // ---- Sparkling ----
   { re: /(?<!charles )\bkrug\b|\b(dom perignon|cristal|salon|comtes de champagne|grande dame|sir winston churchill|clos du mesnil|clos d'ambonnay|belle epoque|fleur de champagne|grand siecle|dom ruinart|cuvee elisabeth salmon|vieilles vignes francaises|la grande annee|cuvee william deutz|amour de deutz|blanc des millenaires|cuvee louise|clos des goisses|cuvee des enchanteleurs)\b|\bbollinger r\.?d\b/, types: SPARK, from: 8, to: 30, nvFrom: 0, nvTo: 10, label: 'Prestige cuvée Champagne', vq: 'champagne' },
   { re: both('cava', 'gran reserva|paraje'), types: FIZZ, from: 3, to: 12, nvFrom: 0, nvTo: 4, label: 'Cava Gran Reserva' },
-  { re: /\b(champagne|franciacorta|trento doc|trentodoc|cap classique|corpinnat|blanc de blancs|blanc de noirs)\b/, types: SPARK, from: 5, to: 20, nvFrom: 0, nvTo: 4, label: 'Champagne-method sparkling', vq: 'champagne', vqIf: /\bchampagne\b/ },
+  { re: /\b(champagne|franciacorta|trento doc|trentodoc|cap classique|corpinnat|blanc de blancs|blanc de noirs)\b/, types: SPARK, from: 5, to: 20, nvFrom: 0, nvTo: 4, label: 'Traditional-method sparkling', vq: 'champagne', vqIf: /\bchampagne\b/ },
   { re: /\b(prosecco|valdobbiadene|cartizze|cava|cremant|lambrusco|sekt|pet[- ]nat|petillant naturel|spumante|frizzante)\b/, types: FIZZ, from: 0, to: 3, nvFrom: 0, nvTo: 2, label: 'Fresh sparkling' },
 
   // ---- Rosé ----
@@ -819,10 +819,10 @@ export function scheduleBottles(w, today = new Date(), opts = {}) {
 }
 
 export const PLAN_BUCKETS = [
-  { key: 'overdue', label: 'Past window', hint: 'Open as soon as you can' },
+  { key: 'overdue', label: 'Past window', hint: 'Best enjoyed, shared or gifted soon' },
   { key: 'thisQ', label: 'This quarter', hint: '' },
   { key: 'nextQ', label: 'Next quarter', hint: '' },
-  { key: 'year', label: 'Following 6 months', hint: '' },
+  { key: 'year', label: 'Within a year', hint: '' },
   { key: 'later', label: 'Later', hint: 'Cellar these' },
 ];
 
