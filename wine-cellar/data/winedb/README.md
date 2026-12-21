@@ -151,6 +151,10 @@ How it compares:
   whose names use none of them is not a candidate, nor its producer's pick list.
   A producer named in full also beats another producer's cuvée found by its
   name alone ("Bruno Rocca" vs Montefili's "Bruno di Rocca").
+- A one-word alias or closed-up producer name that other producers' names
+  share ("Grange", "Belair") does not win when the producer field has other
+  distinctive words the entry doesn't account for: "Domaine de la Grange des
+  Pères" is not Penfolds Grange, "Comte Liger-Belair" is not Château de Bel-Air.
 - Near-misses count as producer words only within the producer field when it
   names something ("Cascina Francia" in the wine name is not Franzia, "Morgon"
   is not Morgan), and not when the query says another kind of house
@@ -186,8 +190,8 @@ real data: every producer queried with another producer's name (alone and with
 this producer's cuvée), with a random appellation as the wine name, and made-up
 names in generic labels ("Domaine Xyz Rouge", "Weingut Q Riesling Kabinett"),
 plus every wine by its own producer and wine, and second wines by their own name.
-On 19,170 wines: confident wrong matches 16 of 22,216 queries (0.07%; 12.0%
-before the fixes of December 2026), wrong pick lists 0.34% (2.9%), self-match
+On 19,170 wines: confident wrong matches 14 of 22,212 queries (0.06%; 12.0%
+before the fixes of December 2026), wrong pick lists 0.30% (2.9%), self-match
 exact 99.2%. The remaining hits are mostly made-up names one letter from a real
 one (OCR tolerance) and appellation fields that hold a wine name.
 

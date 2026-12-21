@@ -1063,6 +1063,22 @@ function leftoverPenalty(i, query, x, db, used, reasons) {
   return pen + Math.min(0.3, sig);
 }
 
+/**
+ * Whether a name matched through one word that is also a word of other producers'
+ * names is outnamed by the producer field: that field has other distinctive words
+ * which this entry's producer, wine, aliases and place don't account for. Then the
+ * query names another producer that shares the word, not this wine. Cases: a one-word
+ * alias ("Grange", Penfolds', vs "Domaine de la Grange des Pères"), a producer known
+ * by one word ("Château de Bel-Air", closed up "belair", vs "Comte Liger-Belair").
+ */
+function oneWordOutnamed(i, t, query, used, db) {
+  if (!query.evidence.length) return false;
+  const key = db.P[i].key;
+  if (!(db.postings.get(t) || []).some((j) => db.P[j].key !== key && db.P[j].core.includes(t))) return false;
+  const own = new Set([...db.P[i].core, ...db.W[i].toks, ...db.ctx[i].all, ...(db.A[i] || []).flat()]);
+  return query.evidence.some((k) => !used[k] && !own.has(query.q[k]) && !isNumeric(query.q[k]) && query.q[k].length > 2);
+}
+
 /** Score one entry, or null when it can't be this wine. */
 function scoreEntry(i, query, x, db) {
   const etype = TYPES[db.type[i]];
@@ -1086,6 +1102,14 @@ function scoreEntry(i, query, x, db) {
     const fuzzy = [];
     let P = producerScore(i, query, x, db, used, fuzzy);
     const w = db.wine(i);
+    // A closed-up producer name read from one query word ("belair") that other producers'
+    // names share, while the producer field names someone else ("Comte Liger-Belair").
+    if (P > 0 && db.P[i].compact && used.reduce((a, v) => a + v, 0) === 1
+      && oneWordOutnamed(i, db.P[i].compact, query, used, db)) {
+      P = 0;
+      used.fill(0);
+      fuzzy.length = 0;
+    }
     if (P > 0) {
       // Words the wine shares with the producer ("Carruades de Lafite", "Les Forts de Latour")
       // needn't appear twice, unless the name is nothing but the producer ("Romanée-Conti").
@@ -1120,7 +1144,7 @@ function scoreEntry(i, query, x, db) {
     const used = new Uint8Array(qlen);
     const fuzzy = [];
     const r = cover(al, null, query, x, used, query.ident, db.idf, fuzzy);
-    if (r.cov >= 0.85) {
+    if (r.cov >= 0.85 && !(al.length === 1 && oneWordOutnamed(i, al[0], query, used, db))) {
       paths.push({ base: r.cov - (namedLikeGrandVin(i, al, null, db) ? 0.05 : 0), used, fuzzy, P: paths.length ? paths[0].P : 0, why: 'alias matched' });
     }
   }

@@ -76,3 +76,21 @@ test('entryById: O(1) lookup by id', () => {
   assert.equal(entryById(db, null), null);
   for (const i of [0, 1, 1000, db.n - 1]) assert.equal(db.byId(db.entry(i).id), db.entry(i));
 });
+
+test('a one-word alias or name shared with other producers does not win over a producer field that names someone else', () => {
+  // "Grange" is an alias of Penfolds Grange, but "Domaine de la Grange des Pères" names a
+  // different producer whose other word ("Pères") Penfolds doesn't account for.
+  for (const producer of ['Domaine de la Grange des Pères', 'Grange des Pères', 'Domaine de la Grange des Peres']) {
+    const m = matchWine({ producer }, db);
+    assert.ok(!m || !m.entry, `${producer} → ${label(m)}`);
+    assert.equal(m?.producer, 'Domaine de la Grange des Pères', `${producer} → ${label(m)}`);
+    assert.ok(!m.candidates.some((e) => e.producer === 'Penfolds'), 'Penfolds is not in the pick list');
+  }
+  assert.equal(label(matchWine({ producer: 'Domaine de la Grange des Pères', name: 'Rouge', type: 'Red' }, db)), 'fra-domaine-de-la-grange-des-peres-rouge');
+  // The same with a closed-up one-word producer name: "belair" is not Château de Bel-Air here.
+  assert.equal(label(matchWine({ producer: 'Domaine du Comte Liger-Belair' }, db)), 'pick:Domaine du Comte Liger-Belair');
+  // The alias and the name still work on their own.
+  assert.equal(label(matchWine({ name: 'Grange' }, db)), 'anz-penfolds-grange');
+  assert.equal(label(matchWine({ producer: 'Penfolds', name: 'Grange' }, db)), 'anz-penfolds-grange');
+  assert.equal(matchWine({ producer: 'Château de Bel-Air' }, db).entry.producer, 'Château de Bel-Air');
+});
