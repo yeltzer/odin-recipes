@@ -177,6 +177,17 @@ How it compares:
   Latour") gives a pick list rather than a guess.
 - A wine name that is unique in the table ("Grange", "Sassicaia") matches on
   its own, at a lower score.
+- The specific bottling: a label naming a grape that the entry's wine name (or
+  its one grape) contradicts ("Howell Mountain Merlot" vs Howell Mountain Cabernet
+  Sauvignon) is never a confident match; blends, proprietary names and a back
+  label listing several grapes don't conflict. "Cabernet"/"Cab" alone stand for
+  Cabernet Sauvignon. A specific AVA in the appellation field or the label text
+  (not "Napa Valley", "Sonoma County", "California" or another region-sized one)
+  favours the entry with it, fills the wine name's place words ("Merlot" +
+  "Howell Mountain"), and stops a confident match to the producer's wine from
+  another or a broader appellation when one of its wines has that AVA. A single
+  vineyard the entry doesn't name (a known vineyard word, or the word before
+  "Vineyard"/"Ranch") stops a confident match too: the result is a pick list.
 - Type contradictions reject (a red entry for a sparkling query), except for a
   `Red` query, which is also what the label reader falls back to: it only costs
   a little. Country contradictions cost 0.2; the appellation breaks ties.
@@ -190,9 +201,9 @@ real data: every producer queried with another producer's name (alone and with
 this producer's cuvée), with a random appellation as the wine name, and made-up
 names in generic labels ("Domaine Xyz Rouge", "Weingut Q Riesling Kabinett"),
 plus every wine by its own producer and wine, and second wines by their own name.
-On 19,170 wines: confident wrong matches 14 of 22,212 queries (0.06%; 12.0%
+On 19,808 wines: confident wrong matches 25 of 22,726 queries (0.11%; 12.0%
 before the fixes of December 2026), wrong pick lists 0.30% (2.9%), self-match
-exact 99.2%. The remaining hits are mostly made-up names one letter from a real
+exact 99.3%. The remaining hits are mostly made-up names one letter from a real
 one (OCR tolerance) and appellation fields that hold a wine name.
 
 ## Windows
