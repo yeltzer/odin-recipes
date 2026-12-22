@@ -2,7 +2,7 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
-    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self'; connect-src 'self' https://api.anthropic.com https://cdn.jsdelivr.net; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; font-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'" />
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self'; connect-src 'self' https://api.anthropic.com https://api.github.com https://cdn.jsdelivr.net; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; font-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <title>Cellarbook — Wine Cellar Tracker</title>
     <meta name="description" content="Track your wine cellar: add bottles from a label photo, log what you open, and see what to drink this quarter." />
@@ -41,6 +41,7 @@
             <h1 id="dash-title">Your cellar</h1>
           </div>
         </div>
+        <p class="notice backup-warning" id="backup-warning" hidden><span></span> <a href="#settings">Open Settings</a></p>
         <div class="kpis" id="kpis"></div>
 
         <section class="panel" aria-labelledby="plan-title">
@@ -116,7 +117,10 @@
             <p class="eyebrow" id="cellar-count"></p>
             <h1 id="cellar-title">Cellar</h1>
           </div>
-          <a class="btn btn-primary" href="#add">Add a bottle</a>
+          <div class="head-actions">
+            <button class="btn" type="button" data-takeout>Scan to take out</button>
+            <a class="btn btn-primary" href="#add">Add a bottle</a>
+          </div>
         </div>
         <nav class="layout-toggle" id="cellar-layout" aria-label="Cellar layout">
           <a class="btn btn-sm" href="#cellar" id="view-toggle-list" data-layout="list"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5h18v2H3zm0 6h18v2H3zm0 6h18v2H3z"/></svg>List</a>
@@ -180,6 +184,7 @@
             <input type="file" accept="image/*" id="photo-library" hidden tabindex="-1" aria-hidden="true" />
             <button class="btn btn-lg btn-ghost" id="manual-entry" type="button">Type it in</button>
           </div>
+          <p class="small takeout-link">Drinking one instead? <button class="btn-text" type="button" data-takeout>Scan a bottle to take it out</button></p>
           <p class="muted small" id="reader-hint"></p>
           <div class="progress" id="scan-progress" hidden><span></span><em></em></div>
           <div class="scan-actions" id="scan-help" hidden></div>
@@ -283,9 +288,63 @@
           <div class="lookup-panel ref-panel" id="ref-bulk-panel" hidden></div>
         </section>
 
+        <section class="panel" id="backup-panel" aria-labelledby="backup-title">
+          <h2 id="backup-title" tabindex="-1">Automatic backup</h2>
+          <p class="small" id="backup-status" role="status" aria-live="polite"></p>
+          <div id="backup-connect" hidden>
+            <p class="muted small">Saves a copy of your cellar to a private GitHub repository of your own whenever something changes, so a lost phone or cleared browser doesn’t cost you your cellar. Older versions are kept. This sends your wines, notes, history and label photos to GitHub.</p>
+            <details class="backup-steps">
+              <summary>How to set it up (about 5 minutes, once)</summary>
+              <ol class="small">
+                <li><a href="https://github.com/new?name=cellar-backup&amp;visibility=private" target="_blank" rel="noopener noreferrer">Create a repository on GitHub</a>. Name it <strong>cellar-backup</strong>, choose <strong>Private</strong>, and create it.</li>
+                <li><a href="https://github.com/settings/personal-access-tokens/new?name=Cellar%20backup&amp;contents=write" target="_blank" rel="noopener noreferrer">Create an access key for it</a> (GitHub calls it a fine-grained personal access token).
+                  <ul>
+                    <li>Expiration: the longest you’re comfortable with. When it runs out, backups stop until you make a new one.</li>
+                    <li>Repository access: <strong>Only select repositories</strong>, then pick <strong>cellar-backup</strong>.</li>
+                    <li>Permissions: add <strong>Contents</strong> and set it to <strong>Read and write</strong>.</li>
+                  </ul>
+                </li>
+                <li>Generate the key and copy it. GitHub shows it only once, so save it in your password manager too: you’ll need it to restore.</li>
+                <li>Enter both below.</li>
+              </ol>
+            </details>
+            <form id="backup-form" class="form-grid" novalidate>
+              <label>Repository
+                <input id="backup-repo" name="username" type="text" autocomplete="username" autocapitalize="none" autocorrect="off" spellcheck="false" placeholder="your-name/cellar-backup" />
+              </label>
+              <label>Access key
+                <input id="backup-token" name="password" type="password" autocomplete="current-password" placeholder="github_pat_…" aria-describedby="backup-token-note" />
+                <small class="muted" id="backup-token-note">Kept in this browser and sent only to api.github.com. Never included in a backup.</small>
+              </label>
+              <div class="span-2 btn-row"><button class="btn btn-primary" type="submit">Connect</button></div>
+            </form>
+          </div>
+          <div id="backup-choose" hidden>
+            <div class="btn-row">
+              <button class="btn btn-primary" type="button" id="backup-choose-restore">Restore the backup here</button>
+              <button class="btn" type="button" id="backup-choose-replace">Replace it with this cellar</button>
+            </div>
+          </div>
+          <div id="backup-linked" hidden>
+            <div class="btn-row">
+              <button class="btn" type="button" id="backup-now">Back up now</button>
+              <button class="btn" type="button" id="backup-restore">Restore…</button>
+            </div>
+          </div>
+          <div id="backup-versions" hidden>
+            <label for="backup-version">Version to restore</label>
+            <select id="backup-version"></select>
+            <div class="btn-row">
+              <button class="btn btn-primary" type="button" id="backup-version-go">Restore this version</button>
+              <button class="btn btn-ghost" type="button" id="backup-version-cancel">Cancel</button>
+            </div>
+          </div>
+          <div class="btn-row" id="backup-off-row" hidden><button class="btn btn-sm btn-ghost" type="button" id="backup-off">Disconnect</button></div>
+        </section>
+
         <section class="panel">
           <h2>Your data</h2>
-          <p class="muted small">Everything is stored in this browser. Export a backup regularly. CSV import accepts files exported from other cellar apps (for example CellarTracker, Vivino or InVintory) or a spreadsheet. Imported files are checked field by field, and restoring a backup replaces your cellar in one step: if anything goes wrong, your current data is left as it was.</p>
+          <p class="muted small">Everything is stored in this browser. Turn on automatic backup above, or export a backup regularly. CSV import accepts files exported from other cellar apps (for example CellarTracker, Vivino or InVintory) or a spreadsheet. Imported files are checked field by field, and restoring a backup replaces your cellar in one step: if anything goes wrong, your current data is left as it was.</p>
           <div class="btn-row">
             <button class="btn" id="export-csv" type="button">Export CSV</button>
             <button class="btn" id="export-history-csv" type="button">Export history CSV</button>
@@ -333,6 +392,25 @@
     </dialog>
 
     <!-- Drink / remove bottle -->
+    <!-- Take a bottle out by photographing it -->
+    <dialog id="dlg-takeout" class="sheet sheet-sm" aria-labelledby="takeout-title">
+      <div class="sheet-body">
+        <h2 id="takeout-title">Take out a bottle</h2>
+        <p id="takeout-status" role="status" aria-live="polite"></p>
+        <ul class="takeout-list" id="takeout-list"></ul>
+        <div class="btn-row">
+          <button class="btn btn-primary" type="button" data-pick="takeout-camera">Take photo</button>
+          <button class="btn" type="button" data-pick="takeout-library">Choose photo</button>
+          <input type="file" accept="image/*" capture="environment" id="takeout-camera" hidden tabindex="-1" aria-hidden="true" />
+          <input type="file" accept="image/*" id="takeout-library" hidden tabindex="-1" aria-hidden="true" />
+        </div>
+        <div class="btn-row end">
+          <button class="btn btn-ghost" type="button" id="takeout-find">Find it in my cellar</button>
+          <button class="btn btn-ghost" type="button" id="takeout-cancel">Cancel</button>
+        </div>
+      </div>
+    </dialog>
+
     <dialog id="dlg-drink" class="sheet sheet-sm" aria-labelledby="drink-title">
       <form method="dialog" id="drink-form" class="sheet-body">
         <h2 id="drink-title">Open a bottle</h2>

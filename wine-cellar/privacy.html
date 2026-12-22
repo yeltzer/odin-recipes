@@ -27,14 +27,14 @@
     <main id="main" tabindex="-1">
       <article>
         <h1>Privacy policy</h1>
-        <p class="legal-meta">Version 1 · Last updated 20 December 2026</p>
+        <p class="legal-meta">Version 2 · Last updated 22 December 2026</p>
 
         <section class="legal-summary" aria-labelledby="summary-title">
           <h2 id="summary-title" class="sr-only">Summary</h2>
           <ul>
             <li><strong>No account, no ads, no analytics, no tracking.</strong> Your cellar stays on your device.</li>
             <li>We, the developer, don’t run a server and never receive your data.</li>
-            <li>Data leaves your device only when you use an optional Claude feature (label reading or drinking-window lookup). It then goes to <strong>Anthropic</strong>, under <strong>your own</strong> Anthropic account and API key.</li>
+            <li>Data leaves your device only when you use an optional feature. Claude features (label reading or drinking-window lookup) send it to <strong>Anthropic</strong>, under <strong>your own</strong> Anthropic account and API key. Automatic backup sends it to <strong>GitHub</strong>, to a private repository in <strong>your own</strong> account.</li>
             <li>You can export everything, and erase everything, from Settings.</li>
           </ul>
         </section>
@@ -76,13 +76,14 @@
 
         <section aria-labelledby="on-device">
           <h2 id="on-device">2. Data stored on your device</h2>
-          <p>Everything you enter is saved in your browser’s local database (IndexedDB) on this device, in the app’s own storage. It isn’t synced to other devices or uploaded anywhere by the app. It includes:</p>
+          <p>Everything you enter is saved in your browser’s local database (IndexedDB) on this device, in the app’s own storage. It isn’t uploaded anywhere by the app unless you turn on automatic backup (section 7). It includes:</p>
           <ul>
             <li>your wines: names, vintages, quantities, storage locations, prices, values, scores, notes and drinking windows;</li>
             <li>label photos you attach, reduced to at most 640 pixels;</li>
             <li>your history of bottles opened, gifted, sold or spoiled, with dates, ratings and tasting notes;</li>
             <li>your storage map and a monthly record of your cellar’s value;</li>
-            <li>your settings, including your Anthropic API key if you add one (unless you choose to keep it only until you close the tab), and whether you allowed label photos to be sent to Anthropic.</li>
+            <li>your settings, including your Anthropic API key if you add one (unless you choose to keep it only until you close the tab), and whether you allowed label photos to be sent to Anthropic;</li>
+            <li>if you turn on automatic backup, the repository’s name and your GitHub access key.</li>
           </ul>
           <p>The app also keeps its own files (code, styles, fonts and icons) in the browser’s cache so that it works offline, and, if you use on-device text recognition, the model or language data for it (see section 5).</p>
           <p>If you install the app on a phone, your device’s own backup (for example iCloud or Google backup) may include this storage, depending on your device settings. That backup is governed by your device provider’s terms, not by us.</p>
@@ -128,6 +129,7 @@
                 <tr><td data-label="Service">The site hosting the app (GitHub Pages, for the web version)</td><td data-label="When">When you open or update the app</td><td data-label="What it receives">Your IP address and the app files requested. GitHub keeps server logs under the <a href="https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement" rel="noopener noreferrer">GitHub privacy statement</a>. None of your cellar data is sent.</td></tr>
                 <tr><td data-label="Service">Anthropic (<code>api.anthropic.com</code>)</td><td data-label="When">Only when you use label reading with Claude or a drinking-window lookup</td><td data-label="What it receives">What sections 3 and 4 describe, and your IP address</td></tr>
                 <tr><td data-label="Service">jsDelivr (<code>cdn.jsdelivr.net</code>)</td><td data-label="When">The first time you use on-device text recognition</td><td data-label="What it receives">Your IP address and the model or language files requested</td></tr>
+                <tr><td data-label="Service">GitHub (<code>api.github.com</code>)</td><td data-label="When">Only if you turn on automatic backup: when the app opens, after changes, and when you restore</td><td data-label="What it receives">What section 7 describes, your access key and your IP address</td></tr>
               </tbody>
             </table>
           </div>
@@ -136,7 +138,8 @@
 
         <section aria-labelledby="exports">
           <h2 id="exports">7. Exports and backups</h2>
-          <p>CSV exports, JSON backups and calendar (.ics) files are created on your device and saved where you choose. Once saved or shared, they are under your control. A JSON backup contains all your wines, photos, history and storage map, but not your API key.</p>
+          <p>CSV exports, JSON backups and calendar (.ics) files are created on your device and saved where you choose. Once saved or shared, they are under your control. A JSON backup contains all your wines, photos, history, storage map and display settings, but not your keys.</p>
+          <p><strong>Automatic backup (optional, off by default).</strong> If you connect a GitHub repository in Settings, the app sends your wines, notes, prices, storage locations, history, label photos, storage map, value history and display settings from your device straight to <strong>GitHub, Inc.</strong>, a company in the United States, whenever they change. They are stored in your own private repository, under your GitHub account and the <a href="https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement" rel="noopener noreferrer">GitHub privacy statement</a>. We never receive them. The app refuses to back up to a public repository. Earlier versions are kept, so something you delete in the app can still be in an older backup. To stop, choose Settings → Automatic backup → Disconnect. To delete the backups, delete the repository on GitHub.</p>
         </section>
 
         <section aria-labelledby="retention">
@@ -147,7 +150,7 @@
             <li>use <strong>Settings → Your data → Erase all data</strong>, which removes every wine, history entry and setting (including your API key), the on-device text-recognition data and the app’s cached data, leaving only the app’s own files so it still opens;</li>
             <li>clear this site’s data in your browser settings, or uninstall the app, which removes everything.</li>
           </ul>
-          <p>Erasing data on your device doesn’t delete what Anthropic already received. Anthropic keeps that under its own retention rules (section 3). Contact Anthropic about it, or manage it through your Anthropic account.</p>
+          <p>Erasing data on your device doesn’t delete what Anthropic already received. Anthropic keeps that under its own retention rules (section 3). Contact Anthropic about it, or manage it through your Anthropic account. It doesn’t delete automatic backups on GitHub either: delete the repository to remove those (section 7).</p>
         </section>
 
         <section aria-labelledby="legal-bases">
@@ -155,6 +158,7 @@
           <ul>
             <li>Storing your cellar on your device is necessary to provide the app you asked to use.</li>
             <li>Sending a photo or wine details to Anthropic is based on your consent, which you give by choosing to use Claude. You can withdraw it at any time, as described in section 3. Withdrawing doesn’t affect requests already made.</li>
+            <li>Backing up to GitHub is based on your consent, which you give by connecting a repository. You can withdraw it by disconnecting.</li>
           </ul>
         </section>
 
@@ -165,7 +169,7 @@
 
         <section aria-labelledby="transfers">
           <h2 id="transfers">11. International transfers</h2>
-          <p>If you use Claude, your photo or wine details go to Anthropic in the United States. That transfer is made by you, to your own Anthropic account, under Anthropic’s terms, which include its data-processing terms. jsDelivr and GitHub may also process your IP address outside your country.</p>
+          <p>If you use Claude, your photo or wine details go to Anthropic in the United States. That transfer is made by you, to your own Anthropic account, under Anthropic’s terms, which include its data-processing terms. Automatic backups, if you turn them on, go to GitHub in the United States in the same way, under your GitHub account’s terms. jsDelivr and GitHub may also process your IP address outside your country.</p>
         </section>
 
         <section aria-labelledby="children">
@@ -175,7 +179,7 @@
 
         <section aria-labelledby="security">
           <h2 id="security">13. Security</h2>
-          <p>Your data and API key are stored unencrypted in this browser’s storage, like other website data, and anyone who can use your device can see them. In the web version, other websites served from the same address (the same <code>github.io</code> origin) can technically read this storage too. To keep the key out of lasting storage, choose Settings → Label reading → Keep the key → “Only until I close this tab”. Use an API key you create only for this app, set a monthly spending limit on it in the Anthropic Console, and revoke it if your device is lost.</p>
+          <p>Your data, API key and GitHub access key are stored unencrypted in this browser’s storage, like other website data, and anyone who can use your device can see them. In the web version, other websites served from the same address (the same <code>github.io</code> origin) can technically read this storage too. To keep the key out of lasting storage, choose Settings → Label reading → Keep the key → “Only until I close this tab”. Use an API key you create only for this app, set a monthly spending limit on it in the Anthropic Console, and revoke it if your device is lost. Likewise, limit a GitHub access key to the backup repository only, and delete it on GitHub if your device is lost.</p>
         </section>
 
         <section aria-labelledby="changes">

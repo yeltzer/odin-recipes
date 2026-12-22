@@ -7,6 +7,8 @@ import {
 import { loadWineDb, matchWine, entryLabel, fold } from './winedb.js';
 import { searchReference, ocrMatchScore } from './refsearch.js';
 import { interpretReading } from './labeltext.js';
+import { matchCellar } from './cellarmatch.js';
+import { createBackup, parseRepo, tokenProblem } from './backup.js';
 import { lookupWindow, lookupToWineFields, estimateLookupCost, formatCost } from './lookup.js';
 import { resizeImage, resizeImageSet, ocrLabel, claudeReadLabel, terminateOcr, BOTTLE_SIZES } from './label.js';
 import { barChart, proportionBars, dataTable, lineChart } from './charts.js';
@@ -27,7 +29,10 @@ import {
 // copy from the database. Writes that change a record also re-read it first
 // (see freshWine), so a tab that hasn't caught up yet can't overwrite newer data.
 const channel = typeof BroadcastChannel === 'function' ? new BroadcastChannel('cellarbook') : null;
-const announce = () => { try { channel?.postMessage({ type: 'changed', at: Date.now() }); } catch { /* closed */ } };
+const announce = () => {
+  try { channel?.postMessage({ type: 'changed', at: Date.now() }); } catch { /* closed */ }
+  backup.schedule().catch(() => {});
+};
 const WRITES = ['put', 'putMany', 'delete', 'deleteMany', 'clear', 'setSetting', 'replaceAll', 'deleteWine', 'putWineAndConsumed', 'clearCellar'];
 const db = Object.fromEntries(Object.entries(rawDb).map(([k, f]) => [k, WRITES.includes(k)
   ? (...args) => f(...args).then((r) => { announce(); return r; })
@@ -136,7 +141,9 @@ async function init() {
   setupAdd();
   setupSettings();
   setupRefBulk();
+  setupBackup();
   setupDrinkDialog();
+  setupTakeOut();
   setupPicks();
   setupPlanExport();
   setupMap();
@@ -159,6 +166,156 @@ async function init() {
   if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
     navigator.serviceWorker.register('sw.js').catch(() => {});
   }
+}
+
+// ---------- Automatic backup (js/backup.js) ----------
+const BACKUP_KEY = 'githubBackup'; // the connection, key included; never part of a backup
+const BACKUP_SETTINGS = ['currency', 'theme', 'icsMode', 'reader'];
+/** What a backup holds. No keys, consents or anything that spends money. */
+const backupData = ({ wines, consumed, racks, valueSnapshots, settings }) => ({
+  app: 'cellarbook', version: 1, exportedAt: new Date().toISOString(), wines, consumed, racks, valueSnapshots,
+  settings: Object.fromEntries(BACKUP_SETTINGS.map((k) => [k, settings[k]])),
+});
+/** Display settings from a backup, if they are ones the app offers. */
+function backupSettings(s) {
+  const out = {};
+  if (!s || typeof s !== 'object') return out;
+  if (typeof s.currency === 'string' && s.currency.trim().length <= 3) out.currency = s.currency.trim();
+  if (['', 'light', 'dark'].includes(s.theme)) out.theme = s.theme;
+  if (ICS_MODES.includes(s.icsMode)) out.icsMode = s.icsMode;
+  if (['auto', 'claude', 'ocr', 'off'].includes(s.reader)) out.reader = s.reader;
+  return out;
+}
+let backupConfig = null; // last seen connection, for display
+const backup = createBackup({
+  store: {
+    get: () => rawDb.getSetting(BACKUP_KEY, null),
+    set: async (cfg) => {
+      if (cfg) await rawDb.setSetting(BACKUP_KEY, cfg); else await rawDb.delete('settings', BACKUP_KEY);
+      backupConfig = cfg;
+    },
+  },
+  // Read from the database, not this tab's memory: another tab may have changed it.
+  collect: async () => {
+    const [wines, consumed, racks, snaps, ...vals] = await Promise.all([
+      rawDb.all('wines'), rawDb.all('consumed'), rawDb.getSetting(RACKS_SETTING, []), rawDb.getSetting(SNAPSHOTS_KEY, []),
+      ...BACKUP_SETTINGS.map((k) => rawDb.getSetting(k, DEFAULT_SETTINGS[k])),
+    ]);
+    return backupData({ wines, consumed, racks: sanitizeRacks(racks), valueSnapshots: sanitizeSnapshots(snaps),
+      settings: Object.fromEntries(BACKUP_SETTINGS.map((k, i) => [k, vals[i]])) });
+  },
+  onStatus: () => renderBackup(),
+});
+
+function backupStatus(cfg) {
+  if (backup.progress()) return backup.progress();
+  if (!cfg) return 'Off. Your cellar is stored only in this browser.';
+  if (cfg.errorCode === 'offline') return `You’re offline. The latest changes will be backed up when you’re connected.${cfg.lastAt ? ` Last backup: ${agoText(cfg.lastAt)}.` : ''}`;
+  if (cfg.error && cfg.errorCode !== 'choose') return `Not backing up: ${cfg.error}${cfg.lastAt ? ` Last backup: ${agoText(cfg.lastAt)}.` : ''}`;
+  if (!cfg.linked) return `${cfg.errorCode === 'choose' ? cfg.error : `There is already a cellar backup in ${cfg.repo}.`} Restoring replaces what’s in this app. Replacing the backup keeps the old one as an earlier version.`;
+  if (!cfg.lastAt) return `On, saving to ${cfg.repo}. The first backup happens when you add a wine.`;
+  return `On, saving to ${cfg.repo}. Last backup: ${agoText(cfg.lastAt)}.`;
+}
+function agoText(iso) {
+  const min = Math.round((Date.now() - Date.parse(iso)) / 60000);
+  if (!(min >= 0)) return 'unknown';
+  if (min < 1) return 'just now';
+  if (min < 60) return `${plural(min, 'minute')} ago`;
+  if (min < 24 * 60) return `${plural(Math.round(min / 60), 'hour')} ago`;
+  return `${plural(Math.round(min / 1440), 'day')} ago`;
+}
+const backupNeedsYou = (cfg) => !!cfg && (['auth', 'write', 'missing', 'public', 'choose'].includes(cfg.errorCode)
+  || (!!cfg.dirtySince && Date.now() - Date.parse(cfg.dirtySince) > 3 * 86400000));
+async function renderBackup() {
+  const cfg = await rawDb.getSetting(BACKUP_KEY, null).catch(() => null);
+  backupConfig = cfg;
+  const busy = !!backup.progress();
+  const text = backupStatus(cfg);
+  if ($('#backup-status').textContent !== text) $('#backup-status').textContent = text;
+  $('#backup-connect').hidden = !!cfg;
+  $('#backup-choose').hidden = !cfg || cfg.linked;
+  $('#backup-linked').hidden = !cfg?.linked;
+  $('#backup-off-row').hidden = !cfg;
+  if (!cfg) $('#backup-versions').hidden = true;
+  $$('#backup-panel button:not(#backup-off)').forEach((b) => { b.disabled = busy; });
+  const warn = $('#backup-warning');
+  warn.hidden = !backupNeedsYou(cfg);
+  if (!warn.hidden) warn.querySelector('span').textContent = cfg.errorCode === 'choose' ? 'Automatic backup is paused: choose which cellar to keep.' : 'Your cellar isn’t being backed up.';
+}
+/** Fetch a version and, once confirmed, replace this cellar with it. */
+async function restoreFromGithub(commit) {
+  try {
+    const { data, done } = await backup.fetchVersion(commit);
+    // Backups to it start only once its contents are safely in here.
+    if (await restoreBackup(data, { after: done })) $('#backup-versions').hidden = true;
+  } catch (err) {
+    if (err?.code !== 'stopped') toast(`Couldn’t restore: ${err.message}`, true);
+  }
+  await renderBackup();
+  backup.schedule().catch(() => {});
+}
+function setupBackup() {
+  $('#backup-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const repo = parseRepo($('#backup-repo').value);
+    const token = $('#backup-token').value.trim();
+    const problem = repo ? tokenProblem(token) : 'Enter the repository as your-name/cellar-backup.';
+    if (problem) {
+      toast(problem, true);
+      $(repo ? '#backup-token' : '#backup-repo').focus();
+      return;
+    }
+    try {
+      const r = await backup.connect({ token, repo });
+      $('#backup-token').value = '';
+      toast({ choose: 'Connected. There is a backup here already', waiting: 'Connected' }[r] || 'Connected and backed up');
+    } catch (err) {
+      toast(err.message, true);
+    }
+    await renderBackup();
+    if (backupConfig) $('#backup-title').focus();
+  });
+  $('#backup-now').addEventListener('click', async () => {
+    try {
+      const r = await backup.backUpNow();
+      toast({ same: 'Nothing has changed since the last backup', empty: 'Your cellar is empty, so the last backup was left as it is' }[r] || 'Backed up');
+    } catch (err) { if (err?.code !== 'stopped') toast(err.message, true); }
+    renderBackup();
+  });
+  $('#backup-choose-restore').addEventListener('click', () => restoreFromGithub());
+  $('#backup-choose-replace').addEventListener('click', async () => {
+    if (!state.wines.length && !state.consumed.length) { toast('Your cellar is empty: there is nothing to back up yet', true); return; }
+    if (!confirm('Replace the backup on GitHub with the cellar in this app?\n\nThe current backup stays available as an earlier version.')) return;
+    try { await backup.backUpNow({ takeOver: true }); toast('Backed up'); } catch (err) { if (err?.code !== 'stopped') toast(err.message, true); }
+    renderBackup();
+  });
+  $('#backup-restore').addEventListener('click', async () => {
+    try {
+      const list = await backup.versions();
+      if (!list.length) { toast('There are no backups yet', true); return; }
+      $('#backup-version').replaceChildren(...list.map((v) => {
+        const d = new Date(v.date);
+        return new Option(`${Number.isNaN(+d) ? 'Unknown date' : d.toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })}: ${v.message.replace(/^Cellar backup: /, '')}`, v.commit);
+      }));
+      $('#backup-versions').hidden = false;
+      $('#backup-version').focus();
+    } catch (err) { toast(err.message, true); }
+  });
+  $('#backup-version-go').addEventListener('click', () => restoreFromGithub($('#backup-version').value));
+  $('#backup-version-cancel').addEventListener('click', () => { $('#backup-versions').hidden = true; $('#backup-restore').focus(); });
+  $('#backup-off').addEventListener('click', async () => {
+    if (!confirm('Stop automatic backup and forget the access key?\n\nThe backups already on GitHub stay there.')) return;
+    await backup.disconnect();
+    await renderBackup();
+    toast('Automatic backup is off');
+    $('#backup-title').focus();
+  });
+  window.addEventListener('online', () => backup.schedule().catch(() => {}));
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'hidden') backup.flush(); else backup.schedule().catch(() => {});
+  });
+  renderBackup();
+  backup.schedule().catch(() => {}); // catch up on anything the last visit didn't get to save
 }
 
 /** Reload everything from the database (another tab changed it) and redraw in place. */
@@ -340,7 +497,7 @@ function renderDashboard() {
     $('#plan-tiles').innerHTML = '';
     $('#plan-list').innerHTML = `<div class="empty">
       <p><strong>Your cellar is empty.</strong> Photograph a label to add your first bottle, import a CSV, or explore with sample data.</p>
-      <div class="btn-row"><a class="btn btn-primary" href="#add">Add a bottle</a><button class="btn" id="empty-sample">Load sample cellar</button></div></div>`;
+      <div class="btn-row"><a class="btn btn-primary" href="#add">Add a bottle</a><button class="btn" id="empty-sample">Load sample cellar</button><a class="btn" href="#settings" id="empty-restore">Restore a backup</a></div></div>`;
     $('#empty-sample').addEventListener('click', loadSample);
   } else {
     renderPlan(wines, now);
@@ -1158,7 +1315,7 @@ function openWine(id, focusAct = null, { slot = null } = {}) {
     ['Type', w.type], ['Grape', w.varietal], ['Appellation', w.appellation], ['Region', w.region], ['Country', w.country],
     ['Size', w.sizeMl ? `${w.sizeMl} ml` : ''], ['Location', [w.location, w.bin].filter(Boolean).join(', ')],
     ['Purchased', [w.purchaseDate && fmtDate(w.purchaseDate), w.purchasePrice && money(w.purchasePrice)].filter(Boolean).join(', ')],
-    ['Value', w.value ? `${money(w.value)} a bottle (estimate, not an appraisal)` : ''], ['Score', w.score ? String(w.score) : ''],
+    ['Market price', w.value ? `${money(w.value)} a bottle (estimate, not an appraisal)` : marketRange(refEntry(w.refId), w.sizeMl)], ['Score', w.score ? String(w.score) : ''],
   ].filter(([, v]) => v);
   const where = findWineSlots(w, state.racks);
   const loose = unplacedCount(w);
@@ -1379,7 +1536,7 @@ let pendingPhoto = null;
 function renderAdd() {
   const mode = readerMode();
   $('#reader-hint').textContent = {
-    claude: `Claude will read the label: the photo is sent to Anthropic with your API key${hasClaudeConsent() ? '' : ' (you’ll be asked first)'}. It identifies the wine and suggests a drinking window and value.`,
+    claude: `Claude will read the label: the photo is sent to Anthropic with your API key${hasClaudeConsent() ? '' : ' (you’ll be asked first)'}. It identifies the wine and suggests a drinking window and market price.`,
     ocr: 'On-device text recognition (English, French, Italian, Spanish, German and Portuguese labels) reads the label and looks the words up in the reference table. The photo stays on this device. The first scan downloads the reader (about 19 MB); after that it works offline. If it can’t make out the lettering, find the wine by name below, or add an Anthropic API key in Settings for full wine recognition.',
     off: 'Label reading is off. The photo will be attached to the bottle.',
   }[mode];
@@ -1512,6 +1669,102 @@ function readLabel(...args) {
   return mine;
 }
 
+// What a wine of each reference-table tier typically sells for in the US, a 750 ml bottle:
+// [from, to, one rough figure for the middle]. Broad on purpose: the table has no prices.
+const TIER_PRICES = { everyday: [0, 20, 15], premium: [20, 60, 35], fine: [60, 200, 110], icon: [200, 0, 300] };
+/** { text: "US$60–$200", mid } for a reference entry and bottle size, or null. */
+function typicalPrice(entry, sizeMl = 750) {
+  const t = TIER_PRICES[entry?.tier];
+  if (!t) return null;
+  const [from, to, mid] = t.map((n) => Math.round((n * (Number(sizeMl) || 750)) / 750));
+  const usd = (n) => `$${n.toLocaleString()}`;
+  return { mid, text: !from ? `under US${usd(to)}` : !to ? `US${usd(from)} or more` : `US${usd(from)}–${usd(to)}` };
+}
+
+const marketRange = (entry, sizeMl) => {
+  const p = typicalPrice(entry, sizeMl);
+  return p ? `typically ${p.text} a bottle` : '';
+};
+
+// ---------- Take a bottle out by photo ----------
+// Reads the label like "Add a bottle" does, finds it among the wines in the cellar, then opens the
+// same sheet as "Open": nothing leaves the inventory until that is confirmed. The photo isn't kept.
+let takeoutSeq = 0;
+async function readForTakeOut(big, sharp, say) {
+  const ocr = async () => {
+    say('Loading text recognition…');
+    const tbl = await getRefDb();
+    const res = await ocrLabel(sharp, (p, phase) => say(phase === 'loading' ? 'Loading text recognition…' : 'Reading label…'),
+      { score: (text) => (tbl ? ocrMatchScore(text, tbl) : 0) });
+    const r = interpretReading(res, tbl);
+    return { text: [r.readText, ...(res.texts || [])].join('\n'), fields: r.fields, entry: r.entry };
+  };
+  if (readerMode() !== 'claude') return ocr(); // also when reading is off: this was asked for, and stays on the device
+  if (!hasClaudeConsent()) {
+    const choice = await askClaudeConsent();
+    if (choice === 'cancel') return null;
+    if (choice !== 'send') return ocr();
+    try { await setClaudeConsent(true); } catch (err) { dbError(err, 'remember your choice'); }
+  }
+  say('Claude is reading the label…');
+  try {
+    const { fields = {} } = await claudeReadLabel(big, state.settings.apiKey, state.settings.model || 'claude-opus-5-5');
+    return { text: '', fields, entry: null };
+  } catch (err) {
+    if (!OCR_FALLBACK.has(err?.code)) throw err;
+    return ocr();
+  }
+}
+function setupTakeOut() {
+  const dlg = $('#dlg-takeout');
+  const status = $('#takeout-status');
+  const list = $('#takeout-list');
+  const say = (t) => { if (status.textContent !== t) status.textContent = t; };
+  const takeOut = (id) => { dlg.close(); openDrink(id); };
+  const show = (matches) => {
+    list.innerHTML = matches.map(({ wine: w, otherVintage }) => `<li><button class="btn" type="button" data-id="${esc(w.id)}">
+      <strong>${esc(wineTitle(w))} ${esc(vintageLabel(w))}</strong>
+      <span class="muted small">${esc([`${w.quantity} in cellar`, [w.location, w.bin].filter(Boolean).join(', '), otherVintage ? 'different vintage from the label' : ''].filter(Boolean).join(', '))}</span></button></li>`).join('');
+  };
+  list.addEventListener('click', (e) => { const b = e.target.closest('[data-id]'); if (b) takeOut(b.dataset.id); });
+  $$('[data-takeout]').forEach((b) => b.addEventListener('click', () => {
+    if (!state.wines.some((w) => Number(w.quantity) > 0)) { toast('Your cellar is empty: there is nothing to take out', true); return; }
+    list.replaceChildren();
+    say('Photograph the front label. You confirm before anything is removed.');
+    dlg.showModal();
+  }));
+  $('#takeout-cancel').addEventListener('click', () => dlg.close());
+  $('#takeout-find').addEventListener('click', () => { dlg.close(); go('cellar'); $('#f-search').focus(); });
+  dlg.addEventListener('close', () => { takeoutSeq++; }); // a reading still running no longer counts
+  const onFile = async (e) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    const seq = ++takeoutSeq;
+    const current = () => seq === takeoutSeq && dlg.open;
+    list.replaceChildren();
+    say('Preparing the photo…');
+    try {
+      const [big, sharp] = await resizeImageSet(file, [[1280, 0.85], [2048, 0.9]]);
+      // The reader can't do two photos at once: wait for one being read for "Add a bottle".
+      const job = scanQueue.then(() => (current() ? readForTakeOut(big, sharp, (t) => { if (current()) say(t); }) : null));
+      scanQueue = job.catch(() => {});
+      const read = await job;
+      if (!current()) return;
+      if (!read) { say('Label not read. Take another photo, or find the bottle in your cellar.'); return; }
+      const { matches, clear } = matchCellar(state.wines, read);
+      if (clear) { takeOut(matches[0].wine.id); return; }
+      show(matches);
+      say(matches.length ? 'Which bottle is it?' : 'Couldn’t match this label to a bottle in your cellar. Try a closer, straight-on photo, or find it by name.');
+      list.querySelector('button')?.focus();
+    } catch (err) {
+      if (current()) say(`Couldn’t read the label: ${String(err?.message || err).replace(/\.$/, '')}. You can find the bottle in your cellar instead.`);
+    }
+  };
+  $('#takeout-camera').addEventListener('change', onFile);
+  $('#takeout-library').addEventListener('change', onFile);
+}
+
 async function readOneLabel(seq, dataUrl, ocrUrl = dataUrl, forceMode = '') {
   hideScanHelp();
   lastScan = { dataUrl, ocrUrl };
@@ -1559,7 +1812,7 @@ async function readOneLabel(seq, dataUrl, ocrUrl = dataUrl, forceMode = '') {
     return read.fields;
   };
   const ocrMessage = (f) => {
-    if (scanRef?.entry) return `Matched the label to ${entryLabel(scanRef.entry)} in the reference table. Check the details and save.`;
+    if (scanRef?.entry) return `Matched the label to ${entryLabel(scanRef.entry)} in the reference table.${typicalPrice(scanRef.entry) ? ` Market price: ${marketRange(scanRef.entry)}.` : ''} Check the details and save.`;
     if (scanRef?.candidates) return 'Read part of the label. Is it one of the wines listed below the name? If not, find it by name above, or type the details.';
     ocrWeak = true;
     const claude = state.settings.apiKey ? '' : ' Claude can read most labels: add an Anthropic API key in Settings.';
@@ -1799,8 +2052,9 @@ function wineForm(w, message, onSavedCb, onCancel = null) {
       <label>Bin / slot <input name="bin" value="${v('bin')}" placeholder="Row 3, slot 4" /></label>
       <label>Purchase date <input name="purchaseDate" type="date" value="${v('purchaseDate', w.id ? '' : isoDay())}" /></label>
       <label>Price paid (per bottle) <input name="purchasePrice" type="number" min="0" step="0.01" value="${v('purchasePrice')}" /></label>
-      <label>Current value (per bottle) <input name="value" type="number" min="0" step="0.01" value="${v('value')}" aria-describedby="${valueNoteId}" />
-        <small class="muted value-note" id="${valueNoteId}">An estimate, not an appraisal.</small></label>
+      <label>Market price (per bottle) <input name="value" type="number" min="0" step="0.01" value="${v('value')}" aria-describedby="${valueNoteId}" />
+        <small class="muted value-note" id="${valueNoteId}">An estimate, not an appraisal.</small>
+        <small class="value-ref" hidden></small></label>
       <label>Score (critic or yours) <input name="score" type="number" min="0" max="100" value="${v('score')}" placeholder="e.g. 94" /></label>
       <fieldset class="span-4 window-field">
         <legend>Drinking window</legend>
@@ -1882,6 +2136,7 @@ function wineForm(w, message, onSavedCb, onCancel = null) {
       ? `${w.windowNote ? `${esc(w.windowNote)} ` : ''}${usesRef ? 'Reference window' : 'Our estimate'}: ${esc(`${fallback.from}–${fallback.to}`)}. <button type="button" class="btn-text" data-use-est>Use ${usesRef ? 'reference' : 'estimate'}</button>`
       : `Leave blank to use ${fbText}: <strong>${esc(`${fallback.from}–${fallback.to}`)}</strong> (${esc(usesRef ? fallback.basis : est.basis)}).`;
     estEl.querySelector('[data-use-est]')?.addEventListener('click', () => { form.drinkFrom.value = ''; form.drinkBy.value = ''; updateEst(); });
+    showTypicalPrice();
     // Where the window in the form comes from (it becomes yours once you change it).
     const shown = withFormRef(formWindowWine(data));
     const p = windowProvenance(shown, now);
@@ -1889,6 +2144,30 @@ function wineForm(w, message, onSavedCb, onCancel = null) {
   };
   form.addEventListener('input', debounce(updateEst, 150));
 
+  /** No value yet, and the wine is in the reference table: say what it typically costs. */
+  const showTypicalPrice = () => {
+    const el = form.querySelector('.value-ref');
+    const field = form.elements.namedItem('value');
+    const p = ref && field.value === '' ? typicalPrice(ref.entry || refEntry(ref.fields.refId), form.sizeMl.value) : null;
+    el.hidden = !p;
+    el.replaceChildren();
+    if (!p) return;
+    el.append(`Typically ${p.text} a bottle in the US. `);
+    if (!currencyIsUsd()) return;
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'btn-text';
+    b.textContent = `Use about $${p.mid.toLocaleString()}`;
+    b.addEventListener('click', (e) => {
+      e.preventDefault(); // inside the field's label
+      field.value = String(p.mid);
+      refFilled.value = field.value; // goes again if the match does
+      scanned.add('value');
+      showTypicalPrice();
+      field.focus();
+    });
+    el.append(b);
+  };
   const lookupPanel = form.querySelector('.lookup-panel');
   let lookupFields = null; // a window this form filled in from a lookup
   const lookupBtn = form.querySelector('[data-lookup="form"]');
@@ -2605,6 +2884,7 @@ function renderSettings() {
   $('#s-lookup-after-scan').checked = s.lookupAfterScan === 'on';
   $('#s-lookup-cost').textContent = formatCost(estimateLookupCost());
   renderStorage().catch(() => {});
+  renderBackup();
 }
 function renderConsentStatus() {
   const s = state.settings;
@@ -2616,6 +2896,60 @@ function renderConsentStatus() {
       : 'Cellarbook will ask before it sends a label photo to Anthropic.';
   $('#claude-consent-revoke').hidden = !consent;
   $('#s-key-remove').hidden = !s.apiKey;
+}
+
+/**
+ * Replace the cellar with a parsed backup, after checking every field and asking.
+ * `after` runs once the cellar has been replaced. Resolves true if restored.
+ */
+async function restoreBackup(parsed, { after } = {}) {
+  let data;
+  try {
+    // Validates every field and drops anything unsafe; slots are checked
+    // against the backup's units (or the current ones if it has none).
+    data = sanitizeBackup(parsed, { currentRacks: state.racks });
+  } catch (err) {
+    toast(`Couldn’t restore: ${err.message}`, true);
+    return false;
+  }
+  const { wines, consumed, skipped, valueSnapshots } = data;
+  const racks = data.racks ?? state.racks; // an older backup keeps the current units
+  const skip = skipped.wines || skipped.consumed
+    ? `\n\n${[skipped.wines && plural(skipped.wines, 'wine'), skipped.consumed && plural(skipped.consumed, 'history entry', 'history entries')].filter(Boolean).join(' and ')} in the file couldn’t be read and will be skipped.`
+    : '';
+  const units = data.racks ? ` and ${plural(data.racks.length, 'storage unit')}` : '';
+  if (!confirm(`Replace your cellar with ${plural(wines.length, 'wine')}, ${plural(consumed.length, 'history entry', 'history entries')}${units} from this backup?${skip}`)) return false;
+  const prevRacks = state.racks;
+  const prevSnaps = state.valueSnapshots;
+  try {
+    // Units and value history live in settings, the cellar in its own stores.
+    // Settings go first; if the cellar can't be replaced (one transaction:
+    // on failure it is untouched), they are put back.
+    await db.setSetting(RACKS_SETTING, racks);
+    await db.setSetting(SNAPSHOTS_KEY, valueSnapshots);
+    await db.replaceAll({ wines, consumed });
+  } catch (err) {
+    await db.setSetting(RACKS_SETTING, prevRacks).catch(() => {});
+    await db.setSetting(SNAPSHOTS_KEY, prevSnaps).catch(() => {});
+    dbError(err, 'restore');
+    return false;
+  }
+  state.wines = wines;
+  state.consumed = consumed;
+  state.racks = racks;
+  state.valueSnapshots = valueSnapshots;
+  state.mapFind = null;
+  await after?.().catch(() => {}); // the cellar is restored either way
+  const settings = backupSettings(parsed?.settings);
+  for (const [k, v] of Object.entries(settings)) {
+    // The cellar is back; a display setting that can't be saved is no reason to fail.
+    await db.setSetting(k, v).then(() => { state.settings[k] = v; }, () => {});
+  }
+  applyTheme();
+  askPersist();
+  toast(skip ? `Backup restored (${skipped.wines + skipped.consumed} unreadable records skipped)` : 'Backup restored');
+  go('dashboard');
+  return true;
 }
 
 function setupSettings() {
@@ -2714,10 +3048,7 @@ function setupSettings() {
   $('#export-history-csv').addEventListener('click', exportHistory);
   $('#export-history').addEventListener('click', exportHistory);
   $('#export-json').addEventListener('click', () => download(`cellar-backup-${isoDay()}.json`,
-    JSON.stringify({
-      app: 'cellarbook', version: 1, exportedAt: new Date().toISOString(),
-      wines: state.wines, consumed: state.consumed, racks: state.racks, valueSnapshots: state.valueSnapshots,
-    }), 'application/json'));
+    JSON.stringify(backupData(state)), 'application/json'));
   $('#import-csv').addEventListener('change', async (e) => {
     const file = e.target.files[0];
     e.target.value = '';
@@ -2764,58 +3095,27 @@ function setupSettings() {
     const file = e.target.files[0];
     e.target.value = '';
     if (!file) return;
-    let data;
+    let parsed;
     try {
       if (file.size > MAX_BACKUP_BYTES) throw new Error(`file is too large (${fmtBytes(file.size)})`);
-      let parsed;
       try {
         parsed = JSON.parse(await readTextFile(file));
       } catch {
         throw new Error('that file isn’t valid JSON');
       }
-      // Validates every field and drops anything unsafe; slots are checked
-      // against the backup's units (or the current ones if it has none).
-      data = sanitizeBackup(parsed, { currentRacks: state.racks });
     } catch (err) {
       toast(`Couldn’t restore: ${err.message}`, true);
       return;
     }
-    const { wines, consumed, skipped, valueSnapshots } = data;
-    const racks = data.racks ?? state.racks; // an older backup keeps the current units
-    const skip = skipped.wines || skipped.consumed
-      ? `\n\n${[skipped.wines && plural(skipped.wines, 'wine'), skipped.consumed && plural(skipped.consumed, 'history entry', 'history entries')].filter(Boolean).join(' and ')} in the file couldn’t be read and will be skipped.`
-      : '';
-    const units = data.racks ? ` and ${plural(data.racks.length, 'storage unit')}` : '';
-    if (!confirm(`Replace your cellar with ${plural(wines.length, 'wine')}, ${plural(consumed.length, 'history entry', 'history entries')}${units} from this backup?${skip}`)) return;
-    const prevRacks = state.racks;
-    const prevSnaps = state.valueSnapshots;
-    try {
-      // Units and value history live in settings, the cellar in its own stores.
-      // Settings go first; if the cellar can't be replaced (one transaction:
-      // on failure it is untouched), they are put back.
-      await db.setSetting(RACKS_SETTING, racks);
-      await db.setSetting(SNAPSHOTS_KEY, valueSnapshots);
-      await db.replaceAll({ wines, consumed });
-    } catch (err) {
-      await db.setSetting(RACKS_SETTING, prevRacks).catch(() => {});
-      await db.setSetting(SNAPSHOTS_KEY, prevSnaps).catch(() => {});
-      dbError(err, 'restore');
-      return;
-    }
-    state.wines = wines;
-    state.consumed = consumed;
-    state.racks = racks;
-    state.valueSnapshots = valueSnapshots;
-    state.mapFind = null;
-    askPersist();
-    toast(skip ? `Backup restored (${skipped.wines + skipped.consumed} unreadable records skipped)` : 'Backup restored');
-    go('dashboard');
+    await restoreBackup(parsed);
   });
+
   $('#load-sample').addEventListener('click', loadSample);
   $('#clear-all').addEventListener('click', async () => {
     if (!confirm('Erase all Cellarbook data on this device?\n\nThis removes every wine, your history, storage map, settings and your Anthropic API key, and the on-device text-recognition data. Export a backup first if you might want it.\n\nPhotos already sent to Anthropic are kept by Anthropic under its own rules.')) return;
     try {
       await terminateOcr(); // a running OCR worker holds its language cache open, and a download would refill the cache
+      await backup.disconnect(); // stop a backup in progress; what is on GitHub stays
       await eraseEverything();
     } catch (err) {
       dbError(err, 'erase');
