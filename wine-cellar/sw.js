@@ -21,7 +21,7 @@
 // file changes without its path changing. Only caches with our own prefix are
 // ever deleted: on a shared origin (e.g. GitHub Pages) other apps' caches live
 // next to ours. js/db.js eraseEverything() deletes every cache but the shell.
-const VERSION = 'v9';
+const VERSION = 'v10';
 const PREFIX = 'cellarbook-';
 const SHELL_CACHE = `${PREFIX}shell-${VERSION}`;
 const VENDOR_CACHE = `${PREFIX}vendor-1`;

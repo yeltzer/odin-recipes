@@ -4,7 +4,7 @@ import {
   quarterLabel, nextOpenDate, bottlesByDrinkBy, parseLocalDate, MAX_BOTTLES, windowProvenance,
   setReferenceResolver, referenceFields, referenceWouldApply, activeWindowSource, REF_FIELDS,
 } from './windows.js';
-import { loadWineDb, matchWine, entryLabel } from './winedb.js';
+import { loadWineDb, matchWine, entryLabel, fold } from './winedb.js';
 import { searchReference, ocrMatchScore } from './refsearch.js';
 import { interpretReading } from './labeltext.js';
 import { lookupWindow, lookupToWineFields, estimateLookupCost, formatCost } from './lookup.js';
@@ -1500,7 +1500,19 @@ const notALabel = (f) => f.confidence === 'low' && !f.producer && !f.name && !f.
 const USD_SYMBOLS = new Set(['$', 'US$', 'USD']);
 const currencyIsUsd = () => USD_SYMBOLS.has(String(state.settings.currency || '').trim().toUpperCase());
 
-async function readLabel(dataUrl, ocrUrl = dataUrl, forceMode = '') {
+// Photos are read one at a time, newest wins: the reader can't do two at once, and a slow
+// reading of an earlier photo must not replace a later one's.
+let scanSeq = 0;
+let scanQueue = Promise.resolve();
+function readLabel(...args) {
+  const seq = ++scanSeq;
+  scanQueue = scanQueue.then(() => (seq === scanSeq ? readOneLabel(seq, ...args) : undefined));
+  const mine = scanQueue;
+  scanQueue = mine.catch(() => {});
+  return mine;
+}
+
+async function readOneLabel(seq, dataUrl, ocrUrl = dataUrl, forceMode = '') {
   hideScanHelp();
   lastScan = { dataUrl, ocrUrl };
   let mode = forceMode || readerMode();
@@ -1592,9 +1604,9 @@ async function readLabel(dataUrl, ocrUrl = dataUrl, forceMode = '') {
     prog.hidden = true;
     prog.classList.remove('indeterminate');
   }
-  const form = $('#add-form-host form');
-  if (form?.applyScan) form.applyScan(fields, pendingPhoto, message, scanRef);
-  else { showForm({ ...fields, photo: pendingPhoto }, message); $('#add-form-host form')?.offerScanRef?.(scanRef); }
+  if (seq !== scanSeq) return; // a newer photo was taken meanwhile: its reading is the one that counts
+  if (!$('#add-form-host form')) showForm({});
+  $('#add-form-host form').applyScan(fields, pendingPhoto, message, scanRef);
   $('#add-form-host form')?.setValueNote?.(fields.valueUsd);
   if (ocrWeak) showScanHelp();
   if (readText && !scanRef?.entry) showReadText(readText);
@@ -1895,6 +1907,8 @@ function wineForm(w, message, onSavedCb, onCancel = null) {
       const fields = lookupToWineFields(result);
       // Kept with the years: saving with these years unchanged stores them as a web window.
       lookupFields = { ...fields, windowSources: cleanWindowSources(fields.windowSources) };
+      scanned.add('drinkFrom');
+      scanned.add('drinkBy');
       w = { ...w, ...lookupFields };
       delete w.windowImportedFrom;
       form.drinkFrom.value = fields.drinkFrom;
@@ -1912,6 +1926,9 @@ function wineForm(w, message, onSavedCb, onCancel = null) {
 
   // Fields the user has typed in or changed; a later label scan never overwrites these.
   const touched = new Set();
+  // Fields that describe the wine last scanned, picked or looked up. They go with that wine:
+  // scanning a different one replaces them, corrections included.
+  const scanned = new Set();
   updateEst();
   form.addEventListener('input', (e) => { if (e.target.name) touched.add(e.target.name); });
   form.addEventListener('change', (e) => { if (e.target.name) touched.add(e.target.name); });
@@ -1994,6 +2011,7 @@ function wineForm(w, message, onSavedCb, onCancel = null) {
       const el = form.elements.namedItem(k);
       if (!force && touched.has(k)) continue;
       el.value = val;
+      scanned.add(k);
       if (force) touched.add(k);
     }
   };
@@ -2124,11 +2142,53 @@ function wineForm(w, message, onSavedCb, onCancel = null) {
       ? `At most ${MAX_BOTTLES.toLocaleString()} bottles of one wine.` : '');
   };
   form.quantity.addEventListener('input', qtyCheck);
+  /** Does this scan name another wine than the one the form describes? (A back label usually names none.) */
+  const isOtherWine = (fields, scanRef) => {
+    if (!scanned.size && !ref) return false;
+    const has = readForm(form);
+    // Nothing but a year or a region so far: a scan that names a wine starts afresh.
+    if (!has.producer && !has.name) return !!(scanRef || fields?.producer || fields?.name);
+    if (scanRef?.entry && ref?.fields.refId) return scanRef.entry.id !== ref.fields.refId;
+    if (scanRef?.candidates?.length && ref?.fields.refId) return !scanRef.candidates.some((c) => c.id === ref.fields.refId);
+    const differs = (a, b) => !!a && !!b && fold(a) !== fold(b);
+    if (differs(fields?.producer, has.producer) || differs(fields?.name, has.name)) return true;
+    return !!scanRef?.candidates?.length && !!has.producer
+      && !scanRef.candidates.some((c) => fold(c.producer) === fold(has.producer));
+  };
+  /** Clear what described the previous wine; quantity, storage, notes and other typed fields stay. */
+  const clearScanned = () => {
+    matchSeq++;
+    clearRef();
+    hidePick();
+    rejected.clear();
+    typeFromScan = false;
+    for (const k of scanned) {
+      const el = form.elements.namedItem(k);
+      touched.delete(k);
+      if (k === 'sizeMl') el.innerHTML = sizeOptions(750);
+      else if (k === 'type') el.value = 'Red';
+      else el.value = '';
+    }
+    scanned.clear();
+    lookupFields = null;
+    newPhoto = null;
+    form.querySelector('.value-note').textContent = 'An estimate, not an appraisal.';
+    w = { ...w, drinkFrom: '', drinkBy: '', windowNote: '', windowSource: '', confidence: '' };
+    for (const k of ['windowSources', 'windowCheckedAt', 'windowImportedFrom']) delete w[k];
+    lookupPanel.hidden = true;
+    lookupPanel.innerHTML = '';
+  };
   /**
-   * Merge a (second) label scan into this add form: fill empty fields only, and
-   * the type and size pickers only if the user hasn't changed them.
+   * Put a label scan into this add form. Another wine than last time replaces that wine's
+   * details; otherwise (say, the back label) it fills empty fields only. What the person
+   * typed that no scan had filled in is always kept.
    */
   form.applyScan = (fields, scanPhoto, msg, scanRef = null) => {
+    const replaced = isOtherWine(fields, scanRef);
+    if (replaced) clearScanned();
+    else if (msg && scanned.size && !scanRef && !fields?.producer && !fields?.name) msg = `${msg} The details below are still from the last photo.`;
+    // The same wine in another vintage: the new photo's year is the right one.
+    if (!replaced && scanned.has('vintage') && !touched.has('vintage') && fields?.vintage && (scanRef || fields.producer)) form.vintage.value = '';
     const filled = [];
     for (const [k, val] of Object.entries(fields || {})) {
       const el = form.elements.namedItem(k);
@@ -2142,6 +2202,7 @@ function wineForm(w, message, onSavedCb, onCancel = null) {
         filled.push(k);
       }
     }
+    for (const k of filled) scanned.add(k);
     // Claude's window note belongs with its window, so take it only if the window was filled from this scan.
     if (filled.includes('drinkFrom') && filled.includes('drinkBy')) {
       w = { ...w, windowNote: fields.windowNote || '', windowSource: fields.windowSource || '', drinkFrom: fields.drinkFrom, drinkBy: fields.drinkBy };

@@ -149,3 +149,67 @@ test('the real engine reads a label, works offline afterwards, and is erased', {
     assert.ok(report.caches.includes('cellarbook-ocr-models-1') && report.caches.includes('cellarbook-vendor-1'));
   });
 });
+
+const CAYMUS = [['CAYMUS', 1, 90], ['Special Selection'], ['CabernetSauvignon'], ['NAPAVALLEY'], ['2017']];
+const OPUS = [['OPUS ONE', 1, 90], ['NAPA VALLEY'], ['RED WINE'], ['2019']];
+const LOOSEN = [['Dr. Loosen', 1, 90], ['Wehlener Sonnenuhr'], ['Riesling Spätlese'], ['Mosel']];
+const withStub = (fn) => h.withApp({ mobile: true, mocks: async (ctx) => { await stubPaddle(ctx); await stubTesseract(ctx); }, timeout: 30000 }, async ({ page }) => {
+  await h.openApp(page);
+  await h.nav(page, 'add');
+  await fn(page);
+});
+
+test('scanning another bottle replaces the last wine\u2019s details', () => withStub(async (page) => {
+  await scan(page, CAYMUS);
+  assert.equal(await field(page, 'producer'), 'Caymus Vineyards');
+  // A correction to what was scanned belongs to that wine; quantity and notes are the person's own.
+  await page.locator('#add-form-host [name=vintage]').fill('2016');
+  await page.locator('#add-form-host [name=quantity]').fill('3');
+  await scan(page, OPUS);
+  assert.equal(await field(page, 'producer'), 'Opus One');
+  assert.doesNotMatch(await field(page, 'name'), /Special Selection/);
+  assert.equal(await field(page, 'vintage'), '2019');
+  assert.equal(await field(page, 'quantity'), '3', 'typed quantity kept');
+  assert.match(await page.locator('#add-form-host .ref-chip').innerText(), /Opus One/);
+  // No year on this one, and it is white: nothing of the last wine may linger.
+  await scan(page, LOOSEN);
+  assert.equal(await field(page, 'producer'), 'Dr. Loosen');
+  assert.equal(await field(page, 'vintage'), '');
+  assert.equal(await field(page, 'type'), 'White');
+  assert.doesNotMatch(await field(page, 'region') + await field(page, 'appellation') + await field(page, 'country'), /Napa|USA/);
+}));
+
+test('a wine found by name is replaced by scanning a different bottle', () => withStub(async (page) => {
+  await page.locator('#ref-search-input').fill('caymus special');
+  await page.locator('#ref-search-list [role=option]').first().click();
+  assert.equal(await field(page, 'producer'), 'Caymus Vineyards');
+  await scan(page, OPUS);
+  assert.equal(await field(page, 'producer'), 'Opus One');
+}));
+
+test('the same wine again keeps its details and takes the new year; an unreadable photo keeps them and says so', () => withStub(async (page) => {
+  await scan(page, CAYMUS);
+  await scan(page, [...CAYMUS.slice(0, 4), ['2018']]);
+  assert.equal(await field(page, 'producer'), 'Caymus Vineyards');
+  assert.equal(await field(page, 'vintage'), '2018');
+  const notice = await scan(page, []);
+  assert.equal(await field(page, 'producer'), 'Caymus Vineyards');
+  assert.match(notice, /still from the last photo/);
+}));
+
+test('what was typed before any scan is kept', () => withStub(async (page) => {
+  await page.locator('#add-form-host [name=vintage]').fill('2012');
+  await scan(page, CAYMUS);
+  assert.equal(await field(page, 'vintage'), '2012');
+  await scan(page, OPUS);
+  assert.equal(await field(page, 'producer'), 'Opus One');
+  assert.equal(await field(page, 'vintage'), '2012');
+}));
+
+test('two photos in quick succession: the last one wins', () => withStub(async (page) => {
+  await page.evaluate((l) => { globalThis.__LINES = l; }, CAYMUS);
+  await page.locator('#photo-library').setInputFiles(png);
+  await page.waitForFunction(() => !document.getElementById('scan-progress').hidden || document.querySelector('#add-form-host [name=producer]')?.value);
+  await scan(page, OPUS);
+  await page.waitForFunction(() => document.querySelector('#add-form-host [name=producer]')?.value === 'Opus One', null, { timeout: 15000 });
+}));
