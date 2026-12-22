@@ -24,8 +24,8 @@ function mocks(calls, { shop = () => [], claude = () => [[100]] } = {}) {
   Object.assign(calls, { shops: [], bodies: [], claude: [] });
   return async (ctx) => {
     await ctx.route('**/js/paddle.js', (r) => r.fulfill({ status: 200, contentType: 'text/javascript', body: PADDLE }));
-    const { SHOPS } = await import('../../js/shopprices.js');
-    const hosts = Object.keys(SHOPS);
+    const { SHOPS, WINERIES } = await import('../../js/shopprices.js');
+    const hosts = [...Object.keys(SHOPS), ...Object.keys(WINERIES)];
     await ctx.route((u) => hosts.includes(u.host), async (route) => {
       const req = route.request();
       if (req.method() === 'OPTIONS') return route.fulfill({ status: 204, headers: CORS });
@@ -377,5 +377,28 @@ test('no shop has this vintage: an estimate from close ones, saved and labelled 
     assert.deepEqual([w.value, w.valueVintages], [250, [2017, 2019]]);
     const o = await h.noHorizontalOverflow(page);
     assert.ok(o.sw <= o.iw);
+  });
+});
+
+test('a winery with its own store is asked about its own wine, and named as the source', async () => {
+  const calls = {};
+  const asked = [];
+  await h.withApp({ ...T, mobile: true, mocks: mocks(calls) }, async ({ page, ctx }) => {
+    await ctx.route('https://www.beringer.com/**', async (route) => {
+      if (route.request().method() === 'OPTIONS') return route.fulfill({ status: 204, headers: CORS });
+      asked.push(JSON.parse(route.request().postData()).variables.q);
+      return route.fulfill({ status: 200, headers: { ...CORS, 'content-type': 'application/json' }, body: JSON.stringify({ data: { any: { nodes: [] }, exact: { nodes: [
+        { title: '2018 Napa Valley Merlot', handle: 'merlot', vendor: 'BER', variants: { nodes: [{ title: 'Default Title', availableForSale: true, price: { amount: '40.0', currencyCode: 'USD' } }] } }] } } }) });
+    });
+    await start(page, [{ id: 'w1', producer: 'Beringer', name: 'Napa Valley Merlot', vintage: 2018 }]);
+    const dlg = await open(page, 'w1');
+    const box = dlg.locator('.price-box');
+    await box.getByRole('button', { name: 'Update market price' }).click();
+    await box.getByRole('button', { name: 'Check shop prices' }).click();
+    await h.waitToast(page, /Market price updated: \$40/);
+    assert.match(await box.innerText(), /The winery’s own price/);
+    await box.locator('summary').click();
+    assert.match(await box.innerText(), /Beringer \(the winery\)/);
+    assert.deepEqual(asked, ['merlot 2018']);
   });
 });

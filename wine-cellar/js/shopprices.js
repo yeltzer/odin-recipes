@@ -18,10 +18,32 @@ export const SHOPS = {
   'www.pogoswine.com': 'Pogo’s Wine', 'bassins.com': 'MacArthur Beverages', 'www.grandwinecellar.com': 'Grand Wine Cellar',
   'www.gordonswine.com': 'Gordon’s Fine Wines', 'buywinesonline.com': 'BuyWinesOnline', 'vinodivino.com': 'Vino Divino', 'columbuscirclewine.com': 'Columbus Circle Wine',
 };
+// Wineries with a store of their own on Shopify, each asked only about its own wines. They often leave
+// their name out of the title ("2021 Napa Valley Merlot"), so it is added before matching. A store that
+// sells several houses says which by `vendor`; anything else in it is passed over. Each was checked by
+// hand to be that winery: wayfarerwines.com, for one, is an English namesake of the Sonoma house.
+export const WINERIES = {
+  '4vydj0-8b.myshopify.com': { 'Duckhorn Vineyards': 'Duckhorn', Decoy: 'Decoy', Goldeneye: 'Goldeneye', Paraduxx: 'Paraduxx', Migration: 'Migration', Canvasback: 'Canvasback', Calera: 'Calera', Greenwing: 'Greenwing' },
+  'shop.farniente.com': { 'Far Niente': 'Far Niente', 'Nickel & Nickel': 'Nickel & Nickel', 'Bella Union': 'Bella Union', 'Post & Beam': 'Post & Beam', EnRoute: 'EnRoute', Dolce: 'Dolce' },
+  'www.treasurywineshop.com': { BVI: 'Beaulieu Vineyard', FFV: 'Frank Family', DAO: 'Daou', DAOU: 'Daou', PEW: 'Penfolds', PEWCA: 'Penfolds' },
+  'silveroak.com': { 'Silver Oak': 'Silver Oak', Twomey: 'Twomey' },
+  'hallwines.com': { 'Hall Wines': 'Hall', 'Walt Wines': 'Walt', 'Baca Wines': 'Baca' },
+  'duckpondcellars.com': { duckpondcellars: 'Duck Pond', 'Duck Pond Cellars': 'Duck Pond', firesteed: 'Firesteed', 'Ransom Wines': 'Ransom' },
+  'www.turleywinecellars.com': 'Turley', 'www.beringer.com': 'Beringer', 'sojourncellars.com': 'Sojourn', 'kostabrowne.com': 'Kosta Browne',
+  'www.francisfordcoppolawinery.com': 'Francis Ford Coppola', 'www.stagsleap.com': 'Stags’ Leap Winery', 'www.etudewines.com': 'Etude',
+  'www.chimneyrock.com': 'Chimney Rock', 'arkenstone.com': 'Arkenstone', 'robertmondaviwinery.com': 'Robert Mondavi', 'schradercellars.com': 'Schrader',
+  'www.sterlingvineyards.com': 'Sterling', 'www.closduval.com': 'Clos du Val', 'theprisonerwinecompany.com': 'The Prisoner', 'ruddwines.com': 'Rudd',
+  'www.sonomacutrer.com': 'Sonoma-Cutrer', 'kanzlervineyards.com': 'Kanzler', 'rarecatwines.com': 'Rarecat', 'www.rutherfordhill.com': 'Rutherford Hill',
+  'tewines.com': 'Cuvaison', 'www.caldwellvineyard.com': 'Caldwell', 'ovidnapavalley.com': 'Ovid Napa Valley', 'blacksears.com': 'Black Sears', 'lunavineyards.com': 'Luna',
+  'cartercellars.com': 'Carter', 'www.hewittvineyard.com': 'Hewitt', 'www.hafnervineyard.com': 'Hafner', 'www.ponzivineyards.com': 'Ponzi', 'elvwines.com': 'Evening Land',
+  'linguafranca.wine': 'Lingua Franca', 'www.halterranch.com': 'Halter Ranch', 'langetwins.com': 'LangeTwins', 'efeste.com': 'Efeste', 'seasmoke.com': 'Sea Smoke',
+  'shop.unionwinecompany.com': 'Union Wine', 'bookerwines.com': 'Booker', 'www.lieuditwinery.com': 'Lieu Dit', 'sandhiwines.com': 'Sandhi',
+  'www.toothandnailwine.com': 'Tooth & Nail', 'wolffer.com': 'Wölffer', 'rednewt.com': 'Red Newt',
+};
 const API_PATH = '/api/2026-04/graphql.json';
 // One request: this vintage, and the wine in any vintage (see `near` below).
-const FIELDS = 'nodes{title handle variants(first:4){nodes{title availableForSale price{amount currencyCode}}}}';
-const QUERY = `query($q:String!,$any:String!){exact:products(first:8,query:$q){${FIELDS}} any:products(first:25,query:$any){${FIELDS}}}`;
+const FIELDS = 'nodes{title handle vendor variants(first:4){nodes{title availableForSale price{amount currencyCode}}}}';
+const QUERY = `query($q:String!,$any:String!,$n:Int!,$m:Int!){exact:products(first:$n,query:$q){${FIELDS}} any:products(first:$m,query:$any){${FIELDS}}}`;
 const TIMEOUT_MS = 12_000;
 
 // ---------- Words ----------
@@ -122,6 +144,25 @@ export function searchText(t, { vintage = true } = {}) {
   return [...new Set([...must, ...(t.must.length || t.alone ? [] : [...t.grapes].slice(0, 1)), (vintage && t.vintage) || ''])].filter(Boolean).join(' ');
 }
 
+/** Its own store's search: without the winery's name, which most of its titles don't have. */
+function ownSearch(t, vintage) {
+  const about = [...new Set([...t.must, ...(t.must.length ? [] : [...t.grapes].slice(0, 1))])];
+  return [...(about.length ? about : t.own), (vintage && t.vintage) || ''].filter(Boolean).join(' ');
+}
+
+/** Marks a price from the winery itself in its source's name. */
+export const AT_WINERY = ' (the winery)';
+export const wineryNames = () => [...new Set(Object.values(WINERIES).flatMap(housesOf))].sort((a, b) => a.localeCompare(b));
+const houseKey = (s) => words(s).filter((w) => !HOUSE.has(w) && !LITTLE.has(w)).sort().join(' ');
+const housesOf = (w) => (typeof w === 'string' ? [w] : Object.values(w));
+/** The winery's own store: its host, or null. */
+export function wineryOf(wine) {
+  const key = houseKey(wine.producer);
+  // Stags' Leap Winery, not Stag's Leap Wine Cellars.
+  if (!key || (key === 'leap stags' && !words(wine.producer).includes('winery'))) return null;
+  return Object.keys(WINERIES).find((h) => housesOf(WINERIES[h]).some((x) => houseKey(x) === key)) || null;
+}
+
 /** Is this title this wine? '' if so, else why not (for tests and tuning). */
 export function titleProblem(t, title, variant = '') {
   const variantText = /^default title$/i.test(variant) ? '' : variant;
@@ -196,6 +237,21 @@ const NEAR_YEARS = 3;
 const NEAR_FROM = 2000;
 const NEAR_SPREAD = 2; // dearest vintage to cheapest: more, and they say nothing about this one
 
+/** In its own store a wine is told apart from the house's others by less than in a shop. */
+function houseProblem(t, title) {
+  const has = new Set(words(title));
+  // Stags' Leap Winery's "The Leap" isn't its plain Cabernet.
+  const part = t.own.filter((w) => has.has(w));
+  if (part.length === 1 && t.own.length > 1 && !t.name.includes(part[0])) return `also says ${part[0]}`;
+  // "The Prisoner" is a blend, "The Prisoner Cabernet Sauvignon" another wine.
+  if (t.name.length && !t.must.length && !t.grapes.size && [...has].some((w) => GRAPES[w])) return 'names a grape';
+  if (t.name.includes('estate') && !has.has('estate')) return 'without estate';
+  const from = t.name.filter((w) => REGIONS.has(w) && !['valley', 'county', 'coast'].includes(w));
+  if (has.has('california') && from.length && !from.some((w) => has.has(w))) return 'wider region';
+  return '';
+}
+const problem = (t, l) => (l.house ? houseProblem(t, l.title) || titleProblem(t, `${l.house} ${l.title}`, l.variant) : titleProblem(t, l.title, l.variant));
+
 /** Offers for the same wine in vintages close to this one: { offers, vintages } or null. */
 function nearOffers(wine, t, listings) {
   if (!(t.vintage >= NEAR_FROM)) return null;
@@ -206,7 +262,7 @@ function nearOffers(wine, t, listings) {
     const [y, ...more] = [...new Set(yearsIn(`${l.title} ${l.variant}`))].filter((x) => !t.said.has(String(x)));
     if (!y || more.length || y === t.vintage || y < NEAR_FROM || Math.abs(y - t.vintage) > NEAR_YEARS) continue;
     if (!terms.has(y)) terms.set(y, wineTerms({ ...wine, vintage: y }));
-    if (titleProblem(terms.get(y), l.title, l.variant)) continue;
+    if (problem(terms.get(y), l)) continue;
     const key = `${l.shop}|${y}`;
     if (better(l, best.get(key))) best.set(key, { ...l, vintage: y });
   }
@@ -232,7 +288,7 @@ export function priceFromListings(wine, listings) {
   if (!t) return none;
   const byShop = new Map();
   for (const l of listings) {
-    if (sane(l) && !titleProblem(t, l.title, l.variant) && better(l, byShop.get(l.shop))) byShop.set(l.shop, l);
+    if (sane(l) && !problem(t, l) && better(l, byShop.get(l.shop))) byShop.set(l.shop, l);
   }
   // Agreement is judged on every offer, sold out or not: two that differ this much are two wines.
   let offers = [...byShop.values()].sort((a, b) => a.price - b.price);
@@ -248,7 +304,7 @@ export function priceFromListings(wine, listings) {
   if (!offers.length) return none;
   const prices = offers.map((o) => o.price);
   return { price: near ? near.price : median(prices), low: prices[0], high: prices.at(-1), currency: 'USD', soldOut: !offers.some((o) => o.inStock), vintages: near ? near.vintages : null,
-    sources: offers.slice(0, 10).map((o) => ({ title: o.title, url: o.url, publisher: SHOPS[o.shop] || o.shop, price: o.price })) };
+    sources: offers.slice(0, 10).map((o) => ({ title: o.title, url: o.url, publisher: o.house ? `${o.house}${AT_WINERY}` : SHOPS[o.shop] || o.shop, price: o.price })) };
 }
 
 // ---------- Asking the shops ----------
@@ -267,8 +323,10 @@ async function askShop(shop, variables, { fetch: fetchFn, signal, timeoutMs }) {
     const { exact, any } = (await res.json())?.data || {};
     if (!Array.isArray(exact?.nodes) || !Array.isArray(any?.nodes)) return null;
     const found = new Map([...any.nodes, ...exact.nodes].map((p) => [String(p?.handle), p])); // the two overlap
-    return [...found.values()].flatMap((p) => (p?.variants?.nodes || []).map((v) => ({
-      shop, title: String(p.title || '').slice(0, 200), variant: String(v.title || '').slice(0, 100), inStock: v.availableForSale === true,
+    const houses = Object.hasOwn(WINERIES, shop) ? WINERIES[shop] : null;
+    const house = (p) => (typeof houses === 'string' ? houses : Object.hasOwn(houses, p?.vendor) ? houses[p.vendor] : '');
+    return [...found.values()].filter((p) => !houses || house(p)).flatMap((p) => (p?.variants?.nodes || []).map((v) => ({
+      shop, ...(houses ? { house: house(p) } : {}), title: String(p.title || '').slice(0, 200), variant: String(v.title || '').slice(0, 100), inStock: v.availableForSale === true,
       price: Number(v.price?.amount), currency: String(v.price?.currencyCode || ''),
       // Only ever a link to the shop asked.
       url: `https://${shop}/products/${encodeURIComponent(String(p.handle || ''))}`,
@@ -282,16 +340,20 @@ async function askShop(shop, variables, { fetch: fetchFn, signal, timeoutMs }) {
 }
 
 /**
- * Ask every shop for a wine. Sends its name, vintage and nothing else.
+ * Ask every shop for a wine, and its winery if that has a store. Sends its name, vintage and nothing else.
  * Resolves priceFromListings' result plus { asked, answered, checkedAt? }; throws { code: 'aborted' | 'offline' }.
  */
 export async function shopPrice(wine, { fetch: fetchFn = (...a) => fetch(...a), signal, timeoutMs = TIMEOUT_MS, shops = Object.keys(SHOPS) } = {}) {
   const t = wineTerms(wine);
   if (!t) return { ...priceFromListings(wine, []), asked: 0, answered: 0 };
-  const variables = { q: searchText(t), any: searchText(t, { vintage: false }) };
-  const replies = await Promise.all(shops.map((s) => askShop(s, variables, { fetch: fetchFn, signal, timeoutMs })));
+  const opts = { fetch: fetchFn, signal, timeoutMs };
+  const variables = { q: searchText(t), any: searchText(t, { vintage: false }), n: 8, m: 25 };
+  const winery = wineryOf(wine);
+  const asks = shops.map((s) => askShop(s, variables, opts));
+  if (winery) asks.push(askShop(winery, { q: ownSearch(t, true), any: ownSearch(t, false), n: 25, m: 60 }, opts));
+  const replies = await Promise.all(asks);
   if (signal?.aborted) throw Object.assign(new Error('Price check cancelled'), { code: 'aborted' });
   const answered = replies.filter(Boolean);
   if (!answered.length) throw Object.assign(new Error('None of the wine shops could be reached. Check your connection and try again'), { code: 'offline' });
-  return { ...priceFromListings(wine, answered.flat()), asked: shops.length, answered: answered.length };
+  return { ...priceFromListings(wine, answered.flat()), asked: asks.length, answered: answered.length };
 }

@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { SHOPS, shopPrice, sizeIn, wineTerms, searchText, titleProblem, priceFromListings } from '../js/shopprices.js';
+import { SHOPS, WINERIES, wineryOf, shopPrice, sizeIn, wineTerms, searchText, titleProblem, priceFromListings } from '../js/shopprices.js';
 
 const W = (producer, name, vintage, appellation, region, type = 'Red', varietal = '', o = {}) => ({ producer, name, vintage, appellation, region, type, varietal, sizeMl: 750, ...o });
 const CS = 'Cabernet Sauvignon';
@@ -115,7 +115,7 @@ test('no shop reachable, a slow shop, a cancelled check', async () => {
 });
 test('the page may reach exactly these shops', () => {
   const csp = readFileSync(new URL('../index.html', import.meta.url), 'utf8').match(/connect-src ([^;]+)/)[1].split(' ');
-  assert.deepEqual(csp.filter((h) => !/^'self'$|anthropic|github|jsdelivr/.test(h)).sort(), Object.keys(SHOPS).map((h) => `https://${h}`).sort());
+  assert.deepEqual(csp.filter((h) => !/^'self'$|anthropic|github|jsdelivr/.test(h)).sort(), [...Object.keys(SHOPS), ...Object.keys(WINERIES)].map((h) => `https://${h}`).sort());
 });
 
 test('no listing of this vintage: estimated from close ones, and labelled', () => {
@@ -134,3 +134,32 @@ test('no listing of this vintage: estimated from close ones, and labelled', () =
 });
 test('a case sold as a variant is not a bottle', () => check(W('Melini', 'Chianti Riserva', 2012, 'Chianti', 'Tuscany'),
   ['Melini Chianti Riserva :: 750mL / 1 / 2012'], ['Melini Chianti Riserva :: 750mL / 12 / 2012', 'Melini Chianti Riserva :: 750mL / 6 / 2012']));
+
+const STORE = (host, wine, products) => shopPrice(wine, { shops: [], fetch: async (url, o) => {
+  assert.equal(new URL(url).host, host);
+  assert.equal(JSON.parse(o.body).variables.q.includes(String(wine.vintage)), true);
+  const nodes = products.map(([title, price, vendor = '', variant = 'Default Title'], i) => ({ title, handle: `x${i}`, vendor, variants: { nodes: [{ title: variant, availableForSale: true, price: { amount: String(price), currencyCode: 'USD' } }] } }));
+  return Response.json({ data: { exact: { nodes }, any: { nodes } } });
+} });
+test('wineries: only their own wines are asked about', () => {
+  const at = (producer) => wineryOf({ producer });
+  assert.equal(at('Duckhorn Vineyards'), at('DECOY'));
+  assert.equal(at('Turley Wine Cellars'), 'www.turleywinecellars.com');
+  assert.equal(at('Stags\' Leap Winery'), 'www.stagsleap.com');
+  for (const p of ['Stag\'s Leap Wine Cellars', 'Robert Mondavi Private Selection', 'Wayfarer', 'Opus One', 'Estate', '', undefined]) assert.equal(at(p), null, p);
+});
+test('wineries: titles without the winery’s name; the house told by vendor', async () => {
+  const bv = await STORE('www.treasurywineshop.com', W('Beaulieu Vineyard', 'Napa Valley Cabernet Sauvignon', 2022, 'Napa Valley', 'Napa Valley'),
+    [['2022 Napa Valley Cabernet Sauvignon', 60, 'STV'], ['2022 Napa Valley Cabernet Sauvignon', 45, 'BVI'], ['2022 Napa Valley Cabernet Sauvignon', 30, 'constructor']]);
+  assert.deepEqual([bv.price, bv.sources[0].publisher, bv.asked], [45, 'Beaulieu Vineyard (the winery)', 1]);
+  const turley = await STORE('www.turleywinecellars.com', W('Turley', 'Brandlin Ranch Zinfandel', 2023, 'Mount Veeder', 'Napa Valley'),
+    [['2023 Brandlin Ranch Zinfandel Napa Valley', 110, '', '1.5L'], ['2023 Brandlin Ranch Zinfandel Napa Valley', 53, '', '750mL']]);
+  assert.equal(turley.price, 53);
+});
+test('wineries: the house’s other wines are not this one', async () => {
+  const none = async (host, wine, title) => assert.equal((await STORE(host, wine, [[title, 50]])).price, null, title);
+  await none('www.stagsleap.com', W('Stags\' Leap Winery', 'Cabernet Sauvignon', 2018, 'Napa Valley', 'Napa Valley'), '2018 The Leap Cabernet Sauvignon');
+  await none('www.sterlingvineyards.com', W('Sterling Vineyards', 'Napa Valley Sauvignon Blanc', 2023, 'Napa Valley', 'Napa Valley', 'White'), '2023 California Sauvignon Blanc');
+  await none('theprisonerwinecompany.com', W('The Prisoner Wine Company', 'The Prisoner', 2023, 'Napa Valley', 'Napa Valley', 'Red', { varietal: 'Zinfandel, Cabernet Sauvignon' }), '2023 THE PRISONER CABERNET SAUVIGNON NAPA VALLEY');
+  await none('www.closduval.com', W('Clos du Val', 'Estate Sauvignon Blanc', 2023, 'Yountville', 'Napa Valley', 'White'), '2023 Sauvignon Blanc, Napa Valley');
+});

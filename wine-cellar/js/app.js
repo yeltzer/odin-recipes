@@ -14,7 +14,7 @@ import {
   lookupPrice, estimatePriceCost, currencyCode, priceToWineFields, withoutPriceSource, priceKey, isOwnPrice, priceable,
   duePrices, PRICE_FIELDS,
 } from './pricelookup.js';
-import { SHOPS, shopPrice, wineTerms } from './shopprices.js';
+import { AT_WINERY, SHOPS, shopPrice, wineryNames, wineTerms } from './shopprices.js';
 import { resizeImage, resizeImageSet, ocrLabel, claudeReadLabel, terminateOcr, BOTTLE_SIZES } from './label.js';
 import { barChart, proportionBars, dataTable, lineChart } from './charts.js';
 import { toCSV, parseCSV, rowsToWines, readTextFile, HISTORY_EXPORT_COLUMNS } from './csv.js';
@@ -1255,7 +1255,7 @@ const priceCurrency = () => currencyCode(state.settings.currency);
 const shopsOn = () => state.settings.shopPrices === 'on';
 const SHOP_COUNT = Object.keys(SHOPS).length;
 const priceButtonHTML = (where) => `<div class="lookup-row"><button class="btn btn-sm" type="button" data-price="${where}" aria-describedby="price-note-${where}">Update market price</button>
-  <small class="muted" id="price-note-${where}">Free: checks what ${SHOP_COUNT} US wine shops ask now.</small></div>`;
+  <small class="muted" id="price-note-${where}">Free: checks what ${SHOP_COUNT} US wine shops, and some wineries, ask now.</small></div>`;
 const inCurrency = (n, cur) => (cur && cur === priceCurrency() ? money(n) : cur === 'USD' ? `US$${num(Math.round(n))}` : `${cur} ${num(Math.round(n))}`);
 function priceSourcesHTML(sources, cur, { open = false } = {}) {
   const items = (sources || []).filter((s) => cleanHttpUrl(s?.url)).map((s) => `<li><a href="${esc(cleanHttpUrl(s.url))}" target="_blank" rel="noopener noreferrer">${esc(s.publisher || s.title || s.url)}<span class="sr-only"> (opens in a new tab)</span></a>
@@ -1266,7 +1266,7 @@ function priceSourcesHTML(sources, cur, { open = false } = {}) {
 function priceBasis({ sources = [], currency, soldOut, vintages }) {
   const prices = sources.map((s) => Number(s.price)).filter((p) => p > 0);
   const [low, high] = [Math.min(...prices), Math.max(...prices)].map((p) => inCurrency(p, currency));
-  const what = prices.length > 1 ? `Middle of ${prices.length} shop prices${low === high ? '' : `, ${low} to ${high}`}` : 'One shop’s price';
+  const what = prices.length > 1 ? `Middle of ${prices.length} shop prices${low === high ? '' : `, ${low} to ${high}`}` : String(sources[0]?.publisher).endsWith(AT_WINERY) ? 'The winery’s own price' : 'One shop’s price';
   const near = vintages?.length ? `Estimated from ${vintages.length > 1 ? `the ${vintages.slice(0, -1).join(', ')} and ${vintages.at(-1)} vintages` : `the ${vintages[0]} vintage`}, as no shop lists this one. ` : '';
   return `${near}${what}${soldOut ? '. Sold out everywhere we checked, so this is the last asking price' : ''}`;
 }
@@ -1292,8 +1292,8 @@ function priceNowHTML(w) {
 function askShops(panel, { focus = false } = {}) {
   return new Promise((resolve) => {
     panel.hidden = false;
-    panel.innerHTML = `<div data-shop-ask><p><strong>Check shop prices?</strong> Cellarbook can ask ${SHOP_COUNT} US wine shops what they charge for your wines now, free, and check again about weekly while it’s open.</p>
-      <p class="small muted">The shops get each wine’s name and vintage, and like any website your IP address. They don’t get your notes, photos or what you paid. You can turn this off in Settings.</p>
+    panel.innerHTML = `<div data-shop-ask><p><strong>Check shop prices?</strong> Cellarbook can ask ${SHOP_COUNT} US wine shops, and a wine’s own winery if it sells online, what they charge for your wines now, free, and check again about weekly while it’s open.</p>
+      <p class="small muted">They get each wine’s name and vintage, and like any website your IP address. They don’t get your notes, photos or what you paid. You can turn this off in Settings.</p>
       <div class="lookup-actions"><button class="btn btn-primary btn-sm" type="button" data-shops-yes>Check shop prices</button>
       <button class="btn btn-sm" type="button" data-shops-no>No thanks</button></div></div>`;
     if (focus) panel.querySelector('[data-shops-yes]').focus();
@@ -1456,7 +1456,8 @@ function renderPriceSettings() {
     : shopsOn() && pool.length ? `${num(priced)} of ${plural(pool.length, 'wine')} in stock ${priced === 1 ? 'has' : 'have'} a shop price. Many wines, older vintages above all, aren’t listed by any of these shops.` : '';
 }
 function setupPrices() {
-  $('#shop-list').textContent = Object.values(SHOPS).join(', ');
+  $('#shop-list').textContent = `Every wine: ${Object.values(SHOPS).join(', ')}.`;
+  $('#winery-list').textContent = `Only for their own wines: ${wineryNames().join(', ')}.`;
   $('#s-shop-prices').addEventListener('change', async (e) => {
     if (await setShopPrices(e.target.checked ? 'on' : 'off')) toast('Saved');
     else e.target.checked = shopsOn();
