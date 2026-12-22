@@ -1380,3 +1380,6 @@ export function entryById(db, id) {
 export function entryLabel(e) {
   return e.wine ? `${e.producer} ${e.wine}` : e.producer;
 }
+
+/** Word lists used by the matcher, read-only, for other lookups (js/refsearch.js). */
+export const WORD_SETS = Object.freeze({ STOP, PRODUCER_WORDS, GENERIC, GENERIC_DESCRIPTORS, BOILERPLATE, GRAPES, PLACES: new Set(PLACES) });

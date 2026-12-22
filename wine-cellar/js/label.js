@@ -159,12 +159,14 @@ function offlineHint() {
 }
 
 /**
- * How long starting the OCR engine may take before a scan fails instead of hanging
- * (a blocked or unreachable download host otherwise leaves the progress bar up forever).
- * The first start downloads the engine and all six languages (~15 MB); later starts read
- * them from the browser cache. Mutable so tests can shorten them.
+ * How long starting the OCR engine may go without progress before a scan fails instead
+ * of hanging (a blocked or unreachable download host otherwise leaves the progress bar
+ * up forever). The first start downloads the engine (~4 MB) and all six languages
+ * (~10 MB compressed); later starts read them from the browser cache. A slow connection
+ * that keeps delivering gets up to `maxFactor` times as long in all. Mutable so tests
+ * can shorten them.
  */
-export const OCR_TIMEOUTS = { firstStartMs: 90_000, cachedStartMs: 25_000 };
+export const OCR_TIMEOUTS = { firstStartMs: 90_000, cachedStartMs: 30_000, maxFactor: 3 };
 const OCR_READY_KEY = 'cellarbook.ocrReady';
 const ocrCached = () => {
   try { return globalThis.localStorage?.getItem(OCR_READY_KEY) === OCR_LANGS; } catch { return false; }
@@ -177,11 +179,30 @@ export function withTimeout(promise, ms, onTimeout) {
   return Promise.race([promise, deadline]).finally(() => clearTimeout(timer));
 }
 
+/**
+ * Like withTimeout, but the deadline is `stallMs` after the last sign of progress
+ * (`lastActivity()` → time in ms), and never later than `maxMs` after the start.
+ */
+export function withStallTimeout(promise, { stallMs, maxMs }, lastActivity, onTimeout) {
+  let timer;
+  const start = Date.now();
+  const deadline = new Promise((_, reject) => {
+    const check = () => {
+      const now = Date.now();
+      if (now - Math.max(start, lastActivity()) >= stallMs || now - start >= maxMs) reject(onTimeout());
+      else timer = setTimeout(check, Math.max(5, Math.min(1000, stallMs / 3)));
+    };
+    timer = setTimeout(check, Math.max(5, Math.min(1000, stallMs / 3)));
+  });
+  return Promise.race([promise, deadline]).finally(() => clearTimeout(timer));
+}
+
 function getOcrWorker() {
   if (!ocrWorker) {
     ocrWorker = (async () => {
       const ms = ocrCached() ? OCR_TIMEOUTS.cachedStartMs : OCR_TIMEOUTS.firstStartMs;
-      const timedOut = () => new LabelError(`Text recognition didn’t start within ${Math.round(ms / 1000)} seconds (its language data didn’t download).${offlineHint()} Check your connection and try again, or type the details`, 'timeout');
+      const timedOut = () => new LabelError(`Text recognition didn’t start: its language data stopped downloading or took too long.${offlineHint()} Check your connection and try again, find the wine by name, or type the details`, 'timeout');
+      let lastActivity = Date.now();
       const started = Date.now();
       try {
         await withTimeout(loadScript(TESSERACT_URL), ms, timedOut);
@@ -214,6 +235,7 @@ function getOcrWorker() {
           // so the CSP needs no blob: workers.
           workerBlobURL: false,
           logger: (m) => {
+            lastActivity = Date.now();
             if (m.status === 'recognizing text') ocrProgress(0.2 + 0.8 * (m.progress || 0), 'recognizing');
             else if (typeof m.progress === 'number') ocrProgress(0.2 * m.progress, 'loading');
           },
@@ -222,7 +244,8 @@ function getOcrWorker() {
         if (RealWorker) globalThis.Worker = RealWorker;
       }
       try {
-        const worker = await withTimeout(Promise.race([creating, startFailed]), Math.max(1, ms - (Date.now() - started)), timedOut);
+        const worker = await withStallTimeout(Promise.race([creating, startFailed]),
+          { stallMs: ms, maxMs: Math.max(1, ms * OCR_TIMEOUTS.maxFactor - (Date.now() - started)) }, () => lastActivity, timedOut);
         // Auto page segmentation copes better with scattered label text than the
         // single-block default; keep spaces between words that are far apart.
         // Photos carry no DPI; telling Tesseract 300 avoids its low-resolution guess.
@@ -258,11 +281,39 @@ const OCR_RETRY_LETTERS = 40;
 const letterCount = (t) => (String(t).match(/\p{L}/gu) || []).length;
 
 /**
- * Read a label photo on-device. `onProgress(fraction, phase)` gets 0..1 and
- * 'loading' (engine download, first ~20%), 'recognizing', or 'retrying' (a second,
- * slower look when the first pass found almost no text; the fraction holds still).
+ * Ways of reading one photo. Tesseract's automatic layout (psm 3) reads plain labels
+ * best; sparse text (psm 11) finds scattered words on decorative labels; a locally
+ * thresholded copy copes with glare and the shading of a curved bottle; an inverted
+ * copy reads light lettering on a dark label; one block (psm 6) rescues a label the
+ * layout analysis took for a picture.
  */
-export async function ocrLabel(dataUrl, onProgress = () => {}) {
+export const OCR_PASSES = {
+  auto: { psm: '3', image: 'gray', minConf: 0 },
+  sparse: { psm: '11', image: 'binary', minConf: 45 },
+  inverted: { psm: '11', image: 'inverted', minConf: 45 },
+  block: { psm: '6', image: 'gray', minConf: 0 },
+};
+/** Reading order: light-on-dark labels try the inverted copy first. */
+export function ocrPlan(dark) {
+  return dark ? ['auto', 'inverted', 'sparse', 'block'] : ['auto', 'sparse', 'block', 'inverted'];
+}
+/** No further pass starts once reading has taken this long (the first always runs). */
+export const OCR_BUDGET_MS = 20_000;
+
+/**
+ * Read a label photo on-device. `onProgress(fraction, phase)` gets 0..1 and
+ * 'loading' (engine download, first ~20%), 'recognizing', or 'retrying' (another
+ * look at the photo, a different way; the fraction holds still).
+ *
+ * opts.score(text) → 0..1, how well the text so far identifies a wine (e.g. a
+ * reference-table match). With it, passes continue until the score reaches
+ * opts.goodScore or the time budget runs out, and the best-scoring pass is kept.
+ * Without it, a further pass runs only while too few letters were read.
+ *
+ * Returns { fields, rawText (the chosen pass), texts (every pass), passes }.
+ */
+export async function ocrLabel(dataUrl, onProgress = () => {}, opts = {}) {
+  const { score = null, goodScore = 0.78, budgetMs = OCR_BUDGET_MS } = opts;
   const run = async () => {
     clearTimeout(ocrIdleTimer);
     let shown = 0;
@@ -271,25 +322,38 @@ export async function ocrLabel(dataUrl, onProgress = () => {}) {
     try {
       ocrProgress(0.02, 'loading');
       const worker = await getOcrWorker();
-      const image = await preprocessForOcr(dataUrl).catch(() => dataUrl);
-      // rotateAuto: Tesseract measures the text-line angle and straightens the photo
-      // first. Tilted labels otherwise come back as fragments, or as nothing at all.
-      const { data } = await worker.recognize(image, { rotateAuto: true });
-      let text = data?.text || '';
-      if (letterCount(text) < OCR_RETRY_LETTERS) {
-        // Auto layout sometimes takes a whole label for a picture and reads nothing.
-        // A second pass treating the photo as one block of text usually recovers it.
-        onProgress(shown, 'retrying');
-        await worker.setParameters({ tessedit_pageseg_mode: '6' });
-        try {
-          const retry = (await worker.recognize(image, { rotateAuto: true })).data?.text || '';
-          if (letterCount(retry) > letterCount(text)) text = retry;
-        } finally {
-          await worker.setParameters({ tessedit_pageseg_mode: '3' });
+      const images = await ocrImages(dataUrl).catch(() => null);
+      const imageFor = (kind) => (images ? images.get(kind) : dataUrl);
+      // Without a score there's no telling which reading is better: one retry, as one block.
+      const plan = opts.plan || (score ? ocrPlan(images?.dark) : ['auto', 'block']);
+      const started = Date.now();
+      const passes = [];
+      let best = null;
+      try {
+        for (const name of plan) {
+          if (passes.length) {
+            if (Date.now() - started > budgetMs) break;
+            const all = passes.map((p) => p.text).join('\n');
+            if (score ? score(all) >= goodScore : letterCount(best.text) >= OCR_RETRY_LETTERS) break;
+            onProgress(shown, 'retrying');
+          }
+          const pass = OCR_PASSES[name];
+          await worker.setParameters({ tessedit_pageseg_mode: pass.psm });
+          const t0 = Date.now();
+          const { data } = await worker.recognize(imageFor(pass.image), { rotateAuto: true });
+          const text = confidentText(data, pass.minConf);
+          const p = { name, text, ms: Date.now() - t0, letters: letterCount(text), confidence: Math.round(data?.confidence || 0) };
+          p.score = score ? score(text) : 0;
+          passes.push(p);
+          // Keep the pass that best names a wine, else the one that read the most.
+          if (!best || p.score > best.score || (p.score === best.score && p.letters > best.letters * 1.15)) best = p;
         }
+      } finally {
+        await worker.setParameters({ tessedit_pageseg_mode: '3' }).catch(() => {});
       }
       ocrProgress(1, 'recognizing');
-      return { fields: parseLabelText(text), rawText: text };
+      const text = best?.text || '';
+      return { fields: parseLabelText(text), rawText: text, texts: passes.map((p) => p.text), passes: passes.map(({ text: _t, ...rest }) => rest) };
     } finally {
       ocrProgress = () => {};
       ocrIdleTimer = setTimeout(terminateOcr, OCR_IDLE_MS);
@@ -302,27 +366,71 @@ export async function ocrLabel(dataUrl, onProgress = () => {}) {
 }
 
 /**
- * Prepare a photo for Tesseract: upscale small images (OCR wants ~20px+ letters),
- * convert to grayscale and stretch the contrast. Returns a canvas.
+ * The text of a recognition result without words Tesseract is less sure of than
+ * `minConf` (0–100), line by line. Sparse-text passes turn paper grain and illustrations into strings of junk
+ * ("Ez 44 A Ua A oF ço") that would otherwise drown the few real words.
  */
-async function preprocessForOcr(dataUrl) {
+export function confidentText(data, minConf = 45) {
+  if (!minConf) return data?.text || '';
+  // tesseract.js 5 nests lines in blocks → paragraphs; older results had a flat list.
+  const lines = Array.isArray(data?.lines) ? data.lines
+    : (data?.blocks || []).flatMap((b) => (b.paragraphs || []).flatMap((p) => p.lines || []));
+  if (!lines.length) return data?.text || '';
+  const out = [];
+  for (const line of lines) {
+    const words = (line.words || []).filter((w) => (w.confidence ?? 100) >= minConf && /[\p{L}\d]/u.test(w.text || ''));
+    if (words.length) out.push(words.map((w) => w.text).join(' '));
+  }
+  return out.join('\n');
+}
+
+/** Longest edge, in pixels, the photo is read at: small photos are enlarged (OCR wants ~20px+ letters). */
+const OCR_MIN_EDGE = 1800;
+const OCR_MAX_EDGE = 2400;
+
+/**
+ * Prepare a photo for Tesseract: scale it, convert to grayscale and stretch the
+ * contrast. Returns Map(kind → canvas) with 'gray', and 'binary' (locally
+ * thresholded) and 'inverted' made on first use, plus `dark` (light-on-dark label).
+ */
+async function ocrImages(dataUrl) {
   const img = new Image();
   img.src = dataUrl;
   await img.decode();
   const w0 = img.naturalWidth;
   const h0 = img.naturalHeight;
   const long = Math.max(w0, h0);
-  const scale = long < 1800 ? Math.min(2, 1800 / long) : Math.min(1, 2400 / long);
+  const scale = long < OCR_MIN_EDGE ? Math.min(2, OCR_MIN_EDGE / long) : Math.min(1, OCR_MAX_EDGE / long);
+  const w = Math.round(w0 * scale);
+  const h = Math.round(h0 * scale);
+  const canvasFrom = (pixels) => {
+    const c = document.createElement('canvas');
+    c.width = w;
+    c.height = h;
+    c.getContext('2d').putImageData(pixels, 0, 0);
+    return c;
+  };
   const canvas = document.createElement('canvas');
-  canvas.width = Math.round(w0 * scale);
-  canvas.height = Math.round(h0 * scale);
+  canvas.width = w;
+  canvas.height = h;
   const ctx = canvas.getContext('2d', { willReadFrequently: true });
   ctx.imageSmoothingQuality = 'high';
-  ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
-  const pixels = ctx.getImageData(0, 0, canvas.width, canvas.height);
-  grayscaleStretch(pixels.data);
-  ctx.putImageData(pixels, 0, 0);
-  return canvas;
+  ctx.drawImage(img, 0, 0, w, h);
+  const gray = ctx.getImageData(0, 0, w, h);
+  grayscaleStretch(gray.data);
+  ctx.putImageData(gray, 0, 0);
+  const made = new Map([['gray', canvas]]);
+  const make = {
+    binary: () => { const px = new ImageData(new Uint8ClampedArray(gray.data), w, h); adaptiveThreshold(px.data, w, h); return canvasFrom(px); },
+    inverted: () => { const px = new ImageData(new Uint8ClampedArray(gray.data), w, h); invertPixels(px.data); return canvasFrom(px); },
+  };
+  return {
+    dark: isDarkLabel(gray.data, w, h),
+    get: (kind) => {
+      if (!made.has(kind)) made.set(kind, make[kind]());
+      return made.get(kind);
+    },
+  };
 }
 
 // ---------- Pure helpers (no DOM) ----------
@@ -353,6 +461,69 @@ export function grayscaleStretch(data) {
     data[i + 3] = 255;
   }
   return data;
+}
+
+/**
+ * In-place: grayscale RGBA (as grayscaleStretch leaves it) → black and white, each pixel
+ * compared with the mean of its neighbourhood (an integral image keeps it O(n)).
+ * Text stays black on white under uneven light (glare, a curved bottle's shading)
+ * where one global threshold loses half the label.
+ */
+export function adaptiveThreshold(data, w, h, { radius = Math.max(8, Math.round(Math.max(w, h) / 40)), k = 0.12, minDiff = 24 } = {}) {
+  if (!w || !h) return data;
+  const W = w + 1;
+  const sum = new Float64Array(W * (h + 1));
+  for (let y = 0; y < h; y++) {
+    let row = 0;
+    for (let x = 0; x < w; x++) {
+      row += data[(y * w + x) * 4];
+      sum[(y + 1) * W + x + 1] = sum[y * W + x + 1] + row;
+    }
+  }
+  const out = new Uint8Array(w * h);
+  for (let y = 0; y < h; y++) {
+    const y0 = Math.max(0, y - radius);
+    const y1 = Math.min(h, y + radius + 1);
+    for (let x = 0; x < w; x++) {
+      const x0 = Math.max(0, x - radius);
+      const x1 = Math.min(w, x + radius + 1);
+      const area = (y1 - y0) * (x1 - x0);
+      const mean = (sum[y1 * W + x1] - sum[y0 * W + x1] - sum[y1 * W + x0] + sum[y0 * W + x0]) / area;
+      const v = data[(y * w + x) * 4];
+      // Darker than its surroundings by a margin: paper grain and sensor noise stay white.
+      out[y * w + x] = v < mean * (1 - k) && mean - v > minDiff ? 0 : 255;
+    }
+  }
+  for (let i = 0; i < out.length; i++) {
+    const j = i * 4;
+    data[j] = data[j + 1] = data[j + 2] = out[i];
+    data[j + 3] = 255;
+  }
+  return data;
+}
+
+/** In-place: invert RGB (light lettering on a dark label becomes dark on light). */
+export function invertPixels(data) {
+  for (let i = 0; i < data.length; i += 4) {
+    data[i] = 255 - data[i];
+    data[i + 1] = 255 - data[i + 1];
+    data[i + 2] = 255 - data[i + 2];
+  }
+  return data;
+}
+
+/** Is the middle of the photo (where the label is) mostly dark? Grayscale RGBA in. */
+export function isDarkLabel(data, w, h) {
+  const hist = new Uint32Array(256);
+  let n = 0;
+  const step = Math.max(1, Math.round(Math.min(w, h) / 200));
+  for (let y = Math.floor(h * 0.3); y < h * 0.7; y += step) {
+    for (let x = Math.floor(w * 0.3); x < w * 0.7; x += step) { hist[data[(y * w + x) * 4]]++; n++; }
+  }
+  if (!n) return false;
+  let acc = 0;
+  for (let v = 0; v < 256; v++) { acc += hist[v]; if (acc >= n / 2) return v < 100; }
+  return false;
 }
 
 /** Snap a bottle size in ml to the nearest size the form offers. */
