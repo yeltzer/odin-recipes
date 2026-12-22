@@ -11,7 +11,8 @@ import { readFileSync } from 'node:fs';
 import {
   parseLabelText, guessType, claudeToFields, claudeReadLabel, friendlyClaudeError, LabelError,
   snapSize, fitWithin, grayscaleStretch, splitDataUrl, titleCase, imageFileProblem,
-  ocrLabel, terminateOcr, OCR_TIMEOUTS, withTimeout,
+  ocrLabel, terminateOcr, OCR_TIMEOUTS, withTimeout, withStallTimeout,
+  adaptiveThreshold, invertPixels, isDarkLabel, confidentText, ocrPlan, OCR_PASSES,
 } from '../js/label.js';
 
 const NOW = new Date(2026, 11, 20);
@@ -327,7 +328,8 @@ test('ocrLabel fails with a timeout (and stops the half-started worker) when lan
     assert.equal(res.fields.producer, 'Château Montrose');
     assert.equal(res.fields.vintage, 2010);
     assert.deepEqual(recognized, [{ rotateAuto: true }, { rotateAuto: true }], 'straightened, and retried when nothing was read');
-    assert.deepEqual(psm, ['3', '6', '3'], 'retry as one text block, then back to auto layout');
+    // Start-up sets auto layout, each pass sets its own mode, and auto layout is restored at the end.
+    assert.deepEqual(psm, ['3', '3', '6', '3'], 'retry as one text block, then back to auto layout');
   } finally {
     await terminateOcr();
     Object.assign(OCR_TIMEOUTS, saved.t);
@@ -598,3 +600,108 @@ async function checkRealSdk(sdk) {
   });
   await assert.rejects(claudeReadLabel('data:image/jpeg;base64,QUJD', 'sk-test', undefined, { sdk, fetch: refusal }), (e) => e.code === 'refusal');
 }
+
+// ---------- Reading passes and their images ----------
+
+/** w×h grayscale RGBA from f(x, y) → 0..255. */
+function grayImage(w, h, f) {
+  const d = new Uint8ClampedArray(w * h * 4);
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { const i = (y * w + x) * 4; d[i] = d[i + 1] = d[i + 2] = f(x, y); d[i + 3] = 255; }
+  return d;
+}
+const px = (d, w, x, y) => d[(y * w + x) * 4];
+
+test('adaptiveThreshold keeps dark strokes on a shaded label and drops paper grain', () => {
+  const w = 120;
+  const h = 60;
+  // Light falls off left to right (a curved bottle); a dark bar sits in each half; grain is ±6.
+  const d = grayImage(w, h, (x, y) => {
+    const paper = 235 - x; // 235 → 116
+    const bar = y >= 25 && y < 35 && ((x >= 10 && x < 30) || (x >= 90 && x < 110));
+    return bar ? paper - 70 : paper + (((x * 7 + y * 13) % 13) - 6);
+  });
+  adaptiveThreshold(d, w, h, { radius: 12 });
+  assert.equal(px(d, w, 20, 30), 0, 'bar in the bright half');
+  assert.equal(px(d, w, 100, 30), 0, 'bar in the dim half');
+  assert.equal(px(d, w, 60, 10), 255, 'paper');
+  assert.equal(px(d, w, 100, 10), 255, 'dim paper is still paper');
+  let black = 0;
+  for (let y = 0; y < 20; y++) for (let x = 0; x < w; x++) if (!px(d, w, x, y)) black++;
+  assert.equal(black, 0, 'grain stays white');
+  assert.ok([...d].every((v, i) => i % 4 === 3 ? v === 255 : v === 0 || v === 255));
+});
+
+test('invertPixels and isDarkLabel', () => {
+  const dark = grayImage(50, 50, (x, y) => ((x + y) % 9 === 0 ? 220 : 25));
+  assert.equal(isDarkLabel(dark, 50, 50), true);
+  invertPixels(dark);
+  assert.equal(px(dark, 50, 1, 1), 230);
+  assert.equal(isDarkLabel(dark, 50, 50), false);
+  assert.equal(isDarkLabel(grayImage(4, 4, () => 200), 4, 4), false);
+});
+
+test('confidentText drops unsure words, line by line (tesseract.js 5 block layout and flat lines)', () => {
+  const line = (...words) => ({ words: words.map(([text, confidence]) => ({ text, confidence })) });
+  const data = {
+    text: 'all of it',
+    blocks: [{ paragraphs: [{ lines: [line(['Duckhorn', 90], ['~', 95], ['Ez', 20]), line(['44', 30], ['A', 10]), line(['Howell', 60], ['Mountain', 70])] }] }],
+  };
+  assert.equal(confidentText(data, 45), 'Duckhorn\nHowell Mountain');
+  assert.equal(confidentText(data, 0), 'all of it', 'no threshold: the whole text');
+  assert.equal(confidentText({ lines: [line(['Opus', 80], ['One', 50])] }, 45), 'Opus One');
+  assert.equal(confidentText({ text: 'plain' }, 45), 'plain', 'no layout: the text');
+});
+
+test('ocrPlan reads a dark label inverted early; every pass names a known mode', () => {
+  assert.deepEqual(ocrPlan(false), ['auto', 'sparse', 'block', 'inverted']);
+  assert.deepEqual(ocrPlan(true).slice(0, 2), ['auto', 'inverted']);
+  for (const k of [...ocrPlan(true), ...ocrPlan(false)]) assert.ok(OCR_PASSES[k]?.psm, k);
+  assert.equal(OCR_PASSES.sparse.psm, '11');
+});
+
+test('withStallTimeout waits while there is progress, fails when it stops or the cap is reached', async () => {
+  let last = Date.now();
+  const beat = setInterval(() => { last = Date.now(); }, 5);
+  const slow = new Promise((r) => setTimeout(() => r('done'), 120));
+  assert.equal(await withStallTimeout(slow, { stallMs: 40, maxMs: 1000 }, () => last, () => new Error('stalled')), 'done');
+  clearInterval(beat);
+  await assert.rejects(withStallTimeout(new Promise(() => {}), { stallMs: 30, maxMs: 1000 }, () => 0, () => new Error('stalled')), /stalled/);
+  const beat2 = setInterval(() => { last = Date.now(); }, 5);
+  await assert.rejects(withStallTimeout(new Promise(() => {}), { stallMs: 40, maxMs: 80 }, () => last, () => new Error('cap')), /cap/);
+  clearInterval(beat2);
+});
+
+test('ocrLabel with a score: tries further passes until a wine is named, keeps the best pass', async () => {
+  const saved = globalThis.Tesseract;
+  const TEXT = { 3: 'Duekhorn ZA', 11: 'DUCKHORN\nHOWELL MOUNTAIN\n2018', 6: 'never read' };
+  let psm = '3';
+  const seen = [];
+  globalThis.Tesseract = {
+    createWorker: async () => ({
+      setParameters: async (p) => { if (p.tessedit_pageseg_mode) psm = p.tessedit_pageseg_mode; },
+      recognize: async () => { seen.push(psm); return { data: { text: TEXT[psm], confidence: 80 } }; },
+      terminate: async () => {},
+    }),
+  };
+  try {
+    const score = (t) => (/HOWELL/.test(t) ? 0.95 : /uekhorn/i.test(t) ? 0.5 : 0);
+    const res = await ocrLabel('data:image/jpeg;base64,AAAA', () => {}, { score });
+    assert.deepEqual(seen, ['3', '11'], 'stopped once the score was good');
+    assert.equal(res.rawText, TEXT[11], 'the better pass is the one parsed');
+    assert.deepEqual(res.texts, [TEXT[3], TEXT[11]]);
+    assert.deepEqual(res.passes.map((p) => p.name), ['auto', 'sparse']);
+    assert.equal(res.fields.vintage, 2018);
+    // Nothing scores: every pass runs (within the budget), the most-read text wins.
+    seen.length = 0;
+    const all = await ocrLabel('data:image/jpeg;base64,AAAA', () => {}, { score: () => 0 });
+    assert.deepEqual(seen, ['3', '11', '6', '11']);
+    assert.equal(all.rawText, TEXT[11]);
+    // Over budget after the first pass: no more passes.
+    seen.length = 0;
+    await ocrLabel('data:image/jpeg;base64,AAAA', () => {}, { score: () => 0, budgetMs: -1 });
+    assert.deepEqual(seen, ['3']);
+  } finally {
+    await terminateOcr();
+    globalThis.Tesseract = saved;
+  }
+});

@@ -5,6 +5,7 @@ import {
   setReferenceResolver, referenceFields, referenceWouldApply, activeWindowSource, REF_FIELDS,
 } from './windows.js';
 import { loadWineDb, matchWine, entryLabel } from './winedb.js';
+import { searchReference, ocrCandidates, ocrMatchScore } from './refsearch.js';
 import { lookupWindow, lookupToWineFields, estimateLookupCost, formatCost } from './lookup.js';
 import { resizeImage, resizeImageSet, ocrLabel, claudeReadLabel, terminateOcr, BOTTLE_SIZES } from './label.js';
 import { barChart, proportionBars, dataTable, lineChart } from './charts.js';
@@ -1378,7 +1379,7 @@ function renderAdd() {
   const mode = readerMode();
   $('#reader-hint').textContent = {
     claude: `Claude will read the label: the photo is sent to Anthropic with your API key${hasClaudeConsent() ? '' : ' (you’ll be asked first)'}. It identifies the wine and suggests a drinking window and value.`,
-    ocr: 'On-device text recognition (English, French, Italian, Spanish, German and Portuguese labels) will pick out what it can. The photo stays on this device. Add an Anthropic API key in Settings for full wine recognition.',
+    ocr: 'On-device text recognition (English, French, Italian, Spanish, German and Portuguese labels) picks out what it can and looks the words up in the reference table. The photo stays on this device. Script and decorative lettering often defeat it: then find the wine by name below, or add an Anthropic API key in Settings for full wine recognition.',
     off: 'Label reading is off. The photo will be attached to the bottle.',
   }[mode];
   if (!$('#add-form-host').innerHTML) showForm({});
@@ -1466,18 +1467,20 @@ function setupAdd() {
     e.target.value = '';
     if (!file) return;
     try {
-      // One decode, two sizes: a larger image for reading, a small one to keep.
-      const [big, small] = await resizeImageSet(file, [[1280, 0.85], [640, 0.78]]);
+      // One decode, three sizes: one to send to Claude, a sharper one for on-device
+      // reading (small lettering survives), and a small one to keep.
+      const [big, small, sharp] = await resizeImageSet(file, [[1280, 0.85], [640, 0.78], [2048, 0.9]]);
       if (!isSafeImageDataUrl(small)) throw new Error('Couldn’t prepare that photo. Try another one');
       pendingPhoto = small;
       setPreview($('#capture-preview'), pendingPhoto, 'Label photo');
-      await readLabel(big);
+      await readLabel(big, sharp);
     } catch (err) {
       toast(err.message || String(err), true);
     }
   };
   $('#photo-camera').addEventListener('change', onFile);
   $('#photo-library').addEventListener('change', onFile);
+  setupRefSearch();
   // File inputs stay hidden; real buttons open them, so keyboard and switch users reach them.
   $$('[data-pick]').forEach((b) => b.addEventListener('click', () => $(`#${b.dataset.pick}`).click()));
   $('#manual-entry').addEventListener('click', () => {
@@ -1496,8 +1499,10 @@ const notALabel = (f) => f.confidence === 'low' && !f.producer && !f.name && !f.
 const USD_SYMBOLS = new Set(['$', 'US$', 'USD']);
 const currencyIsUsd = () => USD_SYMBOLS.has(String(state.settings.currency || '').trim().toUpperCase());
 
-async function readLabel(dataUrl) {
-  let mode = readerMode();
+async function readLabel(dataUrl, ocrUrl = dataUrl, forceMode = '') {
+  hideScanHelp();
+  lastScan = { dataUrl, ocrUrl };
+  let mode = forceMode || readerMode();
   if (mode === 'claude' && !hasClaudeConsent()) {
     const choice = await askClaudeConsent();
     if (choice === 'cancel') {
@@ -1519,15 +1524,40 @@ async function readLabel(dataUrl) {
     prog.querySelector('span').style.width = `${Math.round(p * 100)}%`;
     prog.querySelector('em').textContent = text;
   };
+  let scanRef = null; // { entry } or { candidates } from the reference table, for the form
+  let ocrWeak = false; // on-device reading found no wine: offer the other ways in
   const runOcr = async () => {
     prog.classList.remove('indeterminate');
     setProg(0.02, 'Loading text recognition…');
-    const res = await ocrLabel(dataUrl, (p, phase) => setProg(p, phase === 'loading'
+    // The reference table loads alongside the engine; each reading pass is scored by how
+    // well its words name a wine in it, so a further pass runs only when it may help.
+    let tbl = null;
+    const tblP = getRefDb().then((t) => { tbl = t; return t; });
+    const res = await ocrLabel(ocrUrl, (p, phase) => setProg(p, phase === 'loading'
       ? `Loading text recognition… ${Math.round(p * 100)}%`
-      : `Reading label… ${Math.round(p * 100)}%`));
-    return res.fields || {};
+      : phase === 'retrying' ? `Reading label another way… ${Math.round(p * 100)}%` : `Reading label… ${Math.round(p * 100)}%`),
+    { score: (text) => (tbl ? ocrMatchScore(text, tbl) : 0) });
+    const f = { ...(res.fields || {}) };
+    await tblP;
+    const found = tbl ? ocrCandidates(res.texts || [res.rawText || ''], tbl) : { candidates: [], strong: null };
+    if (found.strong) {
+      // The table's spelling beats the reader's ("Duekhorn" → Duckhorn Vineyards).
+      f.producer = found.strong.producer;
+      if (found.strong.wine) f.name = found.strong.wine; else delete f.name;
+      scanRef = { entry: found.strong };
+    } else if (found.candidates.length) {
+      scanRef = { candidates: found.candidates.map((c) => c.entry) };
+    }
+    return f;
   };
-  const ocrMessage = (f) => (Object.keys(f).length > 1 ? 'Here’s what we could read. Fill in the rest.' : 'Couldn’t read much. Please type the details.');
+  const ocrMessage = (f) => {
+    if (scanRef?.entry) return `Matched the label to ${entryLabel(scanRef.entry)} in the reference table. Check the details and save.`;
+    if (scanRef?.candidates) return 'Read part of the label. Is it one of the wines listed below the name? If not, find it by name above, or type the details.';
+    ocrWeak = true;
+    const claude = state.settings.apiKey ? '' : ' Claude can read most labels: add an Anthropic API key in Settings.';
+    if (Object.keys(f).length > 1) return `Couldn’t match this label to a wine. Here’s what could be read, which may be garbled: check it, find the wine by name above, or type the details.${claude}`;
+    return `Couldn’t read this label. On-device text recognition often can’t read script or decorative lettering. Find the wine by name above, or type the details.${claude}`;
+  };
   let fields = {};
   let message = '';
   let claudeRead = false;
@@ -1559,17 +1589,129 @@ async function readLabel(dataUrl) {
       message = ocrMessage(fields);
     }
   } catch (err) {
-    message = `Couldn’t read the label: ${String(err?.message || err).replace(/\.$/, '')}. You can type the details.`;
+    message = `Couldn’t read the label: ${String(err?.message || err).replace(/\.$/, '')}. You can find the wine by name above, or type the details.`;
+    ocrWeak = true;
   } finally {
     prog.hidden = true;
     prog.classList.remove('indeterminate');
   }
   const form = $('#add-form-host form');
-  if (form?.applyScan) form.applyScan(fields, pendingPhoto, message);
-  else showForm({ ...fields, photo: pendingPhoto }, message);
+  if (form?.applyScan) form.applyScan(fields, pendingPhoto, message, scanRef);
+  else { showForm({ ...fields, photo: pendingPhoto }, message); $('#add-form-host form')?.offerScanRef?.(scanRef); }
   $('#add-form-host form')?.setValueNote?.(fields.valueUsd);
+  if (ocrWeak) showScanHelp();
   // Opted in under Settings (which explains that this sends the wine's details to Anthropic).
   if (claudeRead && state.settings.lookupAfterScan === 'on') $('#add-form-host form')?.startLookup?.({ auto: true });
+}
+
+// ----- When on-device reading finds nothing: the other ways in -----
+let lastScan = null; // the photo last read, so "Read with Claude" can send it without picking it again
+function hideScanHelp() {
+  const el = $('#scan-help');
+  el.hidden = true;
+  el.replaceChildren();
+}
+function showScanHelp() {
+  const el = $('#scan-help');
+  const claude = state.settings.apiKey && lastScan;
+  el.innerHTML = `<button class="btn" type="button" data-scan-find>Find it by name</button>
+    ${claude ? '<button class="btn" type="button" data-scan-claude>Read with Claude instead</button>' : ''}`;
+  el.querySelector('[data-scan-find]').addEventListener('click', () => {
+    const input = $('#ref-search-input');
+    input.focus();
+    input.scrollIntoView({ block: 'center', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
+  });
+  el.querySelector('[data-scan-claude]')?.addEventListener('click', () => {
+    const { dataUrl, ocrUrl } = lastScan;
+    readLabel(dataUrl, ocrUrl, 'claude');
+  });
+  el.hidden = false;
+}
+
+// ----- "Find wine in the reference table": type-ahead over producer and wine -----
+const REF_SEARCH_LIMIT = 8;
+function setupRefSearch() {
+  const input = $('#ref-search-input');
+  const list = $('#ref-search-list');
+  const status = $('#ref-search-status');
+  let results = [];
+  let active = -1;
+  let seq = 0;
+  const close = () => {
+    list.hidden = true;
+    input.setAttribute('aria-expanded', 'false');
+    input.removeAttribute('aria-activedescendant');
+    active = -1;
+  };
+  const setActive = (k) => {
+    active = k;
+    list.querySelectorAll('[role=option]').forEach((li, j) => li.setAttribute('aria-selected', String(j === k)));
+    const li = list.querySelector(`#ref-opt-${k}`);
+    if (li) { input.setAttribute('aria-activedescendant', li.id); li.scrollIntoView({ block: 'nearest' }); }
+    else input.removeAttribute('aria-activedescendant');
+  };
+  const choose = (k) => {
+    const e = results[k];
+    if (!e) return;
+    if (!$('#add-form-host form')) showForm({});
+    const form = $('#add-form-host form');
+    form.useEntry(e);
+    hideScanHelp();
+    input.value = '';
+    close();
+    results = [];
+    status.textContent = `Filled in ${entryLabel(e)}. Check the details and save.`;
+    form.querySelector('.ref-match')?.scrollIntoView({ block: 'nearest', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
+  };
+  const render = () => {
+    if (!results.length) { list.replaceChildren(); close(); return; }
+    list.innerHTML = results.map((e, k) => `<li role="option" id="ref-opt-${k}" aria-selected="false" data-k="${k}">
+      <span class="ref-opt-name">${esc(entryLabel(e))}</span>
+      <span class="ref-opt-meta">${esc([REF_TYPES[e.type], e.appellation || e.region, e.country].filter(Boolean).join(' · '))}</span></li>`).join('');
+    list.hidden = false;
+    input.setAttribute('aria-expanded', 'true');
+    setActive(-1);
+  };
+  const run = async () => {
+    const my = ++seq;
+    const q = input.value;
+    if (!q.trim()) { results = []; render(); status.textContent = ''; return; }
+    const tbl = await getRefDb();
+    if (my !== seq) return;
+    if (!tbl) { results = []; render(); status.textContent = 'The reference table couldn’t be loaded. Check your connection and try again.'; return; }
+    const r = searchReference(q, tbl, { limit: REF_SEARCH_LIMIT });
+    results = r.entries;
+    render();
+    status.textContent = !r.total ? `No wine in the reference table matches “${q.trim()}”. Type the details in the form instead.`
+      : r.total > results.length ? `${results.length} of ${r.total} wines shown. Keep typing to narrow the list.`
+        : `${plural(r.total, 'wine')} found. Use the arrow keys to choose.`;
+  };
+  const debounced = debounce(run, 120);
+  input.addEventListener('focus', () => { getRefDb(); });
+  input.addEventListener('input', debounced);
+  input.addEventListener('keydown', (ev) => {
+    const n = results.length;
+    if (ev.key === 'ArrowDown') {
+      ev.preventDefault();
+      if (list.hidden && n) { render(); }
+      if (n) setActive(active < n - 1 ? active + 1 : 0);
+    } else if (ev.key === 'ArrowUp') {
+      ev.preventDefault();
+      if (n && !list.hidden) setActive(active > 0 ? active - 1 : n - 1);
+    } else if (ev.key === 'Enter') {
+      if (!list.hidden && active >= 0) { ev.preventDefault(); choose(active); }
+      else if (!list.hidden && n === 1) { ev.preventDefault(); choose(0); }
+    } else if (ev.key === 'Escape') {
+      if (!list.hidden) { ev.preventDefault(); close(); } else if (input.value) { ev.preventDefault(); input.value = ''; results = []; status.textContent = ''; }
+    }
+  });
+  // Keep focus in the input while an option is pressed (so blur doesn't close the list first).
+  list.addEventListener('pointerdown', (ev) => ev.preventDefault());
+  list.addEventListener('click', (ev) => {
+    const li = ev.target.closest('[role=option]');
+    if (li) choose(Number(li.dataset.k));
+  });
+  input.addEventListener('blur', () => close());
 }
 
 function showForm(w, message = '') {
@@ -1838,7 +1980,16 @@ function wineForm(w, message, onSavedCb, onCancel = null) {
   };
   const pickStatus = form.querySelector('.ref-pick-status');
   const hidePick = () => { refPick.hidden = true; refPick.replaceChildren(); pickKey = ''; pickStatus.textContent = ''; };
-  const showPick = (m) => {
+  /** Fill the producer and wine name from a chosen entry (only fields the person hasn't typed in, unless `force`). */
+  const fillNames = (e, force = false) => {
+    for (const [k, val] of [['producer', e.producer], ['name', e.wine || '']]) {
+      const el = form.elements.namedItem(k);
+      if (!force && touched.has(k)) continue;
+      el.value = val;
+      if (force) touched.add(k);
+    }
+  };
+  const showPick = (m, { fromScan = false } = {}) => {
     const cands = m.candidates.filter((e) => !rejected.has(e.id)).slice(0, 8);
     if (!cands.length) { hidePick(); return; }
     const key = `${m.producer}|${cands.map((e) => e.id).join(',')}`;
@@ -1849,15 +2000,16 @@ function wineForm(w, message, onSavedCb, onCancel = null) {
       return;
     }
     pickKey = key;
-    const tie = /several wines fit/.test(m.reasons?.[0] || '');
+    const tie = fromScan || /several wines fit/.test(m.reasons?.[0] || '');
     const groupName = `ref-pick-${uid()}`;
     const now = today();
     const data = readForm(form);
     refPick.hidden = false;
     // The list appears below the field being typed in: say so to screen readers.
-    pickStatus.textContent = `${tie ? 'Several wines fit' : `${plural(cands.length, `${m.producer} wine`)} found`}. Choose one in the list below, or None of these.`;
+    pickStatus.textContent = fromScan ? `The label text fits ${plural(cands.length, 'wine')} in the reference table. Choose one in the list below, or None of these.`
+      : `${tie ? 'Several wines fit' : `${plural(cands.length, `${m.producer} wine`)} found`}. Choose one in the list below, or None of these.`;
     refPick.innerHTML = `<fieldset class="ref-pick-list">
-      <legend>${esc(tie ? 'Which wine is it?' : `Which ${m.producer} wine is it?`)}</legend>
+      <legend>${esc(fromScan ? 'Is it one of these? (from the label text)' : tie ? 'Which wine is it?' : `Which ${m.producer} wine is it?`)}</legend>
       ${cands.map((e) => {
         return `<label class="ref-opt"><input type="radio" name="${esc(groupName)}" value="${esc(e.id)}" ${ref?.fields.refId === e.id ? 'checked' : ''} />
           <span><span class="ref-opt-name">${esc(tie ? entryLabel(e) : refWineName(e))}</span>
@@ -1868,7 +2020,11 @@ function wineForm(w, message, onSavedCb, onCancel = null) {
     refPick.querySelectorAll('input[type=radio]').forEach((r) => r.addEventListener('change', () => {
       if (!r.checked) return;
       const e = cands.find((c) => c.id === r.value);
-      if (e) {
+      if (e && fromScan) {
+        // The reader's spelling of the names was a guess: the chosen wine's replaces it.
+        setRef(e);
+        fillNames(e);
+      } else if (e) {
         setRef(e);
         const nameEl = form.elements.namedItem('name');
         if (!touched.has('name') && !nameEl.value.trim() && e.wine) { nameEl.value = e.wine; refFilled.name = e.wine; }
@@ -1909,6 +2065,36 @@ function wineForm(w, message, onSavedCb, onCancel = null) {
     updateEst();
   };
   form.runMatch = runMatch;
+  /** Use this reference entry (chosen in "Find wine in the reference table"): names, match and window. */
+  form.useEntry = (e) => {
+    rejected.delete(e.id);
+    matchSeq++; // a match still running for what was typed before must not undo this
+    hidePick();
+    fillNames(e, true);
+    setRef(e);
+    showChip();
+    updateEst();
+  };
+  /** What a label scan found in the reference table: one wine ({entry}) or some to choose from ({candidates}). */
+  form.offerScanRef = (scanRef) => {
+    if (scanRef?.entry && !rejected.has(scanRef.entry.id)) {
+      matchSeq++;
+      hidePick();
+      setRef(scanRef.entry);
+      showChip();
+      updateEst();
+      return true;
+    }
+    if (scanRef?.candidates?.length) {
+      matchSeq++;
+      if (ref && !scanRef.candidates.some((c) => c.id === ref.fields.refId)) clearRef();
+      showPick({ candidates: scanRef.candidates }, { fromScan: true });
+      showChip();
+      updateEst();
+      return true;
+    }
+    return false;
+  };
   const debouncedMatch = debounce(runMatch, 300);
   for (const k of ['producer', 'name', 'vintage']) {
     form.elements.namedItem(k).addEventListener('input', () => {
@@ -1934,7 +2120,7 @@ function wineForm(w, message, onSavedCb, onCancel = null) {
    * Merge a (second) label scan into this add form: fill empty fields only, and
    * the type and size pickers only if the user hasn't changed them.
    */
-  form.applyScan = (fields, scanPhoto, msg) => {
+  form.applyScan = (fields, scanPhoto, msg, scanRef = null) => {
     const filled = [];
     for (const [k, val] of Object.entries(fields || {})) {
       const el = form.elements.namedItem(k);
@@ -1961,6 +2147,7 @@ function wineForm(w, message, onSavedCb, onCancel = null) {
     note.hidden = !note.textContent;
     updateEst();
     if (!note.hidden) note.scrollIntoView({ block: 'nearest' });
+    if (form.offerScanRef(scanRef)) return;
     if (fields && (fields.producer || fields.name)) runMatch();
   };
 
