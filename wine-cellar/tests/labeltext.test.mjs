@@ -33,7 +33,7 @@ test('splitRunTogether leaves real single words, names and spacing alone', () =>
 test('readsAsWords: confident real words yes; gibberish, scraps and unsure lines no', () => {
   const l = (text, conf = 0.98) => ({ text, conf });
   for (const s of ['Tenuta Selvarossa', 'HALBROOK', 'Château Fauconnet', 'Weingut Steinhauser', 'Old Quarry Block']) assert.ok(readsAsWords(l(s), db), s);
-  for (const s of ['Qppsen', 'Covsen', 'Josep fi PI', 'Ww Pes ne', 'rnmwk', '2018', 'Ez 44 A Ua A oF']) assert.ok(!readsAsWords(l(s), db), s);
+  for (const s of ['Qppsen', 'Covsen', 'Josep fi PI', 'Ww Pes ne', 'rnmwk', '2018', 'Ez 44 A Ua A oF', 'Cuvée SMerrone']) assert.ok(!readsAsWords(l(s), db), s);
   assert.ok(!readsAsWords(l('Tenuta Selvarossa', 0.7), db), 'low confidence');
   // Tesseract is often sure of nonsense: only words we know count.
   for (const s of ['Iney', 'lapa Valley', 'Abernet', 'Kestl', 'Gole']) assert.ok(!readsAsWords(l(s, 0.8), db, 'tesseract'), s);
@@ -43,6 +43,7 @@ test('readsAsWords: confident real words yes; gibberish, scraps and unsure lines
 test('a clean reading fills the one wine it spells out', () => {
   assert.equal(name(read('CAYMUS', 'Special Selection', 'CabernetSauvignon', 'NAPAVALLEY', '2017').entry), 'Caymus Vineyards | Special Selection Cabernet Sauvignon');
   assert.equal(name(read('Ridge', 'Monte Bello', 'Santa Cruz Mountains', '2016').entry), 'Ridge Vineyards | Monte Bello');
+  assert.equal(name(read('ORNELLAIA', 'BOLGHERI SUPERIORE', '2016').entry), "Tenuta dell'Ornellaia | Ornellaia");
   const r = read('Kistler', 'Vine Hill Vineyard', 'Chardonnay', 'RussianRiverValley', '2020');
   assert.equal(name(r.entry), 'Kistler Vineyards | Vine Hill Vineyard Chardonnay');
   assert.equal(r.fields.producer, 'Kistler Vineyards');
@@ -79,6 +80,9 @@ test('gibberish: producer and name stay empty, reliable facts stay, the text is 
   assert.equal(read(['R', 0.4], ['7', 0.5]).readText, '', 'specks aren’t text');
   // A region one letter off isn't "read exactly".
   assert.equal(read('Zxqv Wrtk', 'Pauillec').fields.appellation, undefined);
+  // One garbled line taints the unknown words around it, however sure the reader is…
+  const taint = read('Slowen Brevanion', 'Cuvée SMerrone', '2015');
+  assert.deepEqual([taint.fields.producer, taint.fields.name, taint.fields.vintage], [undefined, undefined, 2015]);
   // One odd word that happens to be a house's name doesn't make it the producer.
   assert.equal(read(['Ysolde SNarchetti', 0.8], 'Quivira Lune', '2017').fields.producer, undefined);
 });

@@ -156,8 +156,11 @@ export function readsAsWords(line, db, engine = 'paddle') {
   // A string of one- and two-letter scraps with a word among them is still debris.
   if (words.filter((w) => w.length < 3 && !STOP.has(fold(w))).length > real.length) return false;
   if (engine === 'tesseract') return line.conf >= 0.5 && real.every((w) => isKnown(fold(w), tw));
-  return line.conf >= SURE && real.every((w) => looksLikeWord(w) && plausible(fold(w), tw));
+  return line.conf >= SURE && real.every((w) => isKnown(fold(w), tw) || (looksLikeWord(w) && !doubledCapital(w) && plausible(fold(w), tw)));
 }
+
+/** Two capitals then small letters ("SMerrone"): a script capital read as two. Real words don't do that. */
+const doubledCapital = (w) => /^\p{Lu}{2,}\p{Ll}/u.test(w);
 
 const foldWords = (s) => fold(s).split(' ').filter(Boolean);
 
@@ -178,6 +181,8 @@ function producerBySize(fields, lines) {
 
 // Words any label may carry without naming a different wine: legal text, places, "Grand Cru Classé".
 const SAYS_NOTHING = new Set(['grand', 'premier', 'cru', 'crus', 'classe', 'classified', 'growth', 'red', 'mis', 'since']);
+/** "Tenuta dell'Ornellaia" folds to "dellornellaia"; the label may just say ORNELLAIA. */
+const unelided = (t) => t.replace(/^(?:dell|dall|nell|sull)(?=\p{L}{5})/u, '');
 const neutral = (t) => STOP.has(t) || BOILERPLATE.has(t) || PLACES.has(t) || PRODUCER_WORDS.has(t) || SAYS_NOTHING.has(t);
 
 /**
@@ -194,8 +199,8 @@ export function spelledOut(candidates, lines, db) {
   for (const { entry: e } of candidates) {
     const core = producerTokens(e.producer).core;
     const wine = tokens(e.wine || '').filter((t) => !STOP.has(t));
-    if (!core.length || ![...core, ...wine].every((t) => read.has(t))) continue;
-    const own = new Set([e.producer, e.wine, e.appellation, e.region, ...(e.aliases || []), ...(e.grapes || [])].flatMap((v) => tokens(v || '')));
+    if (!core.length || ![...core, ...wine].every((t) => read.has(t) || read.has(unelided(t)))) continue;
+    const own = new Set([e.producer, e.wine, e.appellation, e.region, ...(e.aliases || []), ...(e.grapes || [])].flatMap((v) => tokens(v || '')).flatMap((t) => [t, unelided(t)]));
     if (!must.every((t) => own.has(t))) continue;
     fits.push({ e, weight: [...new Set(wine)].reduce((n, t) => n + x.idf(t), 0) });
   }
@@ -245,7 +250,13 @@ export function interpretReading({ engine = 'tesseract', lines = [], texts = [] 
     if (found.strong.wine) fields.name = found.strong.wine; else delete fields.name;
     return { fields, entry: found.strong, candidates: [], readText };
   }
-  const good = used.filter((l) => readsAsWords(l, db, engine));
+  let good = used.filter((l) => readsAsWords(l, db, engine));
+  // One garbled line says the lettering defeats the reader, however sure it is of the next one
+  // ("Slowen Brevanion" over "Cuvée SMerrone"): then only words we know can be trusted.
+  if (used.some((l) => /\p{L}{4}/u.test(l.text) && !good.includes(l))) {
+    const tw = tableWords(db);
+    good = good.filter((l) => foldWords(l.text).every((k) => k.length < 3 || /\d/.test(k) || isKnown(k, tw)));
+  }
   const guessed = tokens(fields.producer || '');
   fields = producerBySize(fields, good);
   const goodWords = new Set(good.flatMap((l) => foldWords(l.text)));
