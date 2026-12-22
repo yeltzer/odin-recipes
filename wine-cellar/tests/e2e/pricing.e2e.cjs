@@ -97,7 +97,7 @@ test('first scan: asks once, then fills the shops’ price; the next scan needs 
     await h.nav(page, 'add');
     assert.match(await scan(page), /Market price: typically .*US\$[\d,]+/);
     await ask(page).waitFor();
-    assert.match(await ask(page).innerText(), /31 US wine shops[\s\S]*free[\s\S]*name and vintage[\s\S]*IP address/);
+    assert.match(await ask(page).innerText(), /35 US wine shops[\s\S]*free[\s\S]*name and vintage[\s\S]*IP address/);
     assert.equal(calls.shops.length, 0, 'nothing sent before the answer');
     await ask(page).getByRole('button', { name: 'Check shop prices' }).click();
     await note(page).filter({ hasText: 'Middle of 3 shop prices, $400 to $440. Checked today' }).waitFor();
@@ -266,7 +266,7 @@ test('no shop has it: Claude’s web search is offered with its cost and runs on
     const panel = dlg.locator('#price-panel-detail');
     await dlg.getByRole('button', { name: 'Update market price' }).click();
     await panel.locator('.lookup-window').filter({ hasText: 'No current price found' }).waitFor();
-    assert.match(await panel.innerText(), /None of the 31 shops[\s\S]*about \$0\.\d\d–\$0\.\d\d, billed to your Anthropic account/);
+    assert.match(await panel.innerText(), /None of the 35 shops[\s\S]*about \$0\.\d\d–\$0\.\d\d, billed to your Anthropic account/);
     assert.equal(calls.claude.length, 0);
     await panel.getByRole('button', { name: 'Search with Claude' }).click();
     await panel.locator('.lookup-window').filter({ hasText: '$90 → $110 a bottle' }).waitFor();
@@ -400,5 +400,21 @@ test('a winery with its own store is asked about its own wine, and named as the 
     await box.locator('summary').click();
     assert.match(await box.innerText(), /Beringer \(the winery\)/);
     assert.deepEqual(asked, ['merlot 2018']);
+  });
+});
+
+test('listings that name no vintage: a rough estimate, saved and labelled as that', async () => {
+  const calls = {};
+  const year = new Date().getFullYear() - 4;
+  await h.withApp({ ...T, mobile: true, mocks: mocks(calls, { shop: () => [['Ridge Three Valleys', 28], ['Ridge Three Valleys 750ml', 32]] }) }, async ({ page }) => {
+    await start(page, [{ id: 'w1', producer: 'Ridge', name: 'Three Valleys', vintage: year }]);
+    const dlg = await open(page, 'w1');
+    const box = dlg.locator('.price-box');
+    await box.getByRole('button', { name: 'Update market price' }).click();
+    await box.getByRole('button', { name: 'Check shop prices' }).click();
+    await h.waitToast(page, /Market price updated: \$30/);
+    assert.match(await box.innerText(), /A rough estimate: these listings don’t say which vintage they sell/);
+    const w = await stored(page, 'w1');
+    assert.deepEqual([w.value, w.valueUndated, w.valueVintages], [30, true, undefined]);
   });
 });

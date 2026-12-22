@@ -128,7 +128,7 @@ test('no listing of this vintage: estimated from close ones, and labelled', () =
   const own = priceFromListings(OPUS, [at('a', 2019, 400), at('b', 2018, 300)]);
   assert.deepEqual([own.price, own.vintages], [400, null]);
   // Too far away, too different from each other, too old, or without a vintage: nothing.
-  for (const l of [[at('a', 2015, 300)], [at('a', 2018, 100), at('b', 2020, 300)], [at('a', '', 300)], [at('a', '2018 2020', 300)]]) assert.equal(priceFromListings(OPUS, l).price, null);
+  for (const l of [[at('a', 2015, 300)], [at('a', 2012, 60)], [at('a', 2018, 100), at('b', 2020, 300)], [at('a', '', 300)], [at('a', '2018 2020', 300)]]) assert.equal(priceFromListings(OPUS, l).price, null);
   assert.equal(priceFromListings({ ...OPUS, vintage: 1985 }, [at('a', 1986, 300)]).price, null);
   assert.equal(priceFromListings({ ...OPUS, vintage: '' }, [at('a', 2018, 300)]).price, null);
 });
@@ -162,4 +162,23 @@ test('wineries: the house’s other wines are not this one', async () => {
   await none('www.sterlingvineyards.com', W('Sterling Vineyards', 'Napa Valley Sauvignon Blanc', 2023, 'Napa Valley', 'Napa Valley', 'White'), '2023 California Sauvignon Blanc');
   await none('theprisonerwinecompany.com', W('The Prisoner Wine Company', 'The Prisoner', 2023, 'Napa Valley', 'Napa Valley', 'Red', { varietal: 'Zinfandel, Cabernet Sauvignon' }), '2023 THE PRISONER CABERNET SAUVIGNON NAPA VALLEY');
   await none('www.closduval.com', W('Clos du Val', 'Estate Sauvignon Blanc', 2023, 'Yountville', 'Napa Valley', 'White'), '2023 Sauvignon Blanc, Napa Valley');
+});
+
+test('under $100: vintages up to six years away, then listings without a vintage', () => {
+  const wine = W('Ridge', 'Three Valleys Zinfandel', 2019, 'Sonoma County', 'Sonoma');
+  const at = (shop, y, price) => L(shop, price, { title: `Ridge Three Valleys Zinfandel ${y}`.trim() });
+  const get = (list, w = wine) => { const r = priceFromListings(w, list, { thisYear: 2026 }); return [r.price, r.vintages, r.undated]; };
+  assert.deepEqual(get([at('a', 2024, 30), at('b', '', 40)]), [30, [2024], false]);
+  assert.deepEqual(get([at('a', 2021, 28), at('b', 2024, 34)]), [28, [2021], false], 'closest first');
+  assert.deepEqual(get([at('a', '', 28), at('b', '', 32)]), [30, null, true]);
+  assert.deepEqual(get([at('a', 2019, 35), at('b', '', 28)]), [35, null, false], 'its own vintage wins');
+  assert.equal(get([at('a', 2024, 130)])[0], null, 'dearer wines move too much');
+  assert.equal(get([at('a', '', 130)])[0], null);
+  assert.equal(get([at('a', '', 20), at('b', '', 60)])[0], null, 'they disagree');
+  assert.equal(get([at('a', '', 28)], { ...wine, vintage: 2010 })[0], null, 'an old bottle isn’t the one on the shelf');
+});
+test('more words about a wine already named', () => {
+  check(W('Materra', 'Right Bank', 2018, 'Napa Valley', 'Napa Valley'), ['Materra Right Bank, Oak Knoll District, USA 2018', 'Materra Right Bank Red Bordeaux Blend 2018'], ['Materra Right Bank Reserve 2018']);
+  check(W('HALL', 'Cabernet Sauvignon', 2018, 'Napa Valley', 'Napa Valley'), ['Hall Cabernet Sauvignon Napa Valley 2018'], ['Hall Cabernet Sauvignon Howell Mountain 2018', 'Hall Cuvee Cabernet Sauvignon 2018']);
+  check(W('Clos Uroulat', 'Cuvée Marie', 2017, 'Jurançon Sec', 'Southwest', 'White'), ["Clos Uroulat Jurancon Sec 'Marie' 2017", 'Clos Uroulat Cuvee Marie 2017'], ['Clos Uroulat Jurancon Sec 2017']);
 });

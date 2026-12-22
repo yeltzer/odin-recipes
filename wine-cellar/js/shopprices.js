@@ -17,6 +17,7 @@ export const SHOPS = {
   '67wine.com': '67 Wine', 'vinchicago.com': 'Vin Chicago', 'solanocellars.com': 'Solano Cellars', 'www.linerandelsen.com': 'Liner & Elsen',
   'www.pogoswine.com': 'Pogo’s Wine', 'bassins.com': 'MacArthur Beverages', 'www.grandwinecellar.com': 'Grand Wine Cellar',
   'www.gordonswine.com': 'Gordon’s Fine Wines', 'buywinesonline.com': 'BuyWinesOnline', 'vinodivino.com': 'Vino Divino', 'columbuscirclewine.com': 'Columbus Circle Wine',
+  'wallywine.com': 'Wally’s', 'www.wineandcheeseplace.com': 'The Wine & Cheese Place', 'topwine.com': 'TopWine', 'www.grapesthewineco.com': 'Grapes The Wine Company',
 };
 // Wineries with a store of their own on Shopify, each asked only about its own wines. They often leave
 // their name out of the title ("2021 Napa Valley Merlot"), so it is added before matching. A store that
@@ -38,7 +39,7 @@ export const WINERIES = {
   'cartercellars.com': 'Carter', 'www.hewittvineyard.com': 'Hewitt', 'www.hafnervineyard.com': 'Hafner', 'www.ponzivineyards.com': 'Ponzi', 'elvwines.com': 'Evening Land',
   'linguafranca.wine': 'Lingua Franca', 'www.halterranch.com': 'Halter Ranch', 'langetwins.com': 'LangeTwins', 'efeste.com': 'Efeste', 'seasmoke.com': 'Sea Smoke',
   'shop.unionwinecompany.com': 'Union Wine', 'bookerwines.com': 'Booker', 'www.lieuditwinery.com': 'Lieu Dit', 'sandhiwines.com': 'Sandhi',
-  'www.toothandnailwine.com': 'Tooth & Nail', 'wolffer.com': 'Wölffer', 'rednewt.com': 'Red Newt',
+  'www.toothandnailwine.com': 'Tooth & Nail', 'wolffer.com': 'Wölffer', 'rednewt.com': 'Red Newt', 'store.joshcellars.com': 'Josh',
 };
 const API_PATH = '/api/2026-04/graphql.json';
 // One request: this vintage, and the wine in any vintage (see `near` below).
@@ -55,12 +56,12 @@ const words = (s) => fold(String(s ?? '')).replace(/['’`]s\b/g, 's').replace(/
 
 // Parts of a house's name that shops add or leave out.
 const HOUSE = set(`chateau ch domaine domaines dom estate estates winery wineries vineyard vineyards cellar cellars wine wines cantina cantine tenuta
-  tenute bodega bodegas azienda agricola weingut maison casa cave caves champagne family fattoria castello marchesi marchese vigneto vigneti co company`);
+  tenute bodega bodegas azienda agricola weingut maison casa cave caves champagne family fattoria castello marchesi marchese vigneto vigneti co company fattorie beni`);
 const LITTLE = set('the and of de du des d la le les l il lo i gli di del della dei delle da y e et el los las a au aux in by von van zu no n s');
 // Can appear in any title without making it another wine.
 const PLAIN = set(`red white rouge blanc bianco rosso tinto vino vin blend proprietary proprietaire table bottle btl each standard default title
   usa us united states america american california ca washington wa oregon or france french italy italian spain spanish portugal germany german australia australian
-  austria argentina chile new zealand south africa ava aoc aop doc docg docga igt igp do doca dop
+  austria argentina chile grown cv new zealand south africa ava aoc aop doc docg docga igt igp do doca dop
   pts pt points point rated rating wa ws we wine spectator advocate enthusiast vinous suckling dunnuck parker galloni decanter jeb james
   new arrival sale special offer limited rare in stock nv non vintage ml net valley county bx`);
 const BORDEAUX_PLAIN = set('grand vin cru classe classes 1er premier 2eme deuxieme 3eme troisieme 4eme quatrieme 5eme cinquieme growth bordeaux left right bank');
@@ -74,6 +75,9 @@ const GRAPES = { cabernet: 'cabernet', cab: 'cabernet', cabs: 'cabernet', merlot
   sangiovese: 'sangiovese', nebbiolo: 'nebbiolo', barbera: 'barbera', dolcetto: 'dolcetto', tempranillo: 'tempranillo', malbec: 'malbec', petit: 'petit', petite: 'petite', verdot: 'verdot', sirah: 'sirah',
   semillon: 'semillon', viognier: 'viognier', chenin: 'chenin', gewurztraminer: 'gewurztraminer', carignan: 'carignan', carignane: 'carignan', gamay: 'gamay', albarino: 'albarino', vermentino: 'vermentino',
   fiano: 'fiano', aglianico: 'aglianico', touriga: 'touriga', roussanne: 'roussanne', marsanne: 'marsanne', meunier: 'meunier', sauvignon: 'sauvignon', sauv: 'sauvignon', muscat: 'muscat', moscato: 'muscat', cs: 'cabernet', pn: 'pinot' };
+// More about a wine that is already named by a word of its own ("Right Bank, Oak Knoll District").
+const ABOUT = set('cuvee meritage gsm');
+const NAPA_SONOMA = /\b(?:oak knoll|howell mountain|rutherford|oakville|yountville|(?:st|saint) helena|calistoga|atlas peak|(?:mt|mount) veeder|coombsville|stags leap|diamond mountain|spring mountain|dry creek|alexander|russian river|knights|chalk hill|sonoma mountain|moon mountain)(?: district| valley)?\b/g;
 // Famous enough that shops leave out the house, or the house out of the name.
 const ALONE = ['dom perignon', 'sassicaia', 'tignanello', 'solaia', 'ornellaia', 'masseto', 'cristal'];
 
@@ -120,9 +124,13 @@ export function wineTerms(wine) {
   // commune; but "Puligny-Montrachet" or "Howell Mountain" alone is what tells a house's wines apart.
   const beyond = must.filter((t) => !appellation.has(t) && !CLASS_WORDS.has(t));
   if (beyond.length || bordeaux) must = must.filter((t) => !appellation.has(t) && !/^(?:1er|premier)$/.test(t));
+  // "Cuvée Marie" is also just "Marie".
+  if (beyond.some((w) => w !== 'cuvee')) must = must.filter((w) => w !== 'cuvee');
   const alone = ALONE.find((a) => ` ${name.join(' ')} `.includes(` ${a} `) || ` ${producer.join(' ')} `.includes(` ${a} `));
   return {
     own, must, alone,
+    named: beyond.length > 0 || !!alone,
+    wideNapa: /^(?:napa|sonoma) (?:valley|county|coast)$/i.test(wine.appellation || ''),
     // "Château Margaux": the house is named after a place, so "Margaux" by itself proves nothing.
     placeName: own.every((t) => words(wine.appellation).includes(t) || REGIONS.has(t)),
     producer, name,
@@ -217,8 +225,10 @@ export function titleProblem(t, title, variant = '') {
   const region = [...has].some((w) => REGIONS.has(w) && w !== 'valley');
   if (!t.must.length && t.grapes.size && t.district.length && region && lacks(t.district).length) return 'wider region';
 
-  const rest = words(s.replace(/\b1\s*(?:\/|(?=bottle|btl))/g, ' ').replace(SIZE_WORDS, ' ').replace(SCORES, ' ')).filter((w) => !t.said.has(w) && !t.place.has(w) && !LITTLE.has(w) && !HOUSE.has(w) && !PLAIN.has(w)
-    && !GRAPES[w] && !colour[w] && Number(w) !== t.vintage && !(w.length === 2 && Number(w) === t.vintage % 100)
+  let told = s.replace(/\bbordeaux(?:[ -]style)? blend\b/g, ' ');
+  if (t.named && t.wideNapa) told = told.replace(NAPA_SONOMA, ' ');
+  const rest = words(told.replace(/\b1\s*(?:\/|(?=bottle|btl))/g, ' ').replace(SIZE_WORDS, ' ').replace(SCORES, ' ')).filter((w) => !t.said.has(w) && !t.place.has(w) && !LITTLE.has(w) && !HOUSE.has(w) && !PLAIN.has(w)
+    && !GRAPES[w] && !colour[w] && !(t.named && ABOUT.has(w)) && Number(w) !== t.vintage && !(w.length === 2 && Number(w) === t.vintage % 100)
     && !(t.bordeaux && BORDEAUX_PLAIN.has(w)) && !(w === 'brut' && t.type.startsWith('spark')) && !(!t.place.size && REGIONS.has(w)) && !(t.alone && ['moet', 'chandon', 'antinori', 'guido', 'san', 'roederer', 'louis', 'bolgheri', 'brut'].includes(w)));
   if (/^\s*(?:\d+\s*)?y d/.test(s) && !t.said.has('y')) return 'also says y'; // "Y" is Yquem's dry wine
   return rest.length ? `also says ${rest.join(' ')}` : '';
@@ -229,13 +239,6 @@ const median = (sorted) => {
   return sorted.length % 2 ? sorted[m] : Math.round((sorted[m - 1] + sorted[m]) * 50) / 100;
 };
 const FAR = 2.2; // times dearer or cheaper than the rest: another wine, or a mistake
-
-// No shop has this vintage: other vintages of the very same wine say roughly what it costs. Checked by
-// hiding 198 known prices (39 wines, several vintages each): typically 15% out, within 25% for 7 in 10. Further
-// than this many years apart, or before 2000 (when age and rarity set the price), it isn't.
-const NEAR_YEARS = 3;
-const NEAR_FROM = 2000;
-const NEAR_SPREAD = 2; // dearest vintage to cheapest: more, and they say nothing about this one
 
 /** In its own store a wine is told apart from the house's others by less than in a shop. */
 function houseProblem(t, title) {
@@ -252,27 +255,49 @@ function houseProblem(t, title) {
 }
 const problem = (t, l) => (l.house ? houseProblem(t, l.title) || titleProblem(t, `${l.house} ${l.title}`, l.variant) : titleProblem(t, l.title, l.variant));
 
-/** Offers for the same wine in vintages close to this one: { offers, vintages } or null. */
-function nearOffers(wine, t, listings) {
+// No shop has this vintage: the very same wine in others, or sold without saying which, tells roughly
+// what it costs. Checked by hiding known prices of 220 wines and estimating them from the rest: vintages
+// up to 3 years away were typically 13% out; up to 6 years away, and listings without a vintage, are as
+// good for a wine under $100 (within 25% for about 3 in 4) but not above it. Before 2000 age and rarity
+// set the price, so nothing else says what it is.
+const NEAR_FROM = 2000;
+const NEAR_SPREAD = 2; // dearest to cheapest: more, and they say nothing about this one
+const CHEAP = 100;
+const UNDATED_YEARS = 11; // a listing without a vintage is of a recent one
+
+/** Offers for the same wine in other vintages, or undated ones: { offers, vintages, price } or null. */
+function nearOffers(wine, t, listings, thisYear) {
   if (!(t.vintage >= NEAR_FROM)) return null;
-  const terms = new Map(); // by vintage
-  const best = new Map(); // by shop and vintage
+  const terms = new Map(); // by vintage, 0 for none
+  const found = [];
   for (const l of listings) {
     if (!sane(l)) continue;
-    const [y, ...more] = [...new Set(yearsIn(`${l.title} ${l.variant}`))].filter((x) => !t.said.has(String(x)));
-    if (!y || more.length || y === t.vintage || y < NEAR_FROM || Math.abs(y - t.vintage) > NEAR_YEARS) continue;
-    if (!terms.has(y)) terms.set(y, wineTerms({ ...wine, vintage: y }));
-    if (problem(terms.get(y), l)) continue;
-    const key = `${l.shop}|${y}`;
-    if (better(l, best.get(key))) best.set(key, { ...l, vintage: y });
+    const [y = 0, ...more] = [...new Set(yearsIn(`${l.title} ${l.variant}`))].filter((x) => !t.said.has(String(x)));
+    if (more.length || y === t.vintage || (y && (y < NEAR_FROM || Math.abs(y - t.vintage) > 6))) continue;
+    if (!terms.has(y)) terms.set(y, wineTerms({ ...wine, vintage: y || '' }));
+    if (!problem(terms.get(y), l)) found.push({ ...l, vintage: y });
+  }
+  const gap = (l) => Math.abs(l.vintage - t.vintage);
+  return estimate(found.filter((l) => l.vintage && gap(l) <= 3))
+    || estimate(found.filter((l) => l.vintage), CHEAP)
+    || (t.vintage >= thisYear - UNDATED_YEARS ? estimate(found.filter((l) => !l.vintage), CHEAP) : null);
+}
+/** The middle of each vintage's middle price; null if there is none, they disagree or it's over `max`. */
+function estimate(listings, max = Infinity) {
+  const best = new Map(); // by shop and vintage
+  for (const l of listings) {
+    const key = `${l.shop}|${l.vintage}`;
+    if (better(l, best.get(key))) best.set(key, l);
   }
   let offers = [...best.values()];
   if (offers.some((o) => o.inStock)) offers = offers.filter((o) => o.inStock);
   if (!offers.length) return null;
+  offers.sort((x, y) => x.price - y.price);
   const vintages = [...new Set(offers.map((o) => o.vintage))].sort();
-  const mids = vintages.map((y) => median(offers.filter((o) => o.vintage === y).map((o) => o.price).sort((a, b) => a - b))).sort((a, b) => a - b);
-  if (mids.at(-1) > mids[0] * NEAR_SPREAD) return null;
-  return { offers: offers.sort((a, b) => a.price - b.price), vintages, price: median(mids) };
+  const mids = vintages.map((y) => median(offers.filter((o) => o.vintage === y).map((o) => o.price))).sort((x, y) => x - y);
+  const spread = vintages[0] ? mids.at(-1) / mids[0] : offers.at(-1).price / offers[0].price;
+  const price = median(mids);
+  return spread > NEAR_SPREAD || price >= max ? null : { offers, vintages, price };
 }
 const sane = (l) => l.price >= 3 && l.price < 100_000 && l.currency === 'USD';
 // One offer a shop, so that none counts twice: in stock first, then the cheapest.
@@ -280,10 +305,10 @@ const better = (l, prev) => !prev || (l.inStock && !prev.inStock) || (l.inStock 
 
 /**
  * Listings → a price. `vintages` is set when none is for this vintage and the price is estimated
- * from those: { price, low, high, currency, soldOut, sources: [{title, url, publisher, price}] }, price null if there is none.
+ * from those, `undated` when it is from listings that don't say their vintage: { price, low, high, currency, soldOut, vintages, undated, sources: [{title, url, publisher, price}] }, price null if there is none.
  */
-export function priceFromListings(wine, listings) {
-  const none = { price: null, low: null, high: null, currency: 'USD', soldOut: false, vintages: null, sources: [] };
+export function priceFromListings(wine, listings, { thisYear = new Date().getFullYear() } = {}) {
+  const none = { price: null, low: null, high: null, currency: 'USD', soldOut: false, vintages: null, undated: false, sources: [] };
   const t = wineTerms(wine);
   if (!t) return none;
   const byShop = new Map();
@@ -299,11 +324,11 @@ export function priceFromListings(wine, listings) {
   }
   const inStock = offers.some((o) => o.inStock);
   if (inStock) offers = offers.filter((o) => o.inStock);
-  const near = offers.length ? null : nearOffers(wine, t, listings);
+  const near = offers.length ? null : nearOffers(wine, t, listings, thisYear);
   if (near) offers = near.offers;
   if (!offers.length) return none;
   const prices = offers.map((o) => o.price);
-  return { price: near ? near.price : median(prices), low: prices[0], high: prices.at(-1), currency: 'USD', soldOut: !offers.some((o) => o.inStock), vintages: near ? near.vintages : null,
+  return { price: near ? near.price : median(prices), low: prices[0], high: prices.at(-1), currency: 'USD', soldOut: !offers.some((o) => o.inStock), vintages: near?.vintages[0] ? near.vintages : null, undated: near?.vintages[0] === 0,
     sources: offers.slice(0, 10).map((o) => ({ title: o.title, url: o.url, publisher: o.house ? `${o.house}${AT_WINERY}` : SHOPS[o.shop] || o.shop, price: o.price })) };
 }
 
