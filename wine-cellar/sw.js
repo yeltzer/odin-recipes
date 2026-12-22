@@ -18,7 +18,7 @@
 // file changes without its path changing. Only caches with our own prefix are
 // ever deleted: on a shared origin (e.g. GitHub Pages) other apps' caches live
 // next to ours. js/db.js eraseEverything() deletes every cache but the shell.
-const VERSION = 'v7';
+const VERSION = 'v8';
 const PREFIX = 'cellarbook-';
 const SHELL_CACHE = `${PREFIX}shell-${VERSION}`;
 const VENDOR_CACHE = `${PREFIX}vendor-1`;
@@ -29,7 +29,7 @@ const SHELL = [
   './fonts/archivo-latin.woff2', './fonts/archivo-latin-ext.woff2', './fonts/archivo-vietnamese.woff2',
   './icons/icon.svg', './icons/icon-192.png', './icons/icon-512.png',
   './js/app.js', './js/db.js', './js/windows.js', './js/label.js', './js/charts.js', './js/csv.js', './js/sample.js',
-  './js/sanitize.js', './js/winedb.js', './js/racks.js', './js/ics.js', './js/valuehistory.js', './js/lookup.js', './js/legal.js', './css/racks.css', './css/features.css',
+  './js/sanitize.js', './js/winedb.js', './js/refsearch.js', './js/racks.js', './js/ics.js', './js/valuehistory.js', './js/lookup.js', './js/legal.js', './css/racks.css', './css/features.css',
 ];
 // Vendored files we may cache; anything else under vendor/ is left out (and
 // pruned from the vendor cache when a new version activates).

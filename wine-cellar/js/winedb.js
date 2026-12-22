@@ -39,6 +39,10 @@ export function vintageRegionForVq(vq) {
 export const MATCH_THRESHOLD = 0.7;
 /** Producer coverage at or above which a producer counts as named (for the pick list). */
 const PRODUCER_NAMED = 0.85;
+// Scores are sums and ratios of floats (0.85 × idf / idf can come out a hair under 0.85):
+// every threshold comparison allows this much rounding error.
+const EPS = 1e-9;
+const atLeast = (v, t) => v >= t - EPS;
 
 // ---------- Text folding ----------
 
@@ -149,10 +153,61 @@ const GRAPES = words('cabernet sauvignon merlot shiraz syrah pinot chardonnay '
   + 'pinotage cinsault carignan carinena mencia graciano petite durif tannat blaufrankisch zweigelt '
   + 'sylvaner silvaner muller assyrtiko xinomavro nero montepulciano lambrusco '
   + 'cortese arneis garganega verdicchio picpoul colombard macabeo xarello parellada '
-  + 'palomino pedro sercial verdelho bual malmsey cab sauv chard');
+  + 'palomino pedro sercial verdelho bual malmsey cab sauv chard zin');
 
 // Second words of grape names ("Sauvignon Blanc", "Pinot Noir"): grape words only after a grape.
 const GRAPE_SECOND = words('blanc noir gris grigio franc meunier verdot sirah nacional roriz thurgau ximenez avola bianco');
+
+// Varietals for the grape-conflict check: two-word names first, then single words.
+// "cabernet", "sauvignon" and "pinot" alone are ambiguous ("cabernet*" is Cabernet
+// Sauvignon or Franc: "Cabernet" on a US label is shorthand for Cabernet Sauvignon).
+// Grapes that are also places or styles (Montepulciano, Lambrusco, Touriga…) are left out.
+const VARIETAL_PAIRS = new Map(Object.entries({
+  'cabernet sauvignon': 'cabernet sauvignon', 'cab sauv': 'cabernet sauvignon', 'cab sauvignon': 'cabernet sauvignon',
+  'cabernet franc': 'cabernet franc', 'cab franc': 'cabernet franc',
+  'sauvignon blanc': 'sauvignon blanc', 'fume blanc': 'sauvignon blanc', 'sauvignon gris': 'sauvignon gris',
+  'pinot noir': 'pinot noir', 'pinot nero': 'pinot noir', 'pinot gris': 'pinot gris', 'pinot grigio': 'pinot gris',
+  'pinot blanc': 'pinot blanc', 'pinot bianco': 'pinot blanc', 'pinot meunier': 'pinot meunier',
+  'petite sirah': 'petite sirah', 'petite syrah': 'petite sirah', 'petit verdot': 'petit verdot',
+  'chenin blanc': 'chenin blanc', 'gruner veltliner': 'gruner veltliner', 'grenache blanc': 'grenache blanc',
+  'white zinfandel': 'zinfandel', 'muller thurgau': 'muller thurgau',
+}));
+const VARIETAL_WORDS = new Map(Object.entries({
+  cabernet: 'cabernet*', cab: 'cabernet*', sauvignon: 'sauvignon*', pinot: 'pinot*',
+  merlot: 'merlot', syrah: 'syrah', shiraz: 'syrah', chardonnay: 'chardonnay', chard: 'chardonnay',
+  zinfandel: 'zinfandel', zin: 'zinfandel', primitivo: 'zinfandel', malbec: 'malbec', riesling: 'riesling',
+  viognier: 'viognier', sangiovese: 'sangiovese', nebbiolo: 'nebbiolo', tempranillo: 'tempranillo',
+  grenache: 'grenache', garnacha: 'grenache', mourvedre: 'mourvedre', monastrell: 'mourvedre', mataro: 'mourvedre',
+  carignan: 'carignan', carignane: 'carignan', semillon: 'semillon', gewurztraminer: 'gewurztraminer',
+  gamay: 'gamay', barbera: 'barbera', dolcetto: 'dolcetto', carmenere: 'carmenere', pinotage: 'pinotage',
+  durif: 'petite sirah', tannat: 'tannat', chenin: 'chenin blanc', marsanne: 'marsanne', roussanne: 'roussanne',
+  albarino: 'albarino', alvarinho: 'albarino', verdejo: 'verdejo', torrontes: 'torrontes', blaufrankisch: 'blaufrankisch',
+  zweigelt: 'zweigelt', aglianico: 'aglianico', cinsault: 'cinsault', mencia: 'mencia', vermentino: 'vermentino',
+  furmint: 'furmint', muscat: 'muscat', moscato: 'muscat', sylvaner: 'sylvaner', silvaner: 'sylvaner', counoise: 'counoise', valdiguie: 'valdiguie',
+}));
+// Ambiguous words and the varietals they may stand for.
+const VARIETAL_FAMILY = {
+  'cabernet*': ['cabernet sauvignon', 'cabernet franc'],
+  'sauvignon*': ['sauvignon blanc', 'cabernet sauvignon', 'sauvignon gris'],
+  'pinot*': ['pinot noir', 'pinot gris', 'pinot blanc', 'pinot meunier'],
+};
+const varietalsCompatible = (a, b) => a === b || (VARIETAL_FAMILY[a] || []).includes(b) || (VARIETAL_FAMILY[b] || []).includes(a)
+  || (VARIETAL_FAMILY[a] && VARIETAL_FAMILY[b] && VARIETAL_FAMILY[a].some((v) => VARIETAL_FAMILY[b].includes(v)));
+
+/**
+ * Varietals named by a word list: [{ v, at: [positions] }]. Two-word names win
+ * ("Cabernet Franc" is not Cabernet* + nothing); "Petite" alone is no grape.
+ */
+export function varietalsIn(toks) {
+  const out = [];
+  for (let k = 0; k < toks.length; k++) {
+    const pair = k + 1 < toks.length ? VARIETAL_PAIRS.get(`${toks[k]} ${toks[k + 1]}`) : undefined;
+    if (pair) { out.push({ v: pair, at: [k, k + 1] }); k++; continue; }
+    const one = VARIETAL_WORDS.get(toks[k]);
+    if (one) out.push({ v: one, at: [k] });
+  }
+  return out;
+}
 
 /** Which words of a wine name are grape names. "Pavillon Blanc" has none; "Sauvignon Blanc" is all grape. */
 function grapeFlags(toks) {
@@ -173,6 +228,31 @@ const PLACES = ('france italy spain usa america australia germany portugal argen
 const NOT_PLACES = ['saint', 'sainte', 'santa', 'mount', 'mont', 'monte', 'cote', 'cotes', 'haut', 'valley', 'hills',
   'coast', 'village', 'villages', 'county', 'central', 'south', 'north', 'east', 'west', 'eastern', 'western',
   'southern', 'northern', 'upper', 'lower', 'new', 'old', 'grand', 'clos'];
+
+// Appellation words that don't tell one appellation from another ("Barolo DOCG",
+// "Spring Mountain District", "Los Carneros"): left out of appellation keys.
+const APP_NOISE = words('aoc aop ac doc docg igt igp do doca dop dpo ava vqa wo qba pdo pgi district los');
+
+/** Appellation key words: "Spring Mountain District" → spring mountain; "Saint-Émilion Grand Cru" → saint emilion. */
+export function appellationKey(s) {
+  return tokens(s).filter((t) => !STOP.has(t) && !GENERIC.has(t) && !APP_NOISE.has(t));
+}
+
+// Broad appellations (state, county, multi-region AVAs): compatible with, but weaker
+// than, a specific AVA inside them. Appellations named like a region of the table
+// ("Napa Valley", "Sonoma County", "Paso Robles") count as broad too.
+const BROAD_APPS = new Set(['california', 'north coast', 'central coast', 'sonoma county', 'napa county', 'columbia valley',
+  'washington state', 'washington', 'oregon', 'willamette valley', 'new york', 'mendocino county', 'santa barbara county',
+  'south eastern australia', 'south australia', 'western cape', 'coastal region', 'bourgogne', 'bordeaux',
+  'bordeaux superieur', 'cotes rhone', 'languedoc', 'pays oc', 'vin france', 'toscana', 'rioja', 'champagne']);
+
+// Well-known single vineyards whose names appear on many producers' labels.
+const VINEYARD_WORDS = words('kalon tokalon beckstoffer georges crane eisele marthas piedras hopper stagecoach hyde hirsch '
+  + 'rochioli durell bacigalupi sangiacomo pisoni garys rosella nacido fiddlestix shea klipsun champoux boushey '
+  + 'sagemoor ritchie heintz dickerson morisoli bancroft dutton');
+
+// Words of a wine name that come before "Vineyard", "Ranch" or "Vyd" name a vineyard.
+const VINEYARD_MARKS = words('vineyard vineyards ranch vyd vineyd');
 
 // ---------- Small helpers ----------
 
@@ -438,8 +518,25 @@ function makeIndex(src, meta) {
       // every word of the appellation and region (with "Saint", "Supérieur"…), for tie-breaks
       app: new Set(words(p.appellation)),
       all: new Set([...words(p.region), ...words(p.appellation)]),
+      // appellation key (appellationKey) and whether it is broad: set below
+      appToks: p.appellation ? appellationKey(p.appellation) : [],
+      appKey: '',
+      broad: true,
     };
   });
+  // Appellations by first key word, longest first, for finding them in a query;
+  // broad: no appellation, a broad one, or one named like a region of the table.
+  const regionKeys = new Set(src.places.map((p) => appellationKey(p.region).join(' ')));
+  const appIndex = new Map();
+  for (const pl of placeInfo) {
+    pl.appKey = pl.appToks.join(' ');
+    pl.broad = !pl.appKey || regionKeys.has(pl.appKey) || BROAD_APPS.has(pl.appKey);
+    if (!pl.appKey) continue;
+    const list = appIndex.get(pl.appToks[0]);
+    if (!list) appIndex.set(pl.appToks[0], [pl]);
+    else if (!list.some((o) => o.appKey === pl.appKey)) list.push(pl);
+  }
+  for (const list of appIndex.values()) list.sort((a, b) => b.appToks.length - a.appToks.length);
   for (const t of NOT_PLACES) places.delete(t);
 
   // Producer and wine-name word lists, one per distinct string.
@@ -622,6 +719,53 @@ function makeIndex(src, meta) {
     }
     return winePostCache;
   };
+  // the appellation keys and wine words of a producer's wines (for appellation specificity),
+  const groupAppCache = new Map();
+  const groupApps = (key) => {
+    let g = groupAppCache.get(key);
+    if (!g) {
+      g = (groups.get(key) || []).map((i) => ({ app: ctx[i].appKey, toks: W[i].toks }));
+      groupAppCache.set(key, g);
+    }
+    return g;
+  };
+  // the varietals an entry names: those of its wine name, else its one grape (or none),
+  const varCache = new Map();
+  const varietalsOf = (i) => {
+    let v = varCache.get(i);
+    if (v === undefined) {
+      const named = varietalsIn(W[i].toks).map((x) => x.v);
+      if (named.length) v = { list: named, fromName: true };
+      else {
+        const g = entry(i).grapes || [];
+        const one = g.length === 1 ? varietalsIn(tokens(g[0])).map((x) => x.v) : [];
+        v = one.length ? { list: one, fromName: false } : null;
+      }
+      varCache.set(i, v);
+    }
+    return v;
+  };
+  // the words that name single vineyards in wine names ("Kalon" of "To Kalon Vineyard"),
+  let vineyardCache = null;
+  const vineyardWords = () => {
+    if (!vineyardCache) {
+      vineyardCache = new Set(VINEYARD_WORDS);
+      for (const w of src.wines) {
+        const t = tokens(w);
+        for (let k = 1; k < t.length; k++) {
+          if (!VINEYARD_MARKS.has(t[k])) continue;
+          for (let j = k - 1; j >= Math.max(0, k - 2); j--) {
+            const v = t[j];
+            if (STOP.has(v) || v === 'to') continue;
+            if (GENERIC.has(v) || GENERIC_DESCRIPTORS.has(v) || GRAPES.has(v) || GRAPE_SECOND.has(v) || PRODUCER_WORDS.has(v)
+              || NOT_PLACES.includes(v) || v.length < 3 || isNumeric(v)) break;
+            vineyardCache.add(v);
+          }
+        }
+      }
+    }
+    return vineyardCache;
+  };
   // the producer's eponymous wine (wine ""), if any,
   const gvCache = new Map();
   const grandVin = (key) => {
@@ -648,6 +792,7 @@ function makeIndex(src, meta) {
   let idIndex = null; // id → entry number, made on the first byId (ids only, no entry objects)
   return {
     n, meta, places, placeWord, P, W, A, ctx, type, tier, nv, postings, winePostings, known, idf, groups, siblingWords, byLen, distinctive, grandVin, wine,
+    appIndex, groupApps, varietalsOf, vineyardWords,
     /** Entry object i (created on first use). */
     entry,
     /** Entry with this id, or null. O(1) after a one-off pass over the ids on first use. */
@@ -753,17 +898,26 @@ function makeQuery(fields) {
   push(fields.name);
   const ident = q.length;
   push(fields.varietal);
+  const vEnd = q.length;
   // The wine's colour can stand for a colour word in a cuvée name (a white Haut-Brion is "Blanc").
   const type = queryType(fields.type);
   if (type && COLOUR_WORDS[type]) q.push(...COLOUR_WORDS[type]);
   const places = new Set();
   for (const s of [fields.region, fields.appellation]) for (const t of tokens(s)) if (!STOP.has(t)) places.add(t);
+  // The appellation and region fields can fill the place words of a wine name
+  // ("Merlot" + appellation "Howell Mountain" is "Howell Mountain Merlot"), exactly and
+  // only words of the entry's own appellation or region (see cover's placeOk).
+  const pStart = q.length;
+  for (const t of places) q.push(t);
   const content = [];
   for (let k = 0; k < ident; k++) if (!STOP.has(q[k])) content.push(k);
   return {
     q,
     ident,
+    vEnd,
+    pStart,
     nProd,
+    appField: [fields.appellation, fields.region].map((v) => tokens(v).filter((t) => !STOP.has(t))),
     content,
     places,
     country: fields.country ? countryKey(fields.country) : '',
@@ -773,15 +927,22 @@ function makeQuery(fields) {
   };
 }
 
+// Grape names as people shorten them.
+const SHORTHAND = { cab: 'cabernet', sauv: 'sauvignon', chard: 'chardonnay', zin: 'zinfandel' };
+
 /** For each query word: Map(vocabulary word → similarity) for its exact and fuzzy hits. */
 function expand(query, db) {
   const sims = new Map();
   const producerish = new Set();
+  const own = new Set(query.q.slice(0, query.pStart));
   for (const t of query.q) {
     if (sims.has(t)) continue;
+    // (words only of the appellation and region fields: exact, and they bring in no candidates)
+    if (!own.has(t)) { sims.set(t, new Map([[t, 1]])); continue; }
     const m = new Map();
     const isKnown = db.known(t);
     if (isKnown) m.set(t, 1);
+    if (SHORTHAND[t]) m.set(SHORTHAND[t], 1);
     const k = allowedEdits(t.length);
     // Label words ("Classé", "Supérieur") are read as themselves, never as a near-miss name.
     const common = GENERIC.has(t) || BOILERPLATE.has(t) || GRAPES.has(t) || PRODUCER_WORDS.has(t) || STOP.has(t) || PLACES.includes(t);
@@ -845,7 +1006,100 @@ function prepare(fields, db) {
   query.kinds = kinds;
   query.exactFrom = evidence.length ? query.nProd : Infinity;
   query.prodWords = new Set(query.q.slice(0, query.nProd));
+  query.apps = namedAppellations(query, db);
+  // Varietals the label names (producer, name and grape fields), with their query positions.
+  const vtoks = query.q.slice(0, query.vEnd);
+  query.varietals = varietalsIn(vtoks);
   return { query, x };
+}
+
+/**
+ * Appellations the query names: in its appellation and region fields, and as a
+ * run of identity words ("Duckhorn Howell Mountain Merlot"), longest first
+ * ("Green Valley of Russian River Valley" is not also Russian River Valley).
+ * [{ key, toks, broad, pos }]: pos holds the identity positions (none for the fields).
+ * Runs in the producer field don't count when there is a name field.
+ */
+function namedAppellations(query, db) {
+  const out = [];
+  const seen = new Set();
+  const scan = (toks, posOf) => {
+    for (let s = 0; s < toks.length; s++) {
+      const list = db.appIndex.get(toks[s]);
+      if (!list) continue;
+      for (const pl of list) {
+        const n = pl.appToks.length;
+        if (s + n > toks.length || !pl.appToks.every((t, k) => toks[s + k] === t)) continue;
+        // A place word of the producer field is part of a name ("Kindzmarauli Marani",
+        // "Chalk Hill Estate") when the name field has words of its own.
+        const inProducer = posOf && query.nProd < query.ident && posOf[s + n - 1] < query.nProd;
+        if (!seen.has(pl.appKey) && !inProducer) {
+          seen.add(pl.appKey);
+          out.push({ key: pl.appKey, toks: pl.appToks, broad: pl.broad, pos: posOf ? pl.appToks.map((_, k) => posOf[s + k]) : null });
+        }
+        s += n - 1;
+        break;
+      }
+    }
+  };
+  for (const f of query.appField) scan(f.filter((t) => !GENERIC.has(t) && !APP_NOISE.has(t)), null);
+  const pos = query.content.filter((k) => !GENERIC.has(query.q[k]) && !APP_NOISE.has(query.q[k]));
+  scan(pos.map((k) => query.q[k]), pos);
+  return out;
+}
+
+/** Whether `inner` occurs as a run of words in `outer`. */
+function hasRun(outer, inner) {
+  if (!inner.length || inner.length > outer.length) return false;
+  for (let s = 0; s + inner.length <= outer.length; s++) if (inner.every((t, k) => outer[s + k] === t)) return true;
+  return false;
+}
+
+/**
+ * Appellation specificity: a specific AVA or sub-region the query names should be
+ * the entry's. Returns { adj, block, why }. An entry with that appellation, or whose
+ * wine name carries it, or with an appellation inside it, gains; an entry with a
+ * broad appellation ("Napa Valley") or a different specific one loses, and can't be
+ * a confident match when another of the producer's wines has the named appellation
+ * (then it is probably the wrong bottling).
+ */
+function appellationFit(i, query, db) {
+  const p = db.P[i];
+  const specific = query.apps.filter((a) => !a.broad);
+  if (!specific.length) return null;
+  const c = db.ctx[i];
+  const wt = db.W[i].toks;
+  const al = db.A[i] || [];
+  const carries = (toks, app, a) => app === a.key || hasRun(toks, a.toks);
+  if (specific.some((a) => a.key === c.appKey || hasRun(c.appToks, a.toks) || hasRun(wt, a.toks) || al.some((x) => hasRun(x, a.toks)))) {
+    return { adj: 0.06, block: false, why: 'specific appellation agrees +0.06' };
+  }
+  // (a place of the producer's own name is no evidence against it: "Chalk Hill Estate")
+  const named = specific.filter((a) => !(a.pos && a.toks.every((t) => p.core.includes(t))));
+  if (!named.length) return null;
+  const sibling = db.groupApps(p.key).some((g) => named.some((a) => carries(g.toks, g.app, a)));
+  const broad = c.broad || named.some((a) => hasRun(a.toks, c.appToks));
+  const what = `${named.map((a) => a.key).join(', ')} vs ${c.appKey || 'no appellation'}`;
+  if (sibling) return { adj: -0.3, block: true, why: `appellation ${what}: another wine of this producer has it −0.3` };
+  return broad ? { adj: -0.04, block: false, why: `appellation ${what} (broader) −0.04` }
+    : { adj: -0.1, block: false, why: `appellation ${what} −0.1` };
+}
+
+/**
+ * Grape conflict: the label names a varietal and the entry's wine name (or its one
+ * grape) names another. Blends and proprietary names without a varietal never
+ * conflict, nor do grape words of the producer's name; a label naming several grapes
+ * (a back label's blend) conflicts only when none fits.
+ */
+function grapeConflict(i, query, db) {
+  if (!query.varietals.length) return null;
+  const core = db.P[i].core;
+  const q = query.varietals.filter((v) => !v.at.every((k) => core.includes(query.q[k]))).map((v) => v.v);
+  if (!q.length) return null;
+  const e = db.varietalsOf(i);
+  if (!e) return null;
+  if (q.some((a) => e.list.some((b) => varietalsCompatible(a, b)))) return null;
+  return { why: `grape ${[...new Set(q)].join(', ')} vs ${e.list.join(', ')}${e.fromName ? '' : ' (its grape)'} −0.3` };
 }
 
 /**
@@ -871,13 +1125,15 @@ function simOf(x, qt, et) {
  * 0 = optional) and how many optional words were missing. Words in `skip` are
  * left out (already accounted for). Query words at positions ≥ exactFrom count
  * only when they are the same word (not a near-miss), and not at all for entry
- * words for which placey() is true.
+ * words for which placey() is true. Words of the appellation and region fields
+ * (positions ≥ query.pStart) count only exactly, and only for entry words in placeOk.
  */
-function cover(toks, mult, query, x, used, limit, idf, fuzzy, skip, exactFrom = Infinity, placey = null) {
+function cover(toks, mult, query, x, used, limit, idf, fuzzy, skip, exactFrom = Infinity, placey = null, placeOk = null) {
   let got = 0;
   let total = 0;
   let softMissing = 0;
   let missing = 0;
+  let prevQ = -1; // query position of the previous entry word
   for (let k = 0; k < toks.length; k++) {
     const et = toks[k];
     if (skip && skip.includes(et)) continue;
@@ -890,10 +1146,19 @@ function cover(toks, mult, query, x, used, limit, idf, fuzzy, skip, exactFrom = 
     let bi = -1;
     for (let i = 0; i < own; i++) {
       if (used[i]) continue;
+      if (i >= query.pStart && !(placeOk && placeOk.has(et))) continue; // place fields: the entry's own places
       const s = simOf(x, query.q[i], et);
-      if (s < 1 && i >= exactFrom) continue; // near-misses only within the producer field
+      if (s < 1 && (i >= exactFrom || i >= query.pStart)) continue; // near-misses only within the producer field
       if (s > best) { best = s; bi = i; if (s === 1) break; }
     }
+    // "Cabernet" (or "Cab") alone is shorthand for Cabernet Sauvignon.
+    if (bi < 0 && et === 'sauvignon' && k > 0 && toks[k - 1] === 'cabernet' && prevQ >= 0
+      && (query.q[prevQ] === 'cabernet' || query.q[prevQ] === 'cab') && query.q[prevQ + 1] !== 'franc') {
+      got += w;
+      prevQ = -1;
+      continue;
+    }
+    prevQ = bi;
     if (bi >= 0) {
       used[bi] = 1;
       got += w * best;
@@ -1002,7 +1267,7 @@ function producerScore(i, query, x, db, used, fuzzy) {
       w += wt * s;
     }
     score = Math.min(cov, tot ? w / tot : 0);
-    if (score < 0.5) return 0; // half the name at least
+    if (!atLeast(score, 0.5)) return 0; // half the name at least
   }
   used.set(trial);
   fuzzy.push(...fz);
@@ -1022,8 +1287,24 @@ function namedLikeGrandVin(i, toks, mult, db) {
   return toks.some((t) => app.has(t)) && toks.every((t, k) => app.has(t) || core.includes(t) || (mult && mult[k] === 0));
 }
 
+/**
+ * Whether query word k (of the name field) names a single vineyard: a known
+ * vineyard word, or the word before "Vineyard"/"Ranch"/"Vyd" on the label.
+ */
+function namesVineyard(k, query, db) {
+  const t = query.q[k];
+  if (t.length < 3 || isNumeric(t) || GENERIC.has(t) || GENERIC_DESCRIPTORS.has(t) || GRAPES.has(t) || GRAPE_SECOND.has(t)
+    || BOILERPLATE.has(t) || NOT_PLACES.includes(t) || db.places.has(t) || isYear(t)) return false;
+  if (db.vineyardWords().has(t)) return true;
+  for (let j = k + 1; j < Math.min(query.ident, k + 3); j++) {
+    if (VINEYARD_MARKS.has(query.q[j])) return true;
+    if (!STOP.has(query.q[j]) && j > k + 1) break;
+  }
+  return false;
+}
+
 /** Penalty for query words the entry doesn't explain. */
-function leftoverPenalty(i, query, x, db, used, reasons) {
+function leftoverPenalty(i, query, x, db, used, reasons, out = {}) {
   const p = db.P[i];
   const sib = db.siblingWords(p.key);
   const c = db.ctx[i];
@@ -1055,6 +1336,14 @@ function leftoverPenalty(i, query, x, db, used, reasons) {
     // A word of the producer field that this producer's name doesn't have
     // ("Canon" in "Château Canon-la-Gaffelière" vs Château La Gaffelière).
     if (k < query.nProd) { sig += 0.06; continue; }
+    // A single vineyard the entry doesn't name ("Dr. Crane", "To Kalon Vineyard"):
+    // another bottling of this producer.
+    if (!out.block && namesVineyard(k, query, db)) {
+      pen += 0.3;
+      out.block = true;
+      reasons.push(`"${t}" names a vineyard this wine doesn't −0.3`);
+      continue;
+    }
     if (weak) { pen += 0.02; continue; }
     if (t.length <= 2) { pen += 0.01; continue; }
     sig += 0.06;
@@ -1116,22 +1405,22 @@ function scoreEntry(i, query, x, db) {
       const core = db.P[i].core;
       const own = w.toks.some((t) => !core.includes(t));
       // Beyond the producer and name, the varietal and colour words may fill in the wine name.
-      const r = cover(w.toks, w.mult, query, x, used, qlen, db.idf, fuzzy, own ? core : null);
+      const r = cover(w.toks, w.mult, query, x, used, qlen, db.idf, fuzzy, own ? core : null, Infinity, null, db.ctx[i].all);
       // A cuvée named after its own appellation ("Le Pauillac de Château Latour") is weak evidence:
       // the grand vin's label prints the appellation too.
       const weakOnly = r.cov > 0 && namedLikeGrandVin(i, w.toks, w.mult, db);
       // A cuvée whose full name carries a rare word of its producer's name names the
       // producer too ("La Croix de Beaucaillou" is Ducru-Beaucaillou's, not Château La Croix).
-      if (P < 1 && r.cov > 0.999 && own && w.toks.some((t) => core.includes(t) && rareNameWord(t, db))) P = 1;
+      if (P < 1 && atLeast(r.cov, 1) && own && w.toks.some((t) => core.includes(t) && rareNameWord(t, db))) P = 1;
       paths.push({
         base: 0.5 * P + 0.5 * r.cov - 0.03 * r.softMissing - (weakOnly ? 0.05 : 0), used, fuzzy, P,
-        partial: r.cov < 0.75, // too little of the wine name: never a match, only a pick-list order
+        partial: !atLeast(r.cov, 0.75), // too little of the wine name: never a match, only a pick-list order
         why: `producer ${P < 1 ? `partly (${P.toFixed(2)})` : 'matched'}${w.toks.length ? `; wine ${r.cov < 1 ? `partly (${r.cov.toFixed(2)})` : 'matched'}` : ' (its only or main wine)'}`,
       });
     } else if (db.distinctive(w)) {
       // A wine name that identifies one entry on its own ("Grange").
       const r = cover(w.core, null, query, x, used, query.ident, db.idf, fuzzy);
-      if (r.cov > 0.999 || (r.cov >= 0.85 && w.core.length > 1)) {
+      if (atLeast(r.cov, 1) || (atLeast(r.cov, 0.85) && w.core.length > 1)) {
         // Another producer named in the producer field: probably not this wine.
         let other = 0;
         for (let k = 0; k < query.nProd; k++) if (!used[k] && !STOP.has(query.q[k]) && !PRODUCER_WORDS.has(query.q[k])) other = 0.15;
@@ -1144,7 +1433,7 @@ function scoreEntry(i, query, x, db) {
     const used = new Uint8Array(qlen);
     const fuzzy = [];
     const r = cover(al, null, query, x, used, query.ident, db.idf, fuzzy);
-    if (r.cov >= 0.85 && !(al.length === 1 && oneWordOutnamed(i, al[0], query, used, db))) {
+    if (atLeast(r.cov, 0.85) && !(al.length === 1 && oneWordOutnamed(i, al[0], query, used, db))) {
       paths.push({ base: r.cov - (namedLikeGrandVin(i, al, null, db) ? 0.05 : 0), used, fuzzy, P: paths.length ? paths[0].P : 0, why: 'alias matched' });
     }
   }
@@ -1152,7 +1441,9 @@ function scoreEntry(i, query, x, db) {
   for (const pth of paths) {
     if (!explainsProducer(pth.used, query, db.P[i].weak)) continue;
     const why = [];
-    pth.value = pth.base - leftoverPenalty(i, query, x, db, pth.used, why);
+    const lo = { block: false };
+    pth.value = pth.base - leftoverPenalty(i, query, x, db, pth.used, why, lo);
+    pth.block = lo.block;
     pth.notes = why;
     if (!best || (best.partial && !pth.partial) || (!!best.partial === !!pth.partial && pth.value > best.value)) best = pth;
   }
@@ -1177,11 +1468,19 @@ function scoreEntry(i, query, x, db) {
     }
     if (app) { adj += 0.06 * (app / query.places.size); reasons.push('appellation agrees'); } else if (region) { adj += 0.02; reasons.push('region agrees'); } else adj -= 0.03;
   }
+  // Another bottling than the label's: another grape, AVA or vineyard. Such an entry
+  // is never a confident match, only a pick-list candidate.
+  let block = best.block || false;
+  const gc = grapeConflict(i, query, db);
+  if (gc) { adj -= 0.3; block = true; reasons.push(gc.why); }
+  const af = appellationFit(i, query, db);
+  if (af) { adj += af.adj; block ||= af.block; reasons.push(af.why); }
   const vint = Number(query.vintage);
   if (db.nv[i] && Number.isInteger(vint) && vint > 1800) adj -= 0.02;
   // Unclipped, so that tie-breaks still count for wines that both match fully.
   const value = Math.max(0, best.base + adj);
-  return { score: best.partial ? 0 : value, rank: value, reasons, producerScore: best.P, viaWine: !!best.viaWine };
+  const score = best.partial ? 0 : block ? Math.min(value, MATCH_THRESHOLD - 0.01) : value;
+  return { score, rank: value, reasons, producerScore: best.P, viaWine: !!best.viaWine };
 }
 
 /**
@@ -1199,7 +1498,9 @@ function candidates(query, x, db) {
     if (q) for (const i of q) seen.add(i);
   };
   const strict = query.evidence.length > 0;
+  const own = new Set(query.q.slice(0, query.pStart));
   for (const [qt, m] of x.sims) {
+    if (!own.has(qt)) continue;
     const nameOnly = strict && !query.prodWords.has(qt);
     for (const [t, sim] of m) {
       if (sim < 1 && nameOnly) { const q = wp.get(t); if (q) for (const i of q) seen.add(i); } else addAll(t);
@@ -1237,24 +1538,24 @@ export function matchWine(fields, db) {
   // A producer named in full beats another producer's wine found by its name alone
   // ("Bruno Rocca" is the producer, not Montefili's cuvée "Bruno di Rocca").
   if (scored.some((s) => s.viaWine)) {
-    const named = new Set(scored.filter((s) => s.producerScore >= PRODUCER_NAMED).map((s) => db.P[s.i].key));
+    const named = new Set(scored.filter((s) => atLeast(s.producerScore, PRODUCER_NAMED)).map((s) => db.P[s.i].key));
     if (named.size) scored = scored.filter((s) => !s.viaWine || named.has(db.P[s.i].key));
   }
   scored.sort((a, b) => b.score - a.score || db.tier[a.i] - db.tier[b.i]);
   const top = scored[0];
-  if (top && top.score >= MATCH_THRESHOLD) {
+  if (top && atLeast(top.score, MATCH_THRESHOLD)) {
     // Near tie with another wine (a second wine named like the appellation, two
     // estates with the same name): let the person pick rather than guess.
-    const tied = scored.filter((s) => s.i !== top.i && s.score >= MATCH_THRESHOLD && top.score - s.score < TIE);
+    const tied = scored.filter((s) => s.i !== top.i && atLeast(s.score, MATCH_THRESHOLD) && top.score - s.score < TIE);
     if (tied.length) return pickList([top, ...tied], scored, query, db, 'several wines fit equally well');
     // Only part of the producer's name, and it is part of another producer's name too
     // ("Mouton": Mouton Rothschild or Mouton Cadet?).
-    if (top.producerScore > 0 && top.producerScore < 1) {
+    if (top.producerScore > 0 && !atLeast(top.producerScore, 1)) {
       const key = db.P[top.i].key;
-      const rivals = scored.filter((s) => db.P[s.i].key !== key && s.producerScore >= top.producerScore - 0.1);
+      const rivals = scored.filter((s) => db.P[s.i].key !== key && atLeast(s.producerScore, top.producerScore - 0.1));
       if (rivals.length) return pickList([top, ...rivals], scored, query, db, 'the producer is only partly named');
     }
-    const alternatives = scored.slice(1, 4).filter((s) => s.score >= MATCH_THRESHOLD && top.score - s.score < 0.05)
+    const alternatives = scored.slice(1, 4).filter((s) => atLeast(s.score, MATCH_THRESHOLD) && top.score - s.score < 0.05)
       .map((s) => ({ entry: db.entry(s.i), score: round(Math.min(1, s.score)) }));
     return { entry: db.entry(top.i), score: round(Math.min(1, top.score)), reasons: top.reasons, alternatives };
   }
@@ -1262,13 +1563,13 @@ export function matchWine(fields, db) {
   let key = null;
   let best = -1;
   for (const s of scored) {
-    if (s.producerScore >= PRODUCER_NAMED && s.rank > best) { best = s.rank; key = db.P[s.i].key; }
+    if (atLeast(s.producerScore, PRODUCER_NAMED) && s.rank > best) { best = s.rank; key = db.P[s.i].key; }
   }
   if (key == null) {
     // Every wine of the producer may have been ruled out (type, name): check the producer alone.
     for (const i of cands) {
       const used = new Uint8Array(query.q.length);
-      if (producerScore(i, query, x, db, used, []) >= PRODUCER_NAMED && explainsProducer(used, query, db.P[i].weak)) { key = db.P[i].key; best = 0; break; }
+      if (atLeast(producerScore(i, query, x, db, used, []), PRODUCER_NAMED) && explainsProducer(used, query, db.P[i].weak)) { key = db.P[i].key; best = 0; break; }
     }
   }
   if (key == null) return null;
@@ -1380,3 +1681,6 @@ export function entryById(db, id) {
 export function entryLabel(e) {
   return e.wine ? `${e.producer} ${e.wine}` : e.producer;
 }
+
+/** Word lists used by the matcher, read-only, for other lookups (js/refsearch.js). */
+export const WORD_SETS = Object.freeze({ STOP, PRODUCER_WORDS, GENERIC, GENERIC_DESCRIPTORS, BOILERPLATE, GRAPES, PLACES: new Set(PLACES) });

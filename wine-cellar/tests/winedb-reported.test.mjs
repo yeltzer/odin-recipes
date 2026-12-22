@@ -3,7 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { parseWineDb, matchWine, producerTokens, entryById } from '../js/winedb.js';
+import { parseWineDb, buildIndex, matchWine, producerTokens, entryById } from '../js/winedb.js';
 
 const db = parseWineDb(JSON.parse(readFileSync(new URL('../data/winedb/winedb.json', import.meta.url), 'utf8')));
 const label = (m) => (!m ? null : m.entry ? m.entry.id : `pick:${m.producer}`);
@@ -93,4 +93,77 @@ test('a one-word alias or name shared with other producers does not win over a p
   assert.equal(label(matchWine({ name: 'Grange' }, db)), 'anz-penfolds-grange');
   assert.equal(label(matchWine({ producer: 'Penfolds', name: 'Grange' }, db)), 'anz-penfolds-grange');
   assert.equal(matchWine({ producer: 'Château de Bel-Air' }, db).entry.producer, 'Château de Bel-Air');
+});
+
+// ---- The specific bottling: grape, AVA and vineyard (December 2026) ----
+
+const candidateIds = (m) => (m && m.candidates ? m.candidates.map((e) => e.id) : []);
+
+test('a label naming another grape is not a confident match ("Duckhorn Howell Mountain Merlot")', () => {
+  // It was Duckhorn's Howell Mountain Cabernet Sauvignon at 0.92: the AVA fitted, the grape didn't.
+  const m = matchWine({ producer: 'Duckhorn', name: 'Howell Mountain Merlot' }, db);
+  assert.ok(!m.entry, label(m));
+  assert.equal(m.producer, 'Duckhorn Vineyards');
+  assert.ok(candidateIds(m).includes('npa-duckhorn-vineyards-estate-grown-merlot'), 'the Merlots are offered');
+  // The grape that fits still matches.
+  assert.equal(label(matchWine({ producer: 'Duckhorn', name: 'Howell Mountain Cabernet Sauvignon' }, db)), 'cal-duckhorn-howell-mountain-cabernet-sauvignon');
+  // A grape named only by the entry's one grape counts too; blends never conflict.
+  const caymus = matchWine({ producer: 'Caymus Vineyards', name: 'Napa Valley Merlot' }, db);
+  assert.ok(!caymus.entry, label(caymus));
+  assert.equal(label(matchWine({ producer: 'Duckhorn', name: 'The Discussion', varietal: 'Merlot' }, db)), 'npa-duckhorn-vineyards-the-discussion');
+  // A back label listing the blend still fits a varietal wine among them.
+  assert.equal(label(matchWine({ producer: 'Duckhorn', name: 'Howell Mountain Cabernet Sauvignon', varietal: 'Cabernet Sauvignon, Merlot' }, db)),
+    'cal-duckhorn-howell-mountain-cabernet-sauvignon');
+});
+
+test('a specific AVA in the appellation field beats the producer\'s broader wine ("Duckhorn Merlot, Howell Mountain")', () => {
+  // It was Duckhorn's Estate Grown Merlot (Napa Valley) at 0.97.
+  const m = matchWine({ producer: 'Duckhorn Vineyards', name: 'Merlot', appellation: 'Howell Mountain' }, db);
+  assert.ok(!m.entry, `no Howell Mountain Merlot in the table: not ${label(m)}`);
+  // The AVA in the field fills the wine name: Howell Mountain Cabernet Sauvignon.
+  assert.equal(label(matchWine({ producer: 'Duckhorn Vineyards', name: 'Cabernet Sauvignon', appellation: 'Howell Mountain' }, db)),
+    'cal-duckhorn-howell-mountain-cabernet-sauvignon');
+  assert.equal(label(matchWine({ producer: 'Silver Oak', name: 'Cabernet Sauvignon', appellation: 'Alexander Valley' }, db)),
+    'cal-silver-oak-alexander-valley-cabernet-sauvignon');
+  assert.equal(label(matchWine({ producer: 'Silver Oak', name: 'Cabernet Sauvignon', appellation: 'Napa Valley' }, db)),
+    'cal-silver-oak-napa-valley-cabernet-sauvignon');
+  // A broader appellation than the entry's is no evidence against it.
+  assert.equal(label(matchWine({ producer: 'Duckhorn', name: 'Howell Mountain Cabernet Sauvignon', appellation: 'Napa Valley' }, db)),
+    'cal-duckhorn-howell-mountain-cabernet-sauvignon');
+});
+
+test('a single vineyard: To Kalon vs the same producer\'s Napa Valley Cabernet', () => {
+  assert.equal(label(matchWine({ producer: 'Alpha Omega', name: 'Beckstoffer To Kalon Vineyard Cabernet Sauvignon' }, db)),
+    'cal-alpha-omega-beckstoffer-to-kalon-vineyard-cabernet-sauvignon');
+  assert.equal(label(matchWine({ producer: 'Alpha Omega', name: 'Cabernet Sauvignon', appellation: 'Napa Valley' }, db)),
+    'cal-alpha-omega-napa-valley-cabernet-sauvignon');
+  // "To Kalon" without "Beckstoffer": not the Napa Valley wine; its own bottling comes first.
+  const tk = matchWine({ producer: 'Alpha Omega', name: 'To Kalon Cabernet', vintage: 2019 }, db);
+  assert.notEqual(label(tk), 'cal-alpha-omega-napa-valley-cabernet-sauvignon');
+  assert.equal(tk.entry ? tk.entry.id : tk.candidates[0].id, 'cal-alpha-omega-beckstoffer-to-kalon-vineyard-cabernet-sauvignon');
+  // A vineyard the producer has no entry for is not its Napa Valley Cabernet.
+  const hyde = matchWine({ producer: 'Caymus', name: 'Hyde Vineyard Cabernet Sauvignon' }, db);
+  assert.ok(!hyde.entry, label(hyde));
+  assert.equal(hyde.producer, 'Caymus Vineyards');
+  const crane = matchWine({ producer: 'Caymus', name: 'Dr. Crane Cabernet Sauvignon' }, db);
+  assert.ok(!crane?.entry, label(crane));
+});
+
+test('"Cabernet" and "Cab" are shorthand for Cabernet Sauvignon', () => {
+  assert.equal(label(matchWine({ producer: 'Silver Oak', name: 'Alexander Valley Cabernet' }, db)), 'cal-silver-oak-alexander-valley-cabernet-sauvignon');
+  assert.equal(label(matchWine({ producer: 'Caymus', name: 'Cab', appellation: 'Napa Valley' }, db)), 'cal-caymus-napa-valley-cabernet-sauvignon');
+  assert.equal(label(matchWine({ producer: 'Alpha Omega', name: 'Cabernet', appellation: 'Napa Valley' }, db)), 'cal-alpha-omega-napa-valley-cabernet-sauvignon');
+  // …but not for Cabernet Franc, and "Cabernet" is no conflict with Cabernet Franc's name either.
+  assert.notEqual(label(matchWine({ producer: 'Alpha Omega', name: 'Cabernet Franc' }, db)), 'cal-alpha-omega-napa-valley-cabernet-sauvignon');
+});
+
+test('threshold comparisons allow rounding error: a single near-miss producer word is "named" at any table size', () => {
+  // 0.85 × idf / idf can come out a hair under PRODUCER_NAMED (0.85), so "Frnazia"
+  // gave Franzia's pick list or nothing, depending on how many wines the table held.
+  const base = { country: 'USA', region: 'California', type: 'red', tier: 'everyday', from: 0, to: 2, conf: 'high' };
+  for (let n = 1; n <= 60; n++) {
+    const entries = [{ ...base, id: 'franzia-red', producer: 'Franzia', wine: 'Chillable Red' }];
+    for (let k = 0; k < n; k++) entries.push({ ...base, id: `filler-${k}`, producer: `Filler ${k} Winery`, wine: `Cuvee ${k}` });
+    assert.equal(matchWine({ producer: 'Frnazia' }, buildIndex(entries))?.producer, 'Franzia', `${n} fillers`);
+  }
 });
