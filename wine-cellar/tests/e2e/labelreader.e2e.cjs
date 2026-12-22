@@ -31,6 +31,8 @@ const stubTesseract = (ctx) => ctx.route('**/vendor/tesseract.js-5.1.1/tesseract
 
 async function scan(page, lines, timeout = 30000) {
   if (lines !== undefined) await page.evaluate((l) => { globalThis.__LINES = l; }, lines);
+  // The last scan's notice stays up while the new photo is resized: hide it, so it isn't taken for the result.
+  await page.evaluate(() => document.querySelectorAll('#add-form-host p.notice').forEach((n) => { n.hidden = true; }));
   await page.locator('#photo-library').setInputFiles(png);
   await page.waitForFunction(() => document.getElementById('scan-progress').hidden
     && document.querySelector('#add-form-host p.notice:not([hidden])'), null, { timeout });

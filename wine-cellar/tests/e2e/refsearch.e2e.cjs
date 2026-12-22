@@ -31,6 +31,8 @@ const stubOcr = async (ctx) => {
 
 async function scan(page, texts) {
   await page.evaluate((t) => { globalThis.__OCR_TEXT = t; }, texts);
+  // The last scan's notice stays up while the new photo is resized: hide it, so it isn't taken for the result.
+  await page.evaluate(() => document.querySelectorAll('#add-form-host p.notice').forEach((n) => { n.hidden = true; }));
   await page.locator('#photo-library').setInputFiles(png);
   await page.waitForFunction(() => document.getElementById('scan-progress').hidden
     && document.querySelector('#add-form-host p.notice:not([hidden])'), null, { timeout: 30000 });

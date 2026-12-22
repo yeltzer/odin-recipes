@@ -1641,6 +1641,7 @@ function setupRefSearch() {
   let results = [];
   let active = -1;
   let seq = 0;
+  let chosen = false;
   const close = () => {
     list.hidden = true;
     input.setAttribute('aria-expanded', 'false');
@@ -1660,6 +1661,8 @@ function setupRefSearch() {
     if (!$('#add-form-host form')) showForm({});
     const form = $('#add-form-host form');
     form.useEntry(e);
+    chosen = true;
+    seq++;
     hideScanHelp();
     input.value = '';
     close();
@@ -1690,9 +1693,10 @@ function setupRefSearch() {
       : r.total > results.length ? `${results.length} of ${r.total} wines shown. Keep typing to narrow the list.`
         : `${plural(r.total, 'wine')} found. Use the arrow keys to choose.`;
   };
-  const debounced = debounce(run, 120);
+  // A search still waiting when a wine is chosen must not run: it would wipe the "Filled in" status.
+  const debounced = debounce(() => { if (!chosen) run(); }, 120);
   input.addEventListener('focus', () => { getRefDb(); });
-  input.addEventListener('input', debounced);
+  input.addEventListener('input', () => { chosen = false; debounced(); });
   input.addEventListener('keydown', (ev) => {
     const n = results.length;
     if (ev.key === 'ArrowDown') {
