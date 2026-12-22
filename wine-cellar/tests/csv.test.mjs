@@ -251,7 +251,7 @@ test('history export columns produce a CSV', () => {
   const rows = parseCSV(csv);
   assert.equal(rows[0][0], 'Date');
   assert.equal(rows[1][1], 'Ridge Monte Bello 2019');
-  assert.equal(rows[1][8], "'=cmd");
+  assert.equal(rows[1].at(-1), "'=cmd");
 });
 
 test('a full export of every field round-trips', () => {
@@ -288,4 +288,16 @@ test('imported drinking windows are labelled with their source app', () => {
   assert.equal(plain[1].windowSource, undefined);
   assert.equal(detectExportSource(['producer', 'wine', 'beginconsume', 'endconsume', 'sizeml']), '');
   assert.equal(detectExportSource(['iwine', 'wine']), 'CellarTracker');
+});
+
+test('per-bottle export: other sizes and other purchases stay separate', () => {
+  const csv = 'iInventory,iWine,Vintage,Wine,Producer,Location,Bin,Size,Price,PurchaseDate,Notes\n'
+    + '1,456,2010,Barolo,Conterno,Home,A1,750ml,40,2012-03-01,gift\n'
+    + '2,456,2010,Barolo,Conterno,Home,A2,750ml,40,2012-03-01,from Ann\n'
+    + '3,456,2010,Barolo,Conterno,Home,A3,750ml,90,2020-05-01,\n'
+    + '4,456,2010,Barolo,Conterno,Home,A4,1.5L,200,2012-03-01,\n';
+  assert.deepEqual(importCSV(csv).map((w) => [w.quantity, w.sizeMl, w.purchasePrice, w.purchaseDate, w.bin]), [
+    [2, 750, 40, '2012-03-01', 'A1, A2'], [1, 750, 90, '2020-05-01', 'A3'], [1, 1500, 200, '2012-03-01', 'A4'],
+  ]);
+  assert.equal(importCSV(csv)[0].notes, 'gift\nfrom Ann');
 });

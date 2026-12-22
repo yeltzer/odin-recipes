@@ -17,7 +17,7 @@ export const EXPORT_COLUMNS = [
 /** Columns for exporting the history (consumed) list with toCSV. */
 export const HISTORY_EXPORT_COLUMNS = [
   ['date', 'Date'], ['wineLabel', 'Wine'], ['type', 'Type'], ['reason', 'Reason'], ['qty', 'Quantity'],
-  ['rating', 'Rating'], ['occasion', 'Occasion'], ['price', 'Price'], ['notes', 'Notes'],
+  ['rating', 'Rating'], ['occasion', 'Occasion'], ['paid', 'Price paid'], ['price', 'Value when opened'], ['notes', 'Notes'],
 ];
 
 /** Header name → comparable key: lower case, no accents, letters and digits only. */
@@ -355,14 +355,15 @@ export function rowsToWines(rows, { europe } = {}) {
   }
 
   // CellarTracker "bottles" exports have one row per bottle and no quantity
-  // column: fold rows for the same wine and location into one record.
+  // column: fold rows for the same wine, size, purchase (price and date) and location into one record.
   if (cols.iwine && !cols.quantity) {
     const merged = new Map();
     for (const w of wines) {
-      const key = w._iwine ? `${w._iwine}\u0000${w.location || ''}` : Symbol('row');
+      const key = w._iwine ? [w._iwine, w.location || '', w.sizeMl || 750, w.purchasePrice ?? '', w.purchaseDate || ''].join('\u0000') : Symbol('row');
       const prev = merged.get(key);
       if (!prev) { merged.set(key, w); continue; }
       prev.quantity += w.quantity;
+      if (w.notes && !(prev.notes || '').split('\n').includes(w.notes)) prev.notes = prev.notes ? `${prev.notes}\n${w.notes}` : w.notes;
       if (w.bin && !(prev.bin || '').split(', ').includes(w.bin)) prev.bin = cleanText(prev.bin ? `${prev.bin}, ${w.bin}` : w.bin);
     }
     wines = [...merged.values()];

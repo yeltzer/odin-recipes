@@ -316,7 +316,7 @@ export function sanitizeWine(src, { now = new Date().toISOString(), idMap, seen 
   return w;
 }
 
-const CONSUMED_KNOWN = new Set(['id', 'wineId', 'date', 'qty', 'reason', 'rating', 'notes', 'occasion', 'wineLabel', 'type', 'price', 'slots']);
+const CONSUMED_KNOWN = new Set(['id', 'wineId', 'date', 'qty', 'reason', 'rating', 'notes', 'occasion', 'wineLabel', 'type', 'price', 'paid', 'slots']);
 
 /** Validate a history (consumed) entry. Returns a clean object or null. */
 export function sanitizeConsumed(src, { idMap, seen } = {}) {
@@ -343,6 +343,8 @@ export function sanitizeConsumed(src, { idMap, seen } = {}) {
     type: cleanTypeValue(src.type) || '',
     price: price === '' ? null : price,
   };
+  const paid = cleanNumber(src.paid, { min: 0, max: 1e8 });
+  if (paid !== '') c.paid = paid;
   // Slots the opened bottles left free, so Undo / "Return to cellar" can put them back.
   if (Array.isArray(src.slots)) {
     const slots = sanitizeSlots(src.slots, { quantity: c.qty });

@@ -33,7 +33,7 @@ export const SAMPLE_CONSUMED = (wines) => {
   };
   const entry = (w, monthsAgo, rating, notes, occasion = '', reason = 'drank') => w && ({
     id: `sample-${Math.random().toString(36).slice(2)}`, wineId: w.id, date: d(monthsAgo), qty: 1, reason, rating, notes, occasion,
-    wineLabel: `${w.producer} ${w.name} ${w.vintage || 'NV'}`, type: w.type, price: w.value,
+    wineLabel: `${w.producer} ${w.name} ${w.vintage || 'NV'}`, type: w.type, price: w.value, ...(w.purchasePrice ? { paid: w.purchasePrice } : {}),
   });
   return [
     entry(byName('Lytton'), 1, 4, 'Brambly fruit, pepper, still a bit oaky. Great with ribs.', 'BBQ'),

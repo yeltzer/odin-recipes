@@ -100,7 +100,7 @@ export function reconstructSeries(wines, consumed, { months = 24, today = new Da
       if (!outByWine.has(c.wineId)) outByWine.set(c.wineId, []);
       outByWine.get(c.wineId).push([d, q]);
     } else if (includeOrphans) {
-      orphans.push({ d, q, price: num(c.price) });
+      orphans.push({ d, q, price: num(c.price), paid: num(c.paid) || num(c.price) });
     }
   }
   const wineRows = list.map((w) => ({
@@ -131,7 +131,7 @@ export function reconstructSeries(wines, consumed, { months = 24, today = new Da
       if (o.d <= end) continue;
       bottles += o.q;
       value += o.q * o.price;
-      invested += o.q * o.price;
+      invested += o.q * o.paid;
     }
     series.push({ month: monthKey(first), bottles, value: round2(value), invested: round2(invested), source: 'estimate' });
   }

@@ -2965,10 +2965,14 @@ function wineForm(w, message, onSavedCb, onCancel = null) {
     if (dup) {
       const box = form.querySelector('.dup-notice');
       const n = Number(data.quantity) || 1;
+      const diff = purchaseDiff(dup, data);
+      // The date alone (today, unless changed) isn't reason enough to suggest a second entry.
+      const apart = diff.some((d) => d.key !== 'date');
+      const addBtn = `<button type="button" class="btn${apart ? '' : ' btn-primary'}" data-merge>Add ${num(n)} bottle${n === 1 ? '' : 's'} to it</button>`;
+      const sepBtn = `<button type="button" class="btn${apart ? ' btn-primary' : ''}" data-separate>Save as a separate entry</button>`;
       box.innerHTML = `<p>You already have <strong>${titleHTML(dup)}</strong>
-        (${num(dup.quantity)} in cellar${dup.location ? `, ${esc(dup.location)}` : ''}).</p>
-        <div class="btn-row"><button type="button" class="btn btn-primary" data-merge>Add ${num(n)} bottle${n === 1 ? '' : 's'} to it</button>
-        <button type="button" class="btn" data-separate>Save as a separate entry</button></div>`;
+        (${num(dup.quantity)} in cellar${dup.location ? `, ${esc(dup.location)}` : ''}).${diff.length ? ` This one has a different ${esc(listText(diff.map((d) => d.text)))}. Adding to the entry you have won’t keep ${diff.length === 1 ? 'that' : 'those'}; a separate entry will.` : ''}</p>
+        <div class="btn-row">${apart ? sepBtn + addBtn : addBtn + sepBtn}</div>`;
       box.hidden = false;
       box.querySelector('[data-merge]').onclick = async () => {
         const cur = await freshWine(dup.id) || dup;
@@ -2989,7 +2993,7 @@ function wineForm(w, message, onSavedCb, onCancel = null) {
         onSaved(merged, `Added ${n} to ${wineTitle(merged)}: ${num(merged.quantity)} in cellar${at}`);
       };
       box.querySelector('[data-separate]').onclick = () => { form.dataset.allowDuplicate = '1'; form.requestSubmit(); };
-      box.querySelector('[data-merge]').focus();
+      box.querySelector('.btn-primary').focus();
       return;
     }
     // Editing: start from the stored record, in case another tab changed it,
@@ -3071,10 +3075,25 @@ function wineForm(w, message, onSavedCb, onCancel = null) {
   return form;
 }
 
+const listText = (l) => (l.length > 1 ? `${l.slice(0, -1).join(', ')} and ${l.at(-1)}` : l[0] || '');
 const norm = (s) => String(s ?? '').trim().toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[’']/g, "'").replace(/\s+/g, ' ');
 function findDuplicate(data) {
-  return state.wines.find((x) => norm(x.producer) === norm(data.producer) && norm(x.name) === norm(data.name)
+  const same = state.wines.filter((x) => norm(x.producer) === norm(data.producer) && norm(x.name) === norm(data.name)
     && String(x.vintage || '') === String(data.vintage || '') && Number(x.sizeMl || 750) === Number(data.sizeMl || 750));
+  // Bought more than once: the entry this one is most like.
+  const unlike = (x) => purchaseDiff(x, data).length;
+  return same.sort((a, b) => unlike(a) - unlike(b))[0];
+}
+/** What `data` says about its purchase that entry `x` doesn't: adding its bottles to `x` would lose this. */
+function purchaseDiff(x, data) {
+  const diff = [];
+  const price = Number(data.purchasePrice) || 0;
+  if (price && price !== (Number(x.purchasePrice) || 0)) diff.push({ key: 'price', text: `price (${money(price)}${Number(x.purchasePrice) ? `, not ${money(x.purchasePrice)}` : ''})` });
+  for (const [key, label] of [['location', 'location'], ['bin', 'bin'], ['notes', 'notes']]) {
+    if (data[key] && norm(data[key]) !== norm(x[key])) diff.push({ key, text: label });
+  }
+  if (data.purchaseDate && data.purchaseDate !== x.purchaseDate) diff.push({ key: 'date', text: 'purchase date' });
+  return diff;
 }
 
 function readForm(form) {
@@ -3139,6 +3158,7 @@ function setupDrinkDialog() {
       id: uid(), wineId: w.id, date: f.date.value || isoDay(), qty, reason: f.reason.value,
       rating: Number(f.rating.value) || null, notes: f.notes.value.trim(), occasion: f.occasion.value.trim(),
       wineLabel: `${wineTitle(w)} ${vintageLabel(w)}`, type: w.type, price: w.value || w.purchasePrice || null,
+      ...(Number(w.purchasePrice) > 0 ? { paid: Number(w.purchasePrice) } : {}),
     };
     // Free the bottle's slot in the storage map (computed from the count before
     // opening). The history entry remembers it, so Undo can put the bottle back.
@@ -3228,7 +3248,11 @@ function renderHistory() {
   const drank = list.filter((c) => (c.reason || 'drank') === 'drank');
   const total = list.reduce((s, c) => s + (Number(c.qty) || 1), 0);
   const top = [...drank].filter((c) => clampRating(c.rating)).sort((a, b) => clampRating(b.rating) - clampRating(a.rating))[0];
-  const spent = drank.reduce((s, c) => s + (Number(c.price) || 0) * (Number(c.qty) || 1), 0);
+  // What was paid, never what it was worth: `paid`, or for entries from before it was kept, the wine's own price.
+  const wineById = new Map(state.wines.map((w) => [w.id, w]));
+  const paidFor = drank.map((c) => [Number(c.paid) || Number(wineById.get(c.wineId)?.purchasePrice) || 0, Number(c.qty) || 1]).filter(([p]) => p > 0);
+  const spent = paidFor.reduce((s, [p, n]) => s + p * n, 0);
+  const paidN = paidFor.reduce((s, [, n]) => s + n, 0);
   $('#history-count').textContent = '';
   $('#export-history').hidden = !list.length;
   const drankN = drank.reduce((s, c) => s + (Number(c.qty) || 1), 0);
@@ -3239,7 +3263,7 @@ function renderHistory() {
     + `<span class="kpi">${v(total.toLocaleString())} <span class="kpi-label">${total === 1 ? 'bottle' : 'bottles'} out of the cellar</span></span>, `
     + `<span class="kpi">${v(drankN.toLocaleString())} <span class="kpi-label">drunk</span></span>`
     + `${avg ? `, <span class="kpi">rated ${v(avg)} <span class="kpi-label">on average</span> <span class="kpi-sub">(${esc(plural(rated, 'rating'))})</span></span>` : ''}. `
-    + `${spent ? `<span class="kpi">${v(money(spent))} <span class="kpi-label">of wine enjoyed, at the price paid</span></span>. ` : ''}`
+    + `${spent ? `<span class="kpi">${v(money(spent))} <span class="kpi-label">paid for ${paidN < drankN ? `${paidN.toLocaleString()} of them (no price recorded for the rest)` : paidN === 1 ? 'it' : 'them'}</span></span>. ` : ''}`
     + `${top ? `<span class="kpi"><span class="kpi-label">Favourite:</span> ${esc(top.wineLabel || 'Wine')} <span class="kpi-sub">(${v(`${clampRating(top.rating)}★`)})</span></span>.` : ''}`
     + `</p>` : '';
   const ids = new Set(state.wines.map((w) => w.id));
@@ -3509,7 +3533,9 @@ function setupSettings() {
     // e.g. the same file imported twice. Skipping them is the default.
     const dups = records.filter((r) => findDuplicate(r));
     if (dups.length) {
-      const what = `${plural(dups.length, 'wine')} in this file ${dups.length === 1 ? 'is' : 'are'} already in your cellar.`;
+      const others = dups.filter((r) => purchaseDiff(findDuplicate(r), r).length).length;
+      const what = `${plural(dups.length, 'wine')} in this file ${dups.length === 1 ? 'is' : 'are'} already in your cellar.`
+        + (others ? ` ${others === dups.length ? (others === 1 ? 'It has' : 'They have') : `${num(others)} ${others === 1 ? 'has' : 'have'}`} a different price, date or location, so ${others === 1 ? 'it may be' : 'they may be'} another purchase. Skipping leaves ${others === 1 ? 'it' : 'them'} out.` : '');
       if (confirm(`${what}\n\nOK: skip ${dups.length === 1 ? 'it' : 'them'}${records.length > dups.length ? ` and import the other ${plural(records.length - dups.length, 'wine')}` : ' (nothing new to import)'}.\nCancel: more choices.`)) {
         records = records.filter((r) => !dups.includes(r));
         if (!records.length) { toast('Nothing new to import: every wine in that file is already in your cellar.'); return; }
