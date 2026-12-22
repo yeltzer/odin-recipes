@@ -2,7 +2,7 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
-    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self'; connect-src 'self' https://api.anthropic.com https://api.github.com https://cdn.jsdelivr.net; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; font-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'" />
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self'; connect-src 'self' https://api.anthropic.com https://api.github.com https://cdn.jsdelivr.net https://flaskfinewines.com https://www.mrdwine.com https://vintagewinessd.com https://www.winechateau.com https://www.crushwineco.com https://www.chambersstwines.com https://www.vervewine.com https://www.cellar.com https://www.wineonsale.com https://bottlebarn.com https://kogodwine.com https://woodswholesalewine.com https://www.blackwellswines.com https://www.sommselect.com https://www.lastbottlewines.com https://www.missionliquor.com https://www.dandm.com https://www.plumpjackwines.com https://www.internetwines.com; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; font-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <title>Cellarbook — Wine Cellar Tracker</title>
     <meta name="description" content="Track your wine cellar: add bottles from a label photo, log what you open, and see what to drink this quarter." />
@@ -262,6 +262,16 @@
               <small class="muted" id="s-lookup-note">When Claude has read a label, also send the wine’s producer, name, vintage, region and grapes to Anthropic, which searches the web for published drinking windows (critics, the winery, merchants). Each lookup costs about <span id="s-lookup-cost">$0.14–$0.49</span> in web searches and tokens, on top of the scan. You still choose whether to use the window it finds. Off by default; the “Look up published window” button on a wine does the same on request.</small>
             </div>
           </div>
+        </section>
+
+        <section class="panel" aria-labelledby="prices-title">
+          <h2 id="prices-title">Market prices</h2>
+          <label class="check"><input type="checkbox" id="s-shop-prices" aria-describedby="shop-prices-note" /> Keep market prices up to date from wine shops</label>
+          <p class="muted small" id="shop-prices-note">Free. While Cellarbook is open it asks US wine shops what they charge for the wines you have in stock, about once a week each. The shops get each wine’s name and vintage, and like any website your IP address. They don’t get your notes, photos, locations or what you paid. Prices you entered yourself are never changed without asking.</p>
+          <details class="small"><summary>Shops asked</summary><p class="muted" id="shop-list"></p></details>
+          <p class="muted small" id="price-status"></p>
+          <div class="btn-row"><button class="btn" id="price-all" type="button">Update all market prices</button></div>
+          <div class="lookup-panel" id="price-all-panel" hidden></div>
         </section>
 
         <section class="panel">

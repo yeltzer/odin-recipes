@@ -26,6 +26,8 @@ export const LIMITS = {
 };
 
 export const CONSUMED_REASONS = ['drank', 'gifted', 'sold', 'spoiled'];
+/** Where a wine's market price came from; absent means the person's own figure. */
+export const VALUE_SOURCES = ['shops', 'web', 'claude', 'reference'];
 // Where a stored drinking window came from (see windowProvenance in windows.js).
 export const WINDOW_SOURCES = ['', 'manual', 'import', 'claude', 'web', 'reference'];
 export const REF_CONFS = ['high', 'medium', 'low'];
@@ -172,6 +174,7 @@ const WINE_TEXT = ['producer', 'name', 'varietal', 'appellation', 'region', 'cou
 const WINE_KNOWN = new Set([...WINE_TEXT, 'id', 'vintage', 'type', 'sizeMl', 'quantity', 'purchaseDate', 'purchasePrice',
   'value', 'drinkFrom', 'drinkBy', 'peak', 'score', 'notes', 'photo', 'windowNote', 'windowSource', 'createdAt', 'updatedAt',
   'confidence', 'slots', 'windowImportedFrom', 'windowSources', 'windowCheckedAt',
+  'valueSource', 'valueCheckedAt', 'valueTriedAt', 'valueCurrency', 'valueSources', 'valueSoldOut',
   'refId', 'refConf', 'refFrom', 'refTo', 'refPeak', 'refNv', 'refLabel']);
 
 /** http(s) URL of at most 500 characters, else ''. */
@@ -196,6 +199,20 @@ export function cleanWindowSources(v) {
     const url = cleanHttpUrl(s.url);
     if (!url) continue;
     out.push({ title: cleanText(s.title, 200), url, publisher: cleanText(s.publisher, 80) });
+    if (out.length >= WINDOW_SOURCES_MAX) break;
+  }
+  return out;
+}
+
+/** Shops a market price came from: like window sources, each with its price. */
+export function cleanValueSources(v) {
+  if (!Array.isArray(v)) return [];
+  const out = [];
+  for (const s of v.slice(0, 50)) {
+    const [src] = cleanWindowSources([s]);
+    if (!src) continue;
+    const price = cleanNumber(s.price, { min: 0, max: 1e8 });
+    out.push(price === '' ? src : { ...src, price });
     if (out.length >= WINDOW_SOURCES_MAX) break;
   }
   return out;
@@ -237,6 +254,21 @@ export function cleanWineFields(src, { dateDayFirst = false } = {}) {
   if ('refNv' in src) w.refNv = src.refNv === true;
   if ('refLabel' in src) w.refLabel = cleanText(src.refLabel, 200);
   if (w.refId === '') for (const k of ['refConf', 'refFrom', 'refTo', 'refPeak', 'refNv', 'refLabel']) delete w[k];
+  // Where `value` came from (js/pricelookup.js). Only one of these may be updated automatically,
+  // so anything unknown counts as the person's own figure.
+  if (VALUE_SOURCES.includes(src.valueSource) && Number(w.value) > 0) {
+    w.valueSource = src.valueSource;
+    if (src.valueSource === 'web' || src.valueSource === 'shops') {
+      if (src.valueSoldOut === true) w.valueSoldOut = true;
+      if (/^[A-Z]{3}$/.test(src.valueCurrency)) w.valueCurrency = src.valueCurrency;
+      const at = normalizeDate(typeof src.valueCheckedAt === 'string' ? src.valueCheckedAt.slice(0, 10) : '');
+      if (at) w.valueCheckedAt = at;
+      const list = cleanValueSources(src.valueSources);
+      if (list.length) w.valueSources = list;
+    }
+  }
+  const tried = normalizeDate(typeof src.valueTriedAt === 'string' ? src.valueTriedAt.slice(0, 10) : '');
+  if (tried) w.valueTriedAt = tried;
   if ('windowCheckedAt' in src) w.windowCheckedAt = normalizeDate(typeof src.windowCheckedAt === 'string' ? src.windowCheckedAt.slice(0, 10) : src.windowCheckedAt);
   return w;
 }

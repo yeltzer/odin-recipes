@@ -1,0 +1,116 @@
+// Shop prices (js/shopprices.js). Titles are ones the shops really use (December 2026); no shop is contacted.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { SHOPS, shopPrice, sizeIn, wineTerms, searchText, titleProblem, priceFromListings } from '../js/shopprices.js';
+
+const W = (producer, name, vintage, appellation, region, type = 'Red', varietal = '', o = {}) => ({ producer, name, vintage, appellation, region, type, varietal, sizeMl: 750, ...o });
+const CS = 'Cabernet Sauvignon';
+const OPUS = W('Opus One', '', 2019, 'Oakville', 'Napa Valley');
+const MARGAUX = W('Château Margaux', '', 2015, 'Margaux', 'Bordeaux');
+const DOMINUS = W('Dominus Estate', 'Dominus', 2018, 'Yountville', 'Napa Valley');
+const TIGNANELLO = W('Antinori', 'Tignanello', 2020, 'Toscana IGT', 'Tuscany');
+const DOM_P = W('Moët & Chandon', 'Dom Pérignon', 2013, 'Champagne', 'Champagne', 'Sparkling');
+const LYNCH = W('Château Lynch-Bages', '', 2016, 'Pauillac', 'Bordeaux');
+const DUCKHORN = W('Duckhorn Vineyards', CS, 2021, 'Napa Valley', 'Napa Valley', 'Red', CS);
+const VEUVE = W('Veuve Clicquot', 'Yellow Label Brut', '', 'Champagne', 'Champagne', 'Sparkling');
+const BARBARESCO = W('Produttori del Barbaresco', 'Barbaresco', 2019, 'Barbaresco', 'Piedmont', 'Red', 'Nebbiolo');
+
+const check = (wine, yes, no) => {
+  const t = wineTerms(wine);
+  const split = (s) => s.split(' :: ');
+  for (const s of yes) assert.equal(titleProblem(t, ...split(s)), '', s);
+  for (const s of no) assert.notEqual(titleProblem(t, ...split(s)), '', s);
+};
+const CASES = {
+  'Opus One: sizes, packs, vintages': [OPUS,
+    ['Opus One - 2019 (750ml) :: 750ml', 'Opus One Red Wine 2019 - 750 ML', '2019 Opus One Red Wine, Napa Valley, USA (750ml)', '2019 Opus One [V97][WS96]', 'Opus One 2019 :: Default Title', 'OPUS ONE 2019 750ml :: 1 / 750 ml', 'Opus One 2019 (1 bottle)'],
+    ['Opus One 2019 375ml', 'Opus One 2019 (1.5L)', 'Opus One 2019 Magnum', 'Opus One 2019 Half Bottle', 'Opus One 2019 :: 1.5L', 'Opus One 2019 Double Magnum 3L', 'Opus One 2019 6 Pack', 'Opus One 2019 (6x750ml)', 'Opus One 2019 750ml :: 6 / 750 ml', 'Opus One 2019 3 bottles OWC',
+      'Opus One 2019 OWC Case', 'Opus One Vertical 2017 2018 2019', 'Opus One 2018', 'Opus One', 'Opus One Overture 2019', 'Opus One 2019 Gift Set', 'Opus One 2019 Empty Bottle', 'Opus One 2019 signed', 'Opus One 2019 (stained label)', 'Opus One 2019 375ml :: 750ml']],
+  'Château Margaux: a producer that is also a place': [MARGAUX,
+    ['Chateau Margaux 2015', 'Chateau Margaux Premier Grand Cru Classe 2015 750ml'],
+    ['Brane - Cantenac Margaux 2015', 'Chateau Moulin de Tricot Margaux 2015', 'Chateau Palmer Margaux 2015', 'Margaux 2015', 'BX Pavillon Rouge du Chateau Margaux Margaux 2015 750ml', 'Pavillon Blanc du Chateau Margaux 2015']],
+  'Dominus: its second wine': [DOMINUS, ['Dominus - 2018 (750ml)', 'Dominus Napa Valley Red Blend 2018', 'Dominus Proprietary Red Napa Valley 2018'], ['Dominus Napanook 2018', 'Dominus 2018 1.5L']],
+  Tignanello: [TIGNANELLO, ['Antinori Tignanello 2020', 'Antinori Tignanello Toscana 2020 750ml', 'Tignanello 2020'], ['Tenuta Tignanello Marchese Antinori Chianti Classico Riserva 2020', 'Antinori Tignanello 2020 1.5L', 'Antinori Solaia 2020']],
+  'Dom Pérignon': [DOM_P, ['Dom Perignon Vintage 2013 - 750 ML', 'Dom Perignon 2013 Brut Champagne', 'Moet & Chandon Dom Perignon 2013'], ['Dom Perignon Rose 2013', 'Dom Pérignon Blanc White Luminous 2013 750ml', 'Dom Perignon P2 2013', 'Dom Perignon 2013 with gift box set']],
+  'Lynch-Bages: second wine, white, neighbours': [LYNCH,
+    ['Chateau Lynch-Bages, Pauillac, France 2016', '2016 Chateau Lynch-Bages [JS97][WA97][D96][W&S92]', 'Bx Lynch Bages 16 Pauillac 2016 750ml'],
+    ['BX Echo De Lynch Bages Pauillac 2016 750ml', 'Chateau Haut-Bages Averous (Echo de Lynch Bages) :: 2016 / 750ml', 'Blanc de Lynch-Bages 2016', 'Chateau Lynch Moussas 2016']],
+  'A house’s regional Cabernet: not its single vineyards or other grapes': [DUCKHORN,
+    ['Duckhorn Cabernet Sauvignon - 2021 (750ml)', 'Duckhorn Napa Cabernet Sauvignon 2021', '2021 Duckhorn Vineyards Cabernet Sauvignon, Napa Valley, USA (750ml)'],
+    ['2021 Duckhorn Howell Mountain Cabernet, Napa', '2021 Duckhorn Vineyards Three Palms Vineyard Merlot, Napa Valley', 'Duckhorn The Discussion 2021', 'Duckhorn Napa Valley 2021', 'Duckhorn Cabernet Franc 2021', 'Duckhorn Single Vineyard Cabernet Sauvignon 2021']],
+  'Non-vintage': [VEUVE, ['Veuve Clicquot Yellow Label Brut Champagne 750ml', 'NV Veuve Clicquot Yellow Label Brut'], ['Veuve Clicquot Yellow Label Brut 2015', 'Veuve Clicquot Rose Brut Yellow Label', 'Veuve Clicquot Yellow Label Brut 6 / 750ml', 'Veuve Clicquot Brut Yellow Label Champagne with Ice Jacket']],
+  'Riservas': [BARBARESCO, ['Produttori del Barbaresco 2019 Barbaresco'], ['Produttori del Barbaresco 2019 Barbaresco Riserva Montefico', '2019 Produttori Pora Barbaresco Reserva', 'Barbaresco 2019']],
+  'Demi-Sec is not Sec': [W('Domaine Huet', 'Vouvray Le Haut-Lieu Sec', 2022, 'Vouvray', 'Loire', 'White', 'Chenin Blanc'), ['Huet 2022 Vouvray Le Haut Lieu Sec'], ['Domaine Huet Vouvray Le Haut Lieu Demi-Sec :: 2022 / 750ml']],
+  'Houses sharing a name': [W("Stag's Leap Wine Cellars", CS, 2021, 'Napa Valley', 'Napa Valley', 'Red', CS), ["Stag's Leap Wine Cellars Cabernet Sauvignon 2021"], ["Stags' Leap Winery Cabernet Sauvignon 2021", "Stag's Leap Wine Cellars Artemis Cabernet Sauvignon 2021"]],
+  'Domaine and maison': [W('Domaine Leflaive', 'Puligny-Montrachet', 2021, 'Puligny-Montrachet', 'Burgundy', 'White', 'Chardonnay'), ['Domaine Leflaive Puligny-Montrachet 2021'], ['Olivier Leflaive Puligny-Montrachet 2021', 'Maison Leflaive Puligny Montrachet 2021', 'Domaine Leflaive Puligny-Montrachet 1er Cru Pucelles 2021']],
+  'A grand cru is named, not just ranked': [W('Domaine Leflaive', 'Bâtard-Montrachet Grand Cru', 2019, 'Bâtard-Montrachet', 'Burgundy', 'White', 'Chardonnay'), ['Leflaive Batard-Montrachet Grand Cru 2019'], ['Leflaive Chevalier-Montrachet Grand Cru 2019', 'Leflaive Grand Cru 2019']],
+  'Regions in the name': [W('Flowers', 'Sonoma Coast Pinot Noir', 2022, 'Sonoma Coast', 'Sonoma', 'Red', 'Pinot Noir'), ['Flowers Sonoma Coast Pinot Noir 2022'], ['Flowers Russian River Valley Pinot Noir 2022', 'Flowers 2022 Sonoma Pinot Noir', 'Flowers Sonoma Coast Chardonnay 2022']],
+  'A lesser wine named after the commune': [W('Château Calon-Ségur', '', 2018, 'Saint-Estèphe', 'Bordeaux'), ['Bx Calon Segur 18 Saint Estephe 2018 750ml'], ['St Estephe de Calon Segur, Saint-Estephe, France 2018', 'Le Marquis de Calon Segur 2018']],
+  'A second wine asked for by name': [W('Château Latour', 'Les Forts de Latour', 2019, 'Pauillac', 'Bordeaux'), ['Les Forts de Latour 2019 750ml :: 1 / 750 ml'], ['Chateau Latour 2019']],
+  'Yquem and its dry white': [W("Château d'Yquem", '', 2015, 'Sauternes', 'Bordeaux', 'Dessert'), ['Yquem - 2015 (750ml)'], ['Y de Yquem 2015', 'Y de Yquem 2015 Bordeaux Blanc']],
+};
+for (const [name, [wine, yes, no]] of Object.entries(CASES)) test(name, () => check(wine, yes, no));
+
+test('a magnum matches magnums only', () => check({ ...OPUS, sizeMl: 1500 }, ['Opus One 2019 1.5L', 'Opus One 2019 Magnum', 'Opus One 2019 :: 1500ml'], ['Opus One 2019', 'Opus One 2019 750ml']));
+test('sizes', () => {
+  for (const [s, ml] of [['1.5L', 1500], ['750 ML', 750], ['75cl', 750], ['3 Liter', 3000], ['half bottle', 375], ['Double Magnum', 3000], ['Magnum 1.5L', 1500], ['Opus One', 0], ['750ml or 1.5L', -1]]) assert.equal(sizeIn(s), ml, s);
+});
+test('nothing to go on: no search, no match', () => {
+  assert.equal(wineTerms({ producer: '', name: 'Merlot' }), null);
+  assert.equal(wineTerms({ producer: 'The Winery' }), null);
+  assert.equal(searchText(wineTerms(MARGAUX)), 'margaux 2015');
+  assert.equal(searchText(wineTerms(DOM_P)), 'dom perignon 2013');
+});
+
+const L = (shop, price, o = {}) => ({ shop, title: 'Opus One 2019', variant: 'Default Title', inStock: true, price, currency: 'USD', url: `https://${shop}/products/x`, ...o });
+const [A, B, C, D] = Object.keys(SHOPS);
+test('the middle of one offer a shop, in stock first', () => {
+  const r = priceFromListings(OPUS, [L(A, 400), L(A, 390), L(B, 420), L(C, 440), L(D, 300, { inStock: false })]);
+  assert.deepEqual([r.price, r.low, r.high, r.soldOut, r.sources.length], [420, 390, 440, false, 3]);
+  assert.equal(r.sources[0].publisher, SHOPS[A]);
+});
+test('sold out everywhere: the last asking prices, and says so', () => {
+  const r = priceFromListings(OPUS, [L(A, 400, { inStock: false }), L(B, 420, { inStock: false })]);
+  assert.deepEqual([r.price, r.soldOut], [410, true]);
+});
+test('an outlier is dropped; two offers that disagree give no price', () => {
+  assert.equal(priceFromListings(OPUS, [L(A, 400), L(B, 420), L(C, 39)]).price, 410);
+  assert.equal(priceFromListings(OPUS, [L(A, 80), L(B, 200)]).price, null);
+  assert.equal(priceFromListings(OPUS, [L(A, 80), L(B, 200, { inStock: false })]).price, null, 'sold out or not');
+});
+test('zero, absurd and foreign prices are ignored', () => {
+  assert.equal(priceFromListings(OPUS, [L(A, 0), L(B, 999999), L(C, 400, { currency: 'CAD' }), L(D, NaN)]).price, null);
+});
+
+test('asking: name and vintage only, bad shops skipped, links stay on the shop', async () => {
+  const sent = [];
+  const node = { title: 'Opus One 2019', handle: 'opus/../x', variants: { nodes: [{ title: 'Default Title', availableForSale: true, price: { amount: '410.0', currencyCode: 'USD' } }] } };
+  const fetch = async (url, o) => {
+    sent.push([url, o]);
+    if (sent.length === 1) throw new TypeError('down');
+    if (sent.length === 2) return new Response('no', { status: 429 });
+    if (sent.length === 3) return new Response('<html>');
+    return Response.json({ data: { products: { nodes: sent.length === 4 ? [node] : [] } } });
+  };
+  const r = await shopPrice({ ...OPUS, notes: 'secret', purchasePrice: 777 }, { fetch });
+  assert.deepEqual([r.price, r.asked, r.answered], [410, 19, 16]);
+  assert.equal(sent.length, 19);
+  assert.equal(JSON.parse(sent[0][1].body).variables.q, 'opus one 2019');
+  assert.doesNotMatch(JSON.stringify(sent), /secret|777/);
+  assert.deepEqual([sent[0][1].credentials, sent[0][1].referrerPolicy], ['omit', 'no-referrer']);
+  assert.equal(r.sources[0].url, `https://${D}/products/opus%2F..%2Fx`);
+});
+test('no shop reachable, a slow shop, a cancelled check', async () => {
+  await assert.rejects(shopPrice(OPUS, { fetch: async () => { throw new TypeError('x'); } }), { code: 'offline' });
+  const hang = (_, o) => new Promise((_r, rej) => { o.signal.addEventListener('abort', () => rej(new Error('aborted'))); });
+  await assert.rejects(shopPrice(OPUS, { fetch: hang, timeoutMs: 20 }), { code: 'offline' });
+  const ctl = new AbortController();
+  const p = shopPrice(OPUS, { fetch: hang, signal: ctl.signal });
+  ctl.abort();
+  await assert.rejects(p, { code: 'aborted' });
+});
+test('the page may reach exactly these shops', () => {
+  const csp = readFileSync(new URL('../index.html', import.meta.url), 'utf8').match(/connect-src ([^;]+)/)[1].split(' ');
+  assert.deepEqual(csp.filter((h) => !/^'self'$|anthropic|github|jsdelivr/.test(h)).sort(), Object.keys(SHOPS).map((h) => `https://${h}`).sort());
+});

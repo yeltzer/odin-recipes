@@ -60,7 +60,6 @@
 .backup-steps ul { padding-left: 1.1rem; margin-top: 0.3rem; }
 #backup-versions { margin-top: 1rem; }
 #backup-status { overflow-wrap: anywhere; }
-.value-ref { display: block; margin-top: 0.25rem; }
 .backup-warning a { color: inherit; font-weight: 600; }
 
 /* ---------- Take a bottle out by photo ---------- */
@@ -68,3 +67,13 @@
 .takeout-link { margin: 0.5rem 0 0; }
 .takeout-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 0.5rem; }
 .takeout-list .btn { width: 100%; display: grid; gap: 0.15rem; justify-items: start; text-align: left; white-space: normal; padding: 0.7rem 0.9rem; height: auto; }
+
+/* ---------- Market prices ---------- */
+.value-field { display: flex; flex-direction: column; gap: 0.3rem; min-width: 0; font-size: 0.875rem; }
+.value-ref { display: block; }
+.value-ref[hidden] { display: none; }
+.value-ref .btn-text { white-space: normal; text-align: left; }
+.price-form .lookup-row { margin-top: 0; }
+.price-box { margin: 1.25rem 0; }
+.price-box h3 { margin: 0 0 0.35rem; }
+.price-box p { margin: 0 0 0.25rem; }

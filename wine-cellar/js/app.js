@@ -10,10 +10,15 @@ import { interpretReading } from './labeltext.js';
 import { matchCellar } from './cellarmatch.js';
 import { createBackup, parseRepo, tokenProblem } from './backup.js';
 import { lookupWindow, lookupToWineFields, estimateLookupCost, formatCost } from './lookup.js';
+import {
+  lookupPrice, estimatePriceCost, currencyCode, priceToWineFields, withoutPriceSource, priceKey, isOwnPrice, priceable,
+  duePrices, PRICE_FIELDS,
+} from './pricelookup.js';
+import { SHOPS, shopPrice, wineTerms } from './shopprices.js';
 import { resizeImage, resizeImageSet, ocrLabel, claudeReadLabel, terminateOcr, BOTTLE_SIZES } from './label.js';
 import { barChart, proportionBars, dataTable, lineChart } from './charts.js';
 import { toCSV, parseCSV, rowsToWines, readTextFile, HISTORY_EXPORT_COLUMNS } from './csv.js';
-import { sanitizeBackup, sanitizeWine, isSafeImageDataUrl, cleanWindowSources, cleanHttpUrl } from './sanitize.js';
+import { sanitizeBackup, sanitizeWine, isSafeImageDataUrl, cleanWindowSources, cleanValueSources, cleanHttpUrl } from './sanitize.js';
 import { SAMPLE_WINES, SAMPLE_CONSUMED } from './sample.js';
 import {
   sanitizeRacks, occupancy, renderStorageMap, renderRackEditor, findWineSlots, autoPlace, removeSlotsOnConsume,
@@ -43,7 +48,7 @@ const db = Object.fromEntries(Object.entries(rawDb).map(([k, f]) => [k, WRITES.i
 // to Anthropic ('' = ask first). keyStorage: 'device' keeps the API key in the
 // database; 'session' keeps it in this tab's sessionStorage only.
 const DEFAULT_SETTINGS = Object.freeze({
-  reader: 'auto', apiKey: '', model: 'claude-opus-5-5', currency: '$', theme: '', icsMode: 'quarterly', lookupAfterScan: '',
+  reader: 'auto', apiKey: '', model: 'claude-opus-5-5', currency: '$', theme: '', icsMode: 'quarterly', lookupAfterScan: '', shopPrices: '',
   claudeConsent: '', keyStorage: 'device',
 });
 const state = {
@@ -142,6 +147,7 @@ async function init() {
   setupSettings();
   setupRefBulk();
   setupBackup();
+  setupPrices();
   setupDrinkDialog();
   setupTakeOut();
   setupPicks();
@@ -1241,6 +1247,277 @@ async function startLookup({ wine, panel, trigger, current, onUse, auto = false 
   });
 }
 
+// ---------- Market prices ----------
+// Free and automatic once allowed: what wine shops ask now (js/shopprices.js). Asked once, as the
+// wine's name and vintage and the person's IP address go to those shops. Claude's web search
+// (js/pricelookup.js) bills the person's Anthropic account, so it runs only from its own button.
+const priceCurrency = () => currencyCode(state.settings.currency);
+const shopsOn = () => state.settings.shopPrices === 'on';
+const SHOP_COUNT = Object.keys(SHOPS).length;
+const priceButtonHTML = (where) => `<div class="lookup-row"><button class="btn btn-sm" type="button" data-price="${where}" aria-describedby="price-note-${where}">Update market price</button>
+  <small class="muted" id="price-note-${where}">Free: checks what ${SHOP_COUNT} US wine shops ask now.</small></div>`;
+const inCurrency = (n, cur) => (cur && cur === priceCurrency() ? money(n) : cur === 'USD' ? `US$${num(Math.round(n))}` : `${cur} ${num(Math.round(n))}`);
+function priceSourcesHTML(sources, cur, { open = false } = {}) {
+  const items = (sources || []).filter((s) => cleanHttpUrl(s?.url)).map((s) => `<li><a href="${esc(cleanHttpUrl(s.url))}" target="_blank" rel="noopener noreferrer">${esc(s.publisher || s.title || s.url)}<span class="sr-only"> (opens in a new tab)</span></a>
+    <span class="win-src-meta">${s.price ? esc(inCurrency(s.price, cur)) : ''}${s.publisher && s.title ? ` · ${esc(s.title)}` : ''}</span></li>`);
+  return items.length ? `<details class="win-sources" ${open ? 'open' : ''}><summary>${esc(plural(items.length, 'listing'))}</summary><ul>${items.join('')}</ul></details>` : '';
+}
+/** "Middle of 3 shops’ prices, $100 to $120": how a price found was arrived at. */
+function priceBasis({ sources = [], currency, soldOut }) {
+  const prices = sources.map((s) => Number(s.price)).filter((p) => p > 0);
+  const [low, high] = [Math.min(...prices), Math.max(...prices)].map((p) => inCurrency(p, currency));
+  const what = prices.length > 1 ? `Middle of ${prices.length} shop prices${low === high ? '' : `, ${low} to ${high}`}` : 'One shop’s price';
+  return `${what}${soldOut ? '. Sold out everywhere we checked, so this is the last asking price' : ''}`;
+}
+/** The market price in the wine sheet: the figure, where it came from and its listings. */
+function priceNowHTML(w) {
+  if (!(Number(w.value) > 0)) {
+    const range = marketRange(refEntry(w.refId), w.sizeMl);
+    const none = w.valueTriedAt ? `No shop listing found on ${fmtDate(w.valueTriedAt)}. ` : '';
+    return `<p>${esc(none)}${range ? `${esc(range[0].toUpperCase() + range.slice(1))}: a broad range for this kind of wine, not a current price.` : none ? '' : 'Not known yet.'}</p>`;
+  }
+  const found = ['web', 'shops'].includes(w.valueSource);
+  const note = found
+    ? w.valueCheckedAt
+      ? `${priceBasis({ sources: w.valueSources, currency: w.valueCurrency, soldOut: w.valueSoldOut })}. Checked ${fmtDate(w.valueCheckedAt)}. Before tax and shipping.`
+      : 'Found before this wine’s details were changed: update it for a current price.'
+    : { claude: 'Claude’s estimate from the label, not a checked price.', reference: 'A rough figure for this kind of wine, not a checked price.' }[w.valueSource]
+      || 'No source recorded, so automatic updates leave it alone.';
+  return `<p><strong>${esc(money(w.value))}</strong> a bottle <span class="muted small">(an estimate, not an appraisal)</span></p>
+    <p class="muted small">${esc(note)}</p>${found ? priceSourcesHTML(w.valueSources, w.valueCurrency) : ''}`;
+}
+
+/** The one-time question before anything is sent to the shops. Resolves true once allowed. */
+function askShops(panel, { focus = false } = {}) {
+  return new Promise((resolve) => {
+    panel.hidden = false;
+    panel.innerHTML = `<div data-shop-ask><p><strong>Check shop prices?</strong> Cellarbook can ask ${SHOP_COUNT} US wine shops what they charge for your wines now, free, and check again about weekly while it’s open.</p>
+      <p class="small muted">The shops get each wine’s name and vintage, and like any website your IP address. They don’t get your notes, photos or what you paid. You can turn this off in Settings.</p>
+      <div class="lookup-actions"><button class="btn btn-primary btn-sm" type="button" data-shops-yes>Check shop prices</button>
+      <button class="btn btn-sm" type="button" data-shops-no>No thanks</button></div></div>`;
+    if (focus) panel.querySelector('[data-shops-yes]').focus();
+    const answer = (value) => async () => {
+      const saved = await setShopPrices(value);
+      panel.hidden = true;
+      panel.innerHTML = '';
+      resolve(saved && value === 'on');
+    };
+    panel.querySelector('[data-shops-yes]').addEventListener('click', answer('on'), { once: true });
+    panel.querySelector('[data-shops-no]').addEventListener('click', answer('off'), { once: true });
+  });
+}
+async function setShopPrices(value) {
+  try { await db.setSetting('shopPrices', value); } catch (err) { dbError(err, 'save that setting'); return false; }
+  state.settings.shopPrices = value;
+  if (value !== 'on') priceRun?.ctrl.abort();
+  else setTimeout(() => autoPrices({ force: true }), 3000); // after the wine that prompted it
+  if (currentView() === 'settings') renderPriceSettings();
+  return true;
+}
+const shopLookup = async (w, signal) => ({ ...(await shopPrice(w, { signal })), checkedAt: isoDay(), other: [], source: 'shops' });
+const webLookup = async (w, signal) => ({
+  ...(await lookupPrice(w, { apiKey: state.settings.apiKey, model: state.settings.model || undefined, currency: priceCurrency(), signal })), source: 'web',
+});
+
+/**
+ * Look up a price into `panel`. The person's own price is only replaced from the panel's button;
+ * any other is handed to onUse(result, wine) at once when it comes from the shops.
+ */
+async function startPriceLookup({ wine, panel, trigger, onUse, claude = false }) {
+  cancelLookup();
+  panel.hidden = false;
+  const close = () => { panel.hidden = true; panel.innerHTML = ''; trigger.focus(); };
+  const w = wine();
+  if (!w.producer && !w.name) {
+    panel.innerHTML = '<p role="alert">Add the producer or wine name first, so there’s something to look up.</p>';
+    return;
+  }
+  if (!claude && !shopsOn() && !(await askShops(panel, { focus: true }))) { trigger.focus(); return; }
+  const ctrl = new AbortController();
+  activeLookup = { ctrl, panel };
+  trigger.disabled = true;
+  panel.hidden = false;
+  panel.innerHTML = `<div class="lookup-progress" role="status"><progress aria-label="Looking up the market price"></progress>
+    <span>${claude ? 'Searching the web for current prices…' : 'Checking wine shops…'}</span><button class="btn btn-sm" type="button" data-price-cancel>Cancel</button></div>`;
+  panel.querySelector('[data-price-cancel]').addEventListener('click', () => ctrl.abort());
+  panel.querySelector('[data-price-cancel]').focus();
+  let r;
+  let error;
+  try { r = await (claude ? webLookup : shopLookup)(w, ctrl.signal); } catch (err) { error = err; }
+  if (activeLookup?.ctrl === ctrl) activeLookup = null;
+  trigger.disabled = false;
+  if (!panel.isConnected || panel.hidden) return;
+  const usable = r?.price != null && r.currency === priceCurrency();
+  if (usable && !claude && !isOwnPrice(w)) { panel.hidden = true; panel.innerHTML = ''; onUse(r, w); return; }
+  if (error) {
+    const cancelled = error.code === 'aborted';
+    panel.innerHTML = `<p ${cancelled ? '' : 'role="alert"'}>${esc(cancelled ? 'Lookup cancelled. The price is unchanged.' : `Couldn’t look up the price: ${String(error.message || error).replace(/\.$/, '')}.`)}</p>
+      <div class="lookup-actions"><button class="btn btn-sm" type="button" data-price-keep>Close</button></div>`;
+    panel.querySelector('[data-price-keep]').addEventListener('click', close);
+    if (cancelled) trigger.focus();
+    return;
+  }
+  const old = Number(w.value) > 0 ? Number(w.value) : 0;
+  const cost = claude ? `<p class="lookup-cost">This lookup cost about ${esc(formatCost(r.cost))}.</p>` : '';
+  const others = [...new Set(r.other.map((o) => `${o.vintage || 'no vintage given'}${o.sizeMl && o.sizeMl !== (Number(w.sizeMl) || 750) ? `, ${o.sizeMl} ml` : ''}: ${inCurrency(o.price, o.currency)}`))].slice(0, 4);
+  const offerClaude = !claude && r.price == null && state.settings.apiKey;
+  panel.innerHTML = r.price == null
+    ? `<p class="lookup-window" tabindex="-1">No current price found</p>
+      <p class="small">${claude
+    ? others.length ? `Shops had only other vintages or bottle sizes (${esc(others.join('; '))}).` : 'Nothing was found for this vintage and bottle size.'
+    : `None of the ${r.answered || SHOP_COUNT} shops that answered lists this wine in this vintage and bottle size.`} ${old ? 'Your price is unchanged.' : ''}</p>
+      ${cost}${offerClaude ? `<p class="small">Claude can search the wider web instead. It costs about ${esc(formatCost(estimatePriceCost(1, state.settings.model)))}, billed to your Anthropic account, and sends the wine’s name, vintage and region to Anthropic.</p>` : ''}
+      <div class="lookup-actions">${offerClaude ? '<button class="btn btn-sm" type="button" data-price-claude>Search with Claude</button>' : ''}<button class="btn btn-sm" type="button" data-price-keep>Close</button></div>`
+    : `<p class="lookup-window" tabindex="-1">${old && usable ? `${esc(money(old))} → ` : ''}${esc(inCurrency(r.price, r.currency))} a bottle</p>
+      <p class="small">${esc(priceBasis(r))}. Asking prices, before tax and shipping.</p>
+      ${usable ? '' : `<p class="small">This is in ${esc(r.currency)}, not your currency (${esc(state.settings.currency || 'none set')}), so it can’t be saved as the price.</p>`}
+      ${priceSourcesHTML(r.sources, r.currency, { open: true })}${cost}
+      <div class="lookup-actions">${usable ? `<button class="btn btn-primary btn-sm" type="button" data-price-use>${isOwnPrice(w) ? 'Replace your price with this' : 'Use this price'}</button>` : ''}
+      <button class="btn btn-sm" type="button" data-price-keep>${usable ? 'Keep current' : 'Close'}</button></div>`;
+  panel.querySelector('.lookup-window').focus();
+  panel.querySelector('[data-price-keep]').addEventListener('click', close);
+  panel.querySelector('[data-price-claude]')?.addEventListener('click', () => startPriceLookup({ wine, panel, trigger, onUse, claude: true }));
+  panel.querySelector('[data-price-use]')?.addEventListener('click', (e) => { e.currentTarget.disabled = true; onUse(r, w); });
+}
+/** The price fields of a lookup's result, its links checked. */
+const foundFields = (r) => { const f = priceToWineFields(r, r.source); return { ...f, valueSources: cleanValueSources(f.valueSources) }; };
+const withPrice = (w, r) => ({ ...withoutPriceSource(w), ...foundFields(r) });
+
+let priceRun = null; // { ctrl, auto, done } while many prices are being checked
+const pause = (ms, signal) => new Promise((r) => { const t = setTimeout(r, ms); signal.addEventListener('abort', () => { clearTimeout(t); r(); }, { once: true }); });
+/**
+ * Check many wines with the shops, one wine at a time, saving each as it arrives. A price typed
+ * meanwhile, a changed wine or (unless `own`) the person's own price is left alone. One run at a
+ * time, across tabs. Resolves { updated, missing, error, stopped }, or null if another is going.
+ */
+async function runPrices(pick, { own = false, auto = false, onStep = () => {} } = {}) {
+  if (priceRun?.auto && !auto) { priceRun.ctrl.abort(); await priceRun.done; }
+  if (priceRun) return null;
+  const ctrl = new AbortController();
+  let finished;
+  priceRun = { ctrl, auto, done: new Promise((r) => { finished = r; }) };
+  const out = { updated: 0, missing: 0, error: null, stopped: false };
+  const work = async () => {
+    const list = await pick();
+    for (const [i, { id }] of list.entries()) {
+      if (i) await pause(auto ? 2500 : 400, ctrl.signal); // easy on the shops
+      if (ctrl.signal.aborted || (auto && document.hidden) || priceCurrency() !== 'USD') { out.stopped = true; return out; }
+      onStep(i, list.length);
+      const w = await freshWine(id);
+      if (!w || !priceable(w) || (isOwnPrice(w) && !own)) continue;
+      let r;
+      try { r = await shopLookup(w, ctrl.signal); } catch (err) {
+        if (err?.code === 'aborted') out.stopped = true; else out.error = err;
+        return out;
+      }
+      const cur = await freshWine(id);
+      if (!cur || priceKey(cur) !== priceKey(w) || String(cur.value ?? '') !== String(w.value ?? '') || isOwnPrice(cur) !== isOwnPrice(w)) continue;
+      // updatedAt stays: the person didn't edit the wine.
+      const found = r.price != null && r.currency === priceCurrency();
+      const next = found ? withPrice(cur, r) : { ...cur, valueTriedAt: isoDay() };
+      try { await db.put('wines', next); } catch (err) { out.error = err; return out; }
+      setWine(next);
+      if (found) out.updated++; else out.missing++;
+    }
+    return out;
+  };
+  try {
+    if (!globalThis.navigator?.locks) return await work();
+    return await navigator.locks.request('cellarbook-prices', { ifAvailable: true }, (lock) => (lock ? work() : null));
+  } catch (err) {
+    out.error = err;
+    return out;
+  } finally {
+    priceRun = null;
+    finished();
+    if (out.updated && ['dashboard', 'cellar'].includes(currentView()) && !document.querySelector('dialog[open]')) rerender();
+  }
+}
+
+let autoPricesAt = 0;
+/** Keep prices current while the app is open: each wine about weekly, longest unchecked first. */
+async function autoPrices({ force = false } = {}) {
+  if (!shopsOn() || priceRun || priceCurrency() !== 'USD' || document.hidden || navigator.onLine === false) return;
+  if (!force && Date.now() - autoPricesAt < 600_000) return;
+  autoPricesAt = Date.now();
+  const out = await runPrices(async () => duePrices(await rawDb.all('wines')), { auto: true });
+  if (out?.stopped) autoPricesAt = 0; // carry on when the app is back in view
+  if (currentView() === 'settings') renderPriceSettings();
+}
+
+const pricePool = (own) => state.wines.filter((w) => priceable(w) && (own || !isOwnPrice(w)));
+function renderPriceSettings() {
+  $('#s-shop-prices').checked = shopsOn();
+  const pool = pricePool(false);
+  const priced = pool.filter((w) => w.valueSource === 'shops').length;
+  $('#price-status').textContent = priceCurrency() !== 'USD' ? `The shops are in the US and price in dollars, so their prices are shown but not saved while your currency is ${state.settings.currency || 'not set'}.`
+    : shopsOn() && pool.length ? `${num(priced)} of ${plural(pool.length, 'wine')} in stock ${priced === 1 ? 'has' : 'have'} a shop price. Many wines, older vintages above all, aren’t listed by any of these shops.` : '';
+}
+function setupPrices() {
+  $('#shop-list').textContent = Object.values(SHOPS).join(', ');
+  $('#s-shop-prices').addEventListener('change', async (e) => {
+    if (await setShopPrices(e.target.checked ? 'on' : 'off')) toast('Saved');
+    else e.target.checked = shopsOn();
+  });
+  const btn = $('#price-all');
+  const panel = $('#price-all-panel');
+  const close = () => { panel.hidden = true; panel.innerHTML = ''; btn.disabled = false; btn.focus(); };
+  const message = (html) => {
+    panel.innerHTML = `${html}<div class="lookup-actions"><button class="btn btn-sm" type="button" data-close>Close</button></div>`;
+    panel.querySelector('[data-close]').addEventListener('click', close);
+  };
+  btn.addEventListener('click', async () => {
+    btn.disabled = true;
+    panel.hidden = false;
+    if (priceCurrency() !== 'USD') { message(`<p role="alert">${esc($('#price-status').textContent)}</p>`); return; }
+    if (!shopsOn() && !(await askShops(panel, { focus: true }))) { close(); return; }
+    panel.hidden = false;
+    const all = pricePool(true).length;
+    const own = all - pricePool(false).length;
+    if (!all) { message('<p>There are no wines in stock to check.</p>'); return; }
+    panel.innerHTML = `<p id="price-all-plan" tabindex="-1"></p>
+      ${own ? `<label class="check"><input type="checkbox" id="price-all-own" /> Also replace ${esc(plural(own, 'price'))} with no recorded source (entered by you, imported or from an earlier version)</label>` : ''}
+      <div class="lookup-actions"><button class="btn btn-primary btn-sm" type="button" data-go></button><button class="btn btn-sm" type="button" data-close>Cancel</button></div>`;
+    const ownToo = () => !!panel.querySelector('#price-all-own')?.checked;
+    const plan = () => {
+      const n = pricePool(ownToo()).length;
+      panel.querySelector('#price-all-plan').textContent = n
+        ? `Check ${plural(n, 'wine')} in stock with the shops. It’s free, and each price is saved as it’s found. A wine no shop lists keeps the price it has.`
+        : 'Every wine in stock already has a price with no recorded source. Tick the box to replace them.';
+      const start = panel.querySelector('[data-go]');
+      start.textContent = `Check ${plural(n, 'wine')}`;
+      start.disabled = !n;
+    };
+    plan();
+    panel.querySelector('#price-all-own')?.addEventListener('change', plan);
+    panel.querySelector('[data-close]').addEventListener('click', close);
+    panel.querySelector('#price-all-plan').focus();
+    panel.querySelector('[data-go]').addEventListener('click', async () => {
+      const replaceOwn = ownToo();
+      const list = pricePool(replaceOwn);
+      panel.innerHTML = `<div class="lookup-progress"><progress max="${list.length}" value="0" aria-label="Updating market prices"></progress><span role="status"></span>
+        <button class="btn btn-sm" type="button" data-stop>Stop</button></div>`;
+      panel.querySelector('[data-stop]').addEventListener('click', () => priceRun?.ctrl.abort());
+      panel.querySelector('[data-stop]').focus();
+      const out = await runPrices(async () => list, {
+        own: replaceOwn,
+        onStep: (i, n) => {
+          panel.querySelector('progress').value = i;
+          panel.querySelector('[role=status]').textContent = `${i + 1} of ${n}`;
+        },
+      });
+      if (!out) { message('<p role="alert">Prices are already being updated in another tab. Try again shortly.</p>'); return; }
+      message(`${out.error ? `<p role="alert">Stopped: ${esc(String(out.error.message || out.error).replace(/\.$/, ''))}.</p>` : ''}
+        <p role="status">${out.stopped ? 'Stopped. ' : ''}Updated ${esc(plural(out.updated, 'price'))}${out.missing ? `; no shop listing for ${esc(plural(out.missing, 'wine'))}, left as they were` : ''}.</p>`);
+      panel.querySelector('[data-close]').focus();
+      renderPriceSettings();
+    });
+  });
+  setTimeout(() => autoPrices(), 5000); // not while the app is starting
+  setInterval(() => autoPrices(), 600_000);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) autoPrices(); });
+}
+
 // ---------- Reference table (js/winedb.js) ----------
 // Loaded on first use only (a scan, typing a wine, a match action), never at
 // start-up: the cellar list uses the window cached on each wine at match time.
@@ -1315,7 +1592,7 @@ function openWine(id, focusAct = null, { slot = null } = {}) {
     ['Type', w.type], ['Grape', w.varietal], ['Appellation', w.appellation], ['Region', w.region], ['Country', w.country],
     ['Size', w.sizeMl ? `${w.sizeMl} ml` : ''], ['Location', [w.location, w.bin].filter(Boolean).join(', ')],
     ['Purchased', [w.purchaseDate && fmtDate(w.purchaseDate), w.purchasePrice && money(w.purchasePrice)].filter(Boolean).join(', ')],
-    ['Market price', w.value ? `${money(w.value)} a bottle (estimate, not an appraisal)` : marketRange(refEntry(w.refId), w.sizeMl)], ['Score', w.score ? String(w.score) : ''],
+    ['Score', w.score ? String(w.score) : ''],
   ].filter(([, v]) => v);
   const where = findWineSlots(w, state.racks);
   const loose = unplacedCount(w);
@@ -1339,6 +1616,10 @@ function openWine(id, focusAct = null, { slot = null } = {}) {
     <div class="lookup-panel ref-panel" id="ref-panel-detail" aria-live="polite" hidden></div>
     <div class="lookup-panel" id="lookup-panel-detail" aria-live="polite" hidden></div>
     <dl class="facts">${facts.map(([k, v]) => `<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join('')}</dl>
+    <section class="price-box" aria-labelledby="price-title"><h3 id="price-title">Market price</h3>
+      <div data-price-now>${priceNowHTML(w)}</div>
+      ${priceButtonHTML('detail')}
+      <div class="lookup-panel" id="price-panel-detail" aria-live="polite" hidden></div></section>
     ${where.length ? `<p class="small find-where" id="wine-where"><strong>In:</strong> ${esc(slotSummary(where, 6))}${loose ? `. ${esc(plural(loose, 'bottle'))} not placed` : ''}</p>` : ''}
     ${w.notes ? `<p class="notes">${esc(w.notes)}</p>` : ''}
     ${hist.length ? `<h3>Opened</h3><ul class="mini-history">${hist.map((c) => `<li><span>${esc(fmtDate(c.date))}</span> ${c.rating ? starsRo(c.rating) : ''} <span class="muted">${esc(reasonLabel(c.reason))}${qtySuffix(c.qty)}</span>${c.notes ? `<p>${esc(c.notes)}</p>` : ''}</li>`).join('')}</ul>` : ''}
@@ -1376,6 +1657,26 @@ function openWine(id, focusAct = null, { slot = null } = {}) {
   });
   body.querySelector('[data-act="add"]').onclick = async () => { if (await changeQty(id, 1)) openWine(id, 'add'); };
   body.querySelector('[data-act="edit"]').onclick = () => { dlg.close(); editWine(id); };
+  body.querySelector('[data-price="detail"]').onclick = (e) => startPriceLookup({
+    wine: () => state.wines.find((x) => x.id === id) || w,
+    panel: body.querySelector('#price-panel-detail'),
+    trigger: e.currentTarget,
+    onUse: async (r) => {
+      const cur = (await freshWine(id)) || w;
+      const next = { ...withPrice(cur, r), updatedAt: new Date().toISOString() };
+      try {
+        await db.put('wines', next);
+      } catch (err) {
+        dbError(err, 'save the price');
+        return;
+      }
+      setWine(next);
+      rerender();
+      openWine(id, 'price');
+      const old = Number(cur.value) || 0;
+      toast(`Market price ${old === next.value ? `checked: still ${money(old)}` : `updated: ${old ? `${money(old)} → ` : ''}${money(next.value)}`}`);
+    },
+  });
   body.querySelector('[data-lookup="detail"]').onclick = () => startLookup({
     wine: () => state.wines.find((x) => x.id === id) || w,
     panel: body.querySelector('#lookup-panel-detail'),
@@ -1406,6 +1707,7 @@ function openWine(id, focusAct = null, { slot = null } = {}) {
       const cur = state.wines.find((x) => x.id === id);
       if (!cur) return;
       const n = today();
+      body.querySelector('[data-price-now]').innerHTML = priceNowHTML(cur);
       body.querySelector('.winbar')?.replaceWith(htmlEl(windowBar(cur, effectiveWindow(cur, n), n)));
       body.querySelector('.win-prov')?.replaceWith(htmlEl(provenanceHTML(cur, n)));
     });
@@ -1426,7 +1728,7 @@ function openWine(id, focusAct = null, { slot = null } = {}) {
     toast(`Deleted ${wineTitle(w)}`);
   };
   if (!dlg.open) { rememberOpener(); dlg.showModal(); }
-  const actSel = { lookup: '[data-lookup="detail"]', match: '[data-ref-match]', unmatch: '[data-ref-unmatch]' }[focusAct] || `[data-act="${focusAct}"]`;
+  const actSel = { lookup: '[data-lookup="detail"]', price: '[data-price="detail"]', match: '[data-ref-match]', unmatch: '[data-ref-unmatch]' }[focusAct] || `[data-act="${focusAct}"]`;
   if (focusAct) body.querySelector(actSel)?.focus();
 }
 
@@ -1671,8 +1973,9 @@ function readLabel(...args) {
 
 // What a wine of each reference-table tier typically sells for in the US, a 750 ml bottle:
 // [from, to, one rough figure for the middle]. Broad on purpose: the table has no prices.
-const TIER_PRICES = { everyday: [0, 20, 15], premium: [20, 60, 35], fine: [60, 200, 110], icon: [200, 0, 300] };
-/** { text: "US$60–$200", mid } for a reference entry and bottle size, or null. */
+// The top tier has no middle: its wines run from $200 to many thousands.
+const TIER_PRICES = { everyday: [0, 20, 15], premium: [20, 60, 35], fine: [60, 200, 110], icon: [200, 0, 0] };
+/** { text: "US$60–$200", mid (0 if there is none) } for a reference entry and bottle size, or null. */
 function typicalPrice(entry, sizeMl = 750) {
   const t = TIER_PRICES[entry?.tier];
   if (!t) return null;
@@ -1825,7 +2128,7 @@ async function readOneLabel(seq, dataUrl, ocrUrl = dataUrl, forceMode = '') {
     return read.fields;
   };
   const ocrMessage = (f) => {
-    if (scanRef?.entry) return `Matched the label to ${entryLabel(scanRef.entry)} in the reference table.${typicalPrice(scanRef.entry) ? ` Market price: ${marketRange(scanRef.entry)}.` : ''} Check the details and save.`;
+    if (scanRef?.entry) return `Matched the label to ${entryLabel(scanRef.entry)} in the reference table.${typicalPrice(scanRef.entry) ? ` Market price: ${marketRange(scanRef.entry, f.sizeMl)}.` : ''} Check the details and save.`;
     if (scanRef?.candidates) return 'Read part of the label. Is it one of the wines listed below the name? If not, find it by name above, or type the details.';
     ocrWeak = true;
     const claude = state.settings.apiKey ? '' : ' Claude can read most labels: add an Anthropic API key in Settings.';
@@ -1852,6 +2155,7 @@ async function readOneLabel(seq, dataUrl, ocrUrl = dataUrl, forceMode = '') {
         claudeRead = !notALabel(fields);
         if (notALabel(fields)) message = 'That doesn’t look like a wine label. Try another photo, or type the details.';
         else message = fields.confidence === 'low' ? 'Low confidence. Please check the details.' : 'Label read. Check the details and save.';
+        if (claudeRead && fields.valueUsd > 0) message += ` Market price: about US$${Math.round(fields.valueUsd).toLocaleString()} (Claude’s estimate).`;
       } catch (err) {
         if (!OCR_FALLBACK.has(err?.code)) throw err;
         // Auth/billing: the whole message (it says to check Settings). Otherwise just its first sentence.
@@ -2065,9 +2369,13 @@ function wineForm(w, message, onSavedCb, onCancel = null) {
       <label>Bin / slot <input name="bin" value="${v('bin')}" placeholder="Row 3, slot 4" /></label>
       <label>Purchase date <input name="purchaseDate" type="date" value="${v('purchaseDate', w.id ? '' : isoDay())}" /></label>
       <label>Price paid (per bottle) <input name="purchasePrice" type="number" min="0" step="0.01" value="${v('purchasePrice')}" /></label>
-      <label>Market price (per bottle) <input name="value" type="number" min="0" step="0.01" value="${v('value')}" aria-describedby="${valueNoteId}" />
+      <div class="value-field span-2">
+        <label>Market price (per bottle) <input name="value" type="number" min="0" step="0.01" value="${v('value')}" aria-describedby="${valueNoteId} ${valueNoteId}-ref" /></label>
         <small class="muted value-note" id="${valueNoteId}">An estimate, not an appraisal.</small>
-        <small class="value-ref" hidden></small></label>
+        <small class="value-ref" hidden><span id="${valueNoteId}-ref"></span> <button type="button" class="btn-text" hidden></button></small>
+        <small class="shop-note" role="status"></small>
+      </div>
+      <div class="span-4 price-form">${priceButtonHTML('form')}<div class="lookup-panel" aria-live="polite" hidden></div></div>
       <label>Score (critic or yours) <input name="score" type="number" min="0" max="100" value="${v('score')}" placeholder="e.g. 94" /></label>
       <fieldset class="span-4 window-field">
         <legend>Drinking window</legend>
@@ -2150,6 +2458,7 @@ function wineForm(w, message, onSavedCb, onCancel = null) {
       : `Leave blank to use ${fbText}: <strong>${esc(`${fallback.from}–${fallback.to}`)}</strong> (${esc(usesRef ? fallback.basis : est.basis)}).`;
     estEl.querySelector('[data-use-est]')?.addEventListener('click', () => { form.drinkFrom.value = ''; form.drinkBy.value = ''; updateEst(); });
     showTypicalPrice();
+    wantShopPrice();
     // Where the window in the form comes from (it becomes yours once you change it).
     const shown = withFormRef(formWindowWine(data));
     const p = windowProvenance(shown, now);
@@ -2157,31 +2466,127 @@ function wineForm(w, message, onSavedCb, onCancel = null) {
   };
   form.addEventListener('input', debounce(updateEst, 150));
 
-  /** No value yet, and the wine is in the reference table: say what it typically costs. */
+  // The wine is in the reference table and nobody has given a price: say what it typically costs.
+  const valueRef = form.querySelector('.value-ref');
+  const valueField = form.elements.namedItem('value');
+  let usedPrice = ''; // the rough figure "Use about $N" put in the field
+  let claudePriced = false; // Claude's estimate for this very wine is on show: the broad range adds nothing
+  const priceUsed = () => usedPrice !== '' && valueField.value === usedPrice && !touched.has('value');
+  const formPrice = () => (ref ? typicalPrice(ref.entry || refEntry(ref.fields.refId), form.sizeMl.value) : null);
   const showTypicalPrice = () => {
-    const el = form.querySelector('.value-ref');
-    const field = form.elements.namedItem('value');
-    const p = ref && field.value === '' ? typicalPrice(ref.entry || refEntry(ref.fields.refId), form.sizeMl.value) : null;
-    el.hidden = !p;
-    el.replaceChildren();
+    const p = !claudePriced && (valueField.value === '' || priceUsed()) ? formPrice() : null;
+    const button = valueRef.querySelector('button');
+    valueRef.hidden = !p;
+    valueRef.querySelector('span').textContent = p ? `Typically ${p.text} a bottle in the US, a broad range.` : '';
+    button.hidden = true;
     if (!p) return;
-    el.append(`Typically ${p.text} a bottle in the US. `);
-    if (!currencyIsUsd()) return;
-    const b = document.createElement('button');
-    b.type = 'button';
-    b.className = 'btn-text';
-    b.textContent = `Use about $${p.mid.toLocaleString()}`;
-    b.addEventListener('click', (e) => {
-      e.preventDefault(); // inside the field's label
-      field.value = String(p.mid);
-      refFilled.value = field.value; // goes again if the match does
-      scanned.add('value');
-      showTypicalPrice();
-      field.focus();
-    });
-    el.append(b);
+    if (priceUsed()) { // another bottle size since: keep the figure in step
+      if (p.mid) { usedPrice = String(p.mid); valueField.value = usedPrice; refFilled.value = usedPrice; }
+      return;
+    }
+    // A figure in dollars is only offered to someone counting in dollars.
+    button.hidden = !p.mid || !currencyIsUsd();
+    button.textContent = button.hidden ? '' : `Use about $${p.mid.toLocaleString()}`;
   };
-  const lookupPanel = form.querySelector('.lookup-panel');
+  valueRef.querySelector('button').addEventListener('click', () => {
+    const p = formPrice();
+    if (!p?.mid) return;
+    usedPrice = String(p.mid);
+    valueField.value = usedPrice;
+    touched.delete('value'); // typed, then emptied: the figure is the table's now
+    refFilled.value = usedPrice; // goes again if the match does
+    scanned.add('value');
+    showTypicalPrice();
+    valueField.focus();
+  });
+  // Where the price in the field came from, and the wine it is for; null once it isn't known.
+  let priceInfo = null;
+  const firstValue = Number(w.value) || 0;
+  const pricePanel = form.querySelector('.price-form .lookup-panel');
+  form.querySelector('[data-price="form"]').addEventListener('click', (e) => startPriceLookup({
+    // The form's own price, not a leftover source of the one it replaces.
+    wine: () => { const d = { ...withoutPriceSource(w), ...readForm(form) }; return { ...d, valueSource: priceSource(d).valueSource }; },
+    panel: pricePanel,
+    trigger: e.currentTarget,
+    onUse: (r, looked) => {
+      if (!form.isConnected) return;
+      fillPrice(r, looked);
+      touched.add('value'); // chosen, so an unsaved change
+      valueField.focus();
+    },
+  }));
+  const shopNote = form.querySelector('.shop-note');
+  const fillPrice = (r, looked) => {
+    const f = foundFields(r);
+    priceInfo = { ...f, key: priceKey(looked) };
+    usedPrice = '';
+    delete refFilled.value;
+    valueField.value = String(f.value);
+    touched.delete('value');
+    scanned.add('value');
+    form.querySelector('.value-note').textContent = 'An estimate, not an appraisal.';
+    shopNote.innerHTML = `${esc(priceBasis(r))}. Checked today, before tax and shipping. ${priceSourcesHTML(r.sources, r.currency)}`;
+    showTypicalPrice();
+  };
+  /** The figure in the field is the person's own, not one this form or an earlier check put there. */
+  const ownFigure = () => {
+    const value = Number(valueField.value) || 0;
+    if (!value || priceUsed() || (priceInfo && value === Number(priceInfo.value))) return false;
+    return touched.has('value') || (!!w.id && isOwnPrice(w));
+  };
+  // Once a scan or a match says which wine this is, ask the shops for its price; again if the
+  // wine, vintage or size changes. Never overwrites a typed price, never moves the focus.
+  let shopKey = '';
+  let shopCtrl = null;
+  const checkShopPrice = async () => {
+    if (!form.isConnected || formSaved || state.settings.shopPrices === 'off') return;
+    if (!ref && !scanned.has('producer') && !scanned.has('name')) return;
+    const data = { ...withoutPriceSource(w), ...readForm(form) };
+    const key = `${priceKey(data)}|${data.type}|${data.appellation}`;
+    if (key === shopKey || (w.id && priceKey(data) === priceKey(w))) return;
+    if (!wineTerms(data) || !(Number(data.vintage) > 1800 || ['Sparkling', 'Fortified'].includes(data.type))) return;
+    if (!shopsOn()) {
+      if (pricePanel.hidden && await askShops(pricePanel)) checkShopPrice();
+      return;
+    }
+    shopKey = key;
+    shopCtrl?.abort();
+    const ctrl = new AbortController();
+    shopCtrl = ctrl;
+    // A shop price for the wine as it was a moment ago isn't this one's.
+    if (priceInfo?.valueSource === 'shops' && priceInfo.key !== priceKey(data) && !ownFigure()) { valueField.value = ''; priceInfo = null; }
+    shopNote.textContent = 'Checking shop prices…';
+    let r = null;
+    let failed = false;
+    try { r = await shopLookup(data, ctrl.signal); } catch { failed = true; }
+    if (ctrl.signal.aborted || !form.isConnected || formSaved) return;
+    if (r?.price == null) {
+      shopNote.textContent = failed ? 'Couldn’t reach the wine shops for a current price.' : 'No current shop listing for this vintage and size.';
+      showTypicalPrice();
+      return;
+    }
+    if (r.currency !== priceCurrency()) {
+      shopNote.innerHTML = `${esc(`US shops ask about ${inCurrency(r.price, r.currency)}. ${priceBasis(r)}`)}. Not converted to your currency. ${priceSourcesHTML(r.sources, r.currency)}`;
+    } else if (ownFigure()) {
+      shopNote.innerHTML = `${esc(`Shops ask about ${money(r.price)}. ${priceBasis(r)}`)}. <button type="button" class="btn-text" data-use-shop>Use ${esc(money(r.price))}</button> ${priceSourcesHTML(r.sources, r.currency)}`;
+      shopNote.querySelector('[data-use-shop]').addEventListener('click', () => { fillPrice(r, data); touched.add('value'); valueField.focus(); });
+    } else fillPrice(r, data);
+  };
+  const wantShopPrice = debounce(checkShopPrice, 700);
+  /** The price fields to save with `data`: none if the figure is the person's own. */
+  const priceSource = (data, stored = null) => {
+    const value = Number(data.value) || 0;
+    if (!value) return {};
+    let info = null;
+    if (priceUsed()) info = { valueSource: 'reference' };
+    else if (priceInfo && value === Number(priceInfo.value)) info = priceInfo;
+    else if (w.id && value === (Number((stored || w).value) || 0)) info = { ...(stored || w), key: priceKey(stored || w) };
+    if (!info?.valueSource) return {};
+    // Another vintage, size or wine since: the price is no longer known to be this one's.
+    const keys = !['web', 'shops'].includes(info.valueSource) || info.key === priceKey(data) ? PRICE_FIELDS : ['valueSource'];
+    return Object.fromEntries(keys.filter((k) => info[k] != null).map((k) => [k, info[k]]));
+  };
+  const lookupPanel = form.querySelector('.window-field .lookup-panel');
   let lookupFields = null; // a window this form filled in from a lookup
   const lookupBtn = form.querySelector('[data-lookup="form"]');
   /** Look up the published window for what's in the form; "Use this window" fills the years. */
@@ -2225,7 +2630,7 @@ function wineForm(w, message, onSavedCb, onCancel = null) {
   form.addEventListener('input', (e) => { if (e.target.name) touched.add(e.target.name); });
   form.addEventListener('change', (e) => { if (e.target.name) touched.add(e.target.name); });
   let formSaved = false;
-  form.isDirty = () => !formSaved && touched.size > 0;
+  form.isDirty = () => !formSaved && (touched.size > 0 || priceUsed());
 
   // ----- Reference-table match while typing and after a scan -----
   const refChip = form.querySelector('.ref-chip');
@@ -2464,6 +2869,13 @@ function wineForm(w, message, onSavedCb, onCancel = null) {
     scanned.clear();
     lookupFields = null;
     newPhoto = null;
+    claudePriced = false;
+    priceInfo = null;
+    if (activeLookup?.panel === pricePanel) cancelLookup();
+    if (!pricePanel.querySelector('[data-shop-ask]')) { pricePanel.hidden = true; pricePanel.innerHTML = ''; }
+    shopCtrl?.abort();
+    shopKey = '';
+    shopNote.textContent = '';
     form.querySelector('.value-note').textContent = 'An estimate, not an appraisal.';
     w = { ...w, drinkFrom: '', drinkBy: '', windowNote: '', windowSource: '', confidence: '' };
     for (const k of ['windowSources', 'windowCheckedAt', 'windowImportedFrom']) delete w[k];
@@ -2517,8 +2929,10 @@ function wineForm(w, message, onSavedCb, onCancel = null) {
     const note = form.querySelector('.value-note');
     if (!(Number(usd) > 0)) return;
     const n = `US$${Math.round(usd).toLocaleString()}`;
-    const field = form.elements.namedItem('value');
-    note.textContent = field.value && Number(field.value) === Number(usd) && currencyIsUsd()
+    claudePriced = true;
+    if (currencyIsUsd() && !touched.has('value') && Number(valueField.value) === Number(usd)) priceInfo = { value: Number(usd), valueSource: 'claude' };
+    showTypicalPrice();
+    note.textContent = currencyIsUsd()
       ? `Claude’s estimate of a typical US price (${n}). An estimate, not an appraisal.`
       : `Claude’s estimate: about ${n}, a typical US price, not converted to your currency. An estimate, not an appraisal.`;
   };
@@ -2598,6 +3012,12 @@ function wineForm(w, message, onSavedCb, onCancel = null) {
     if (saved.windowSource !== 'web') { delete saved.windowSources; delete saved.windowCheckedAt; }
     if (saved.windowSource !== 'import') delete saved.windowImportedFrom;
     delete saved.confidence;
+    // A price this form didn't change is the stored one: an update may have saved a newer one meanwhile.
+    if (w.id && (Number(data.value) || 0) === firstValue) saved.value = w.value ?? '';
+    for (const k of PRICE_FIELDS) delete saved[k];
+    Object.assign(saved, priceSource(saved, w.id ? w : null));
+    if (saved.valueCheckedAt) saved.valueTriedAt = saved.valueCheckedAt;
+    else if (w.id && priceKey(w) !== priceKey(saved)) delete saved.valueTriedAt;
     // Reference match: the form's, its window worked out for the saved vintage and size.
     for (const k of REF_FIELDS) delete saved[k];
     if (ref) {
@@ -2642,6 +3062,7 @@ function wineForm(w, message, onSavedCb, onCancel = null) {
     }
     setWine(saved);
     askPersist();
+    if (!saved.value) autoPrices({ force: true }); // saved before the shops answered
     onSaved(saved, !w.id && placed.length ? `Added ${wineTitle(saved)} · ${slotSummary(findWineSlots(saved, state.racks))}` : undefined);
   }
   return form;
@@ -2897,6 +3318,7 @@ function renderSettings() {
   $('#s-lookup-after-scan').checked = s.lookupAfterScan === 'on';
   $('#s-lookup-cost').textContent = formatCost(estimateLookupCost());
   renderStorage().catch(() => {});
+  renderPriceSettings();
   renderBackup();
 }
 function renderConsentStatus() {
@@ -3038,7 +3460,7 @@ function setupSettings() {
     toast('Cellarbook will ask before sending another photo');
   });
   bind('#s-model', 'model');
-  bind('#s-currency', 'currency');
+  bind('#s-currency', 'currency', renderPriceSettings);
   bind('#s-theme', 'theme', applyTheme);
   bind('#s-ics-mode', 'icsMode');
   $('#s-lookup-after-scan').addEventListener('change', async (e) => {
@@ -3128,6 +3550,8 @@ function setupSettings() {
     if (!confirm('Erase all Cellarbook data on this device?\n\nThis removes every wine, your history, storage map, settings and your Anthropic API key, and the on-device text-recognition data. Export a backup first if you might want it.\n\nAutomatic backups already on GitHub stay there. Photos already sent to Anthropic are kept by Anthropic under its own rules.')) return;
     try {
       await terminateOcr(); // a running OCR worker holds its language cache open, and a download would refill the cache
+      priceRun?.ctrl.abort();
+      cancelLookup();
       await backup.disconnect(); // stop a backup in progress; what is on GitHub stays
       await eraseEverything();
     } catch (err) {

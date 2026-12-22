@@ -53,6 +53,7 @@ export class LookupError extends LabelError {
 
 // friendlyClaudeError's wording is about label photos; these read better here.
 const MESSAGES = {
+  auth: 'Add your Anthropic API key in Settings to look up drinking windows',
   aborted: 'Lookup cancelled',
   timeout: `The lookup took longer than ${Math.round(LOOKUP_TIMEOUT_MS / 1000)} seconds. Try again`,
   offline: 'You’re offline. Connect to the internet to look up drinking windows',
@@ -62,10 +63,10 @@ const MESSAGES = {
   image: 'Claude couldn’t process this request. Try again',
 };
 
-function toLookupError(err, A, model) {
+function toLookupError(err, A, model, messages = MESSAGES) {
   if (err instanceof LookupError) return err;
   const e = friendlyClaudeError(err, A, { model });
-  return new LookupError(MESSAGES[e.code] || e.message, e.code, err);
+  return new LookupError((e.code !== 'auth' && messages[e.code]) || e.message, e.code, err);
 }
 
 async function loadAnthropic() {
@@ -241,7 +242,7 @@ export function clampWindow(from, to, vintage, today = new Date()) {
   return { from: clamp(f), to: clamp(t) };
 }
 
-function hostName(url) {
+export function hostName(url) {
   try {
     return new URL(url).hostname.replace(/^www\./, '');
   } catch {
@@ -287,12 +288,12 @@ export function yearsFromText(s, vintage, today = new Date()) {
   return null;
 }
 
-function isoDate(d) {
+export function isoDate(d) {
   const p = (n) => String(n).padStart(2, '0');
   return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
 }
 
-function sumUsage(responses) {
+export function sumUsage(responses) {
   const u = { input_tokens: 0, output_tokens: 0, cache_creation_input_tokens: 0, cache_read_input_tokens: 0, server_tool_use: { web_search_requests: 0 }, requests: 0 };
   for (const r of responses) {
     const x = r?.usage || {};
@@ -425,34 +426,20 @@ export function interpretLookup(responses, wine, today = new Date()) {
 // ---------- Lookup ----------
 
 /**
- * Look up the published drinking window for a wine. Sends the wine's identity
- * (wineFacts: producer, name, vintage, region, grapes, type, size) to Anthropic
- * for a web search; call it only on an explicit user action.
- *
- * @param {object} wine  a Cellarbook wine (producer, name, vintage, region…)
- * @param {object} opts
- *   apiKey     Anthropic API key (required unless `client` is given)
- *   model      default 'claude-opus-5-5'
- *   signal     AbortSignal to cancel
- *   today      Date (for the prompt and the year range)
- *   timeoutMs  whole lookup, all requests (default 120 s)
- *   onProgress ({ requests, searches }) after each API response
- *   client     an Anthropic client (tests); or
- *   sdk        { Anthropic } to construct one instead of loading the vendored copy,
- *   fetch      custom fetch passed to that client (tests)
- * @returns {Promise<{drinkFrom:number|null, drinkBy:number|null, summary:string,
- *   confidence:'high'|'medium'|'low', sources:{title,url,publisher,window?}[],
- *   searches:string[], usage:object, cost:object, checkedAt:string, ...}>}
- * @throws {LookupError} with a user-facing message and a `code`
+ * One conversation with Claude and web search, shared by the lookups: sends
+ * `prompt`, resumes paused turns, and resolves every response. Cancelling and
+ * the time limit cover the whole conversation. `messages` is wording by error
+ * code, over the drinking-window wording. Throws LookupError.
  */
-export async function lookupWindow(wine, {
-  apiKey, model = LOOKUP_MODEL, signal, today = new Date(), timeoutMs = LOOKUP_TIMEOUT_MS,
-  onProgress, client: injected, sdk, fetch: customFetch,
-} = {}) {
+export async function converse({
+  system, tools, prompt, effort = 'medium', continuations = MAX_CONTINUATIONS, messages: wording = {},
+  apiKey, model = LOOKUP_MODEL, signal, timeoutMs = LOOKUP_TIMEOUT_MS, onProgress, client: injected, sdk, fetch: customFetch,
+}) {
+  const text = { ...MESSAGES, ...wording };
   if (!injected && !String(apiKey || '').trim()) {
-    throw new LookupError('Add your Anthropic API key in Settings to look up drinking windows', 'auth');
+    throw new LookupError(text.auth, 'auth');
   }
-  if (signal?.aborted) throw new LookupError(MESSAGES.aborted, 'aborted');
+  if (signal?.aborted) throw new LookupError(text.aborted, 'aborted');
 
   let A = sdk?.Anthropic || {};
   let client = injected;
@@ -482,20 +469,20 @@ export async function lookupWindow(wine, {
   });
   aborted.catch(() => {});
 
-  const messages = [{ role: 'user', content: buildLookupPrompt(wine, today) }];
+  const messages = [{ role: 'user', content: prompt }];
   const responses = [];
   let container;
   try {
-    for (let i = 0; i <= MAX_CONTINUATIONS; i++) {
+    for (let i = 0; i <= continuations; i++) {
       if (ctrl.signal.aborted) throw new Error('aborted');
       const params = {
         model,
         max_tokens: 16000,
         betas: ['server-side-fallback-2026-07-01'],
         fallbacks: 'default',
-        output_config: { effort: 'medium' },
-        system: SYSTEM,
-        tools: [WEB_SEARCH_TOOL, RECORD_TOOL],
+        output_config: { effort },
+        system,
+        tools,
         messages: [...messages],
         ...(container ? { container } : {}),
       };
@@ -510,13 +497,44 @@ export async function lookupWindow(wine, {
       messages.push({ role: 'assistant', content: res.content });
     }
     if (ctrl.signal.aborted) throw new Error('aborted');
-    return interpretLookup(responses, wine, today);
+    return responses;
   } catch (err) {
-    if (timedOut) throw new LookupError(MESSAGES.timeout, 'timeout', err);
-    if (signal?.aborted) throw new LookupError(MESSAGES.aborted, 'aborted', err);
-    throw toLookupError(err, A, model);
+    if (timedOut) throw new LookupError(text.timeout, 'timeout', err);
+    if (signal?.aborted) throw new LookupError(text.aborted, 'aborted', err);
+    throw toLookupError(err, A, model, text);
   } finally {
     clearTimeout(timer);
     signal?.removeEventListener('abort', onAbort);
   }
+}
+
+/**
+ * Look up the published drinking window for a wine. Sends the wine's identity
+ * (wineFacts: producer, name, vintage, region, grapes, type, size) to Anthropic
+ * for a web search; call it only on an explicit user action.
+ *
+ * @param {object} wine  a Cellarbook wine (producer, name, vintage, region…)
+ * @param {object} opts
+ *   apiKey     Anthropic API key (required unless `client` is given)
+ *   model      default 'claude-opus-5-5'
+ *   signal     AbortSignal to cancel
+ *   today      Date (for the prompt and the year range)
+ *   timeoutMs  whole lookup, all requests (default 120 s)
+ *   onProgress ({ requests, searches }) after each API response
+ *   client     an Anthropic client (tests); or
+ *   sdk        { Anthropic } to construct one instead of loading the vendored copy,
+ *   fetch      custom fetch passed to that client (tests)
+ * @returns {Promise<{drinkFrom:number|null, drinkBy:number|null, summary:string,
+ *   confidence:'high'|'medium'|'low', sources:{title,url,publisher,window?}[],
+ *   searches:string[], usage:object, cost:object, checkedAt:string, ...}>}
+ * @throws {LookupError} with a user-facing message and a `code`
+ */
+export async function lookupWindow(wine, { today = new Date(), ...opts } = {}) {
+  const responses = await converse({
+    ...opts,
+    system: SYSTEM,
+    tools: [WEB_SEARCH_TOOL, RECORD_TOOL],
+    prompt: buildLookupPrompt(wine, today),
+  });
+  return interpretLookup(responses, wine, today);
 }
