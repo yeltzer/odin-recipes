@@ -8,6 +8,10 @@ const COMMON = new Set(('chateau domaine domaines estate estates winery wineries
   + 'cantina tenuta bodega bodegas azienda agricola weingut maison cave caves the and of de du des la le les di del della et y e i il el los las '
   + 'red white rose blanc rouge grand cru reserve reserva riserva family co company inc product').split(' '));
 
+// Common too, but they tell a house's wines apart: Riserva or not, red or rosé, 5 or 6 puttonyos.
+const KIND = new Set('red white rose blanc rouge bianco rosso rosado blanco tinto reserve reserva riserva'.split(' '));
+const kinds = (s) => fold(s || '').split(/[^a-z0-9]+/).filter((t) => KIND.has(t) || /^\d{1,3}$/.test(t));
+
 const words = (s) => fold(s).split(/[^a-z0-9]+/).filter((t) => t.length > 1);
 const telling = (s) => {
   const all = [...new Set(words(s))];
@@ -40,7 +44,10 @@ export function matchCellar(wines, { text = '', fields = {}, entry = null } = {}
   const joined = fold(text).replace(/[^a-z0-9]+/g, '');
   const seen = (t) => read.includes(t) || (t.length >= 6 && joined.includes(t)) || read.some((r) => near(r, t));
   const share = (list) => (list.length ? list.filter(seen).length / list.length : null);
+  const readAll = fold([text, fields.producer, fields.name].filter(Boolean).join(' ')).split(/[^a-z0-9]+/);
+  const namedAs = entry ? entry.wine : fields.name;
   const vintage = Number(fields.vintage) || 0;
+  const named = telling([entry?.producer, namedAs].filter(Boolean).join(' '));
   const scored = [];
   for (const wine of wines) {
     if (!(Number(wine.quantity) > 0)) continue;
@@ -54,14 +61,23 @@ export function matchCellar(wines, { text = '', fields = {}, entry = null } = {}
     let score = n === null ? p * 0.9 : p * 0.6 + n * 0.4;
     if (sameRef) score = Math.max(score, 0.95);
     if (otherRef) score -= 0.2;
+    // Plainly this wine only if the label shows its own name, not just its house, and says nothing
+    // the wine doesn't: a house's other wines look alike in every other way.
+    const mine = words([wine.producer, wine.name, wine.varietal, wine.appellation, wine.region].filter(Boolean).join(' '));
+    const extra = named.some((t) => !mine.some((m) => m === t || near(m, t)));
+    const place = words([wine.varietal, wine.appellation, wine.region].filter(Boolean).join(' '));
+    const sameKind = kinds(wine.name).every((t) => readAll.includes(t))
+      && kinds(namedAs).every((t) => kinds(`${wine.producer} ${wine.name}`).includes(t));
+    const sure = sameRef || (p === 1 && (n === null || n >= 0.5)
+      && nt.every((t) => place.includes(t) || seen(t)) && sameKind && !otherRef && !extra);
     const otherVintage = !!vintage && Number(wine.vintage || 0) !== vintage;
     if (vintage) score += otherVintage ? -0.15 : 0.15;
-    if (score >= 0.35) scored.push({ wine, otherVintage, score, otherRef });
+    if (score >= 0.35) scored.push({ wine, otherVintage, score, sure });
   }
   scored.sort((a, b) => b.score - a.score);
   const [a, b] = scored;
   return {
     matches: scored.slice(0, 6).map(({ wine, otherVintage }) => ({ wine, otherVintage })),
-    clear: !!a && a.score >= 0.75 && !a.otherVintage && !a.otherRef && (!b || a.score - b.score >= 0.12),
+    clear: !!a && a.score >= 0.75 && !a.otherVintage && a.sure && (!b || a.score - b.score >= 0.12),
   };
 }

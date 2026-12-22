@@ -43,3 +43,25 @@ test('the reference table tells one house’s wines apart', () => {
   assert.equal(run('CAYMUS Special Selection Cabernet Sauvignon', { vintage: 2017 }, { id: 'b' }, wines).ids[0], 'ss');
   assert.equal(run('CAYMUS Special Selection Cabernet Sauvignon', { vintage: 2017 }, { id: 'b' }, wines.slice(0, 1)).clear, false, 'only the other one is here');
 });
+test('a house’s other wine is never taken for the one in the cellar', () => {
+  const lone = (producer, name, more) => [W('x', producer, name, 2018, more)];
+  for (const [text, fields, entry, wines] of [
+    ['RIDGE\nMONTE BELLO\n2018', {}, null, lone('Ridge Vineyards', 'Lytton Springs')],
+    ['PICCINI\nCHIANTI\n2018', { name: 'Chianti' }, null, lone('Piccini', 'Chianti Riserva', { appellation: 'Chianti' })],
+    ['PAJZOS\nTOKAJI ASZU 6 PUTTONYOS\n2018', {}, null, lone('Château Pajzos', 'Tokaji Aszú 5 Puttonyos')],
+    ['OPUS ONE\nOVERTURE\n2018', {}, { id: 'o', producer: 'Opus One', wine: 'Overture' }, lone('Opus One', '')],
+    ['BETHEL HEIGHTS\nESTATE PINOT NOIR\n2018', {}, null, lone('Bethel Heights', 'Casteel Pinot Noir', { varietal: 'Pinot Noir' })],
+  ]) assert.equal(run(text, { vintage: 2018, ...fields }, entry, wines).clear, false, text);
+});
+test('sample cellar: every label finds its own bottle, and none finds another', async () => {
+  const { SAMPLE_WINES } = await import('../js/sample.js');
+  const wines = SAMPLE_WINES.map((w, i) => ({ ...w, id: String(i) }));
+  const text = (w) => [w.producer, w.name, w.appellation, w.vintage].filter(Boolean).join('\n').toUpperCase();
+  for (const w of wines) {
+    const r = run(text(w), { vintage: w.vintage }, null, wines);
+    assert.equal(r.ids[0], w.id, w.producer);
+    assert.equal(r.clear, true, w.producer);
+    const without = run(text(w), { vintage: w.vintage }, null, wines.filter((x) => x !== w));
+    assert.equal(without.clear, false, `${w.producer} isn’t here`);
+  }
+});
