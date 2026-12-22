@@ -3,6 +3,7 @@
 //
 // Everything below "Pure helpers" runs under Node (no DOM) so it can be unit-tested.
 import { WINE_TYPES } from './windows.js';
+import { paddleRead, paddleSupported, stopPaddle } from './paddle.js';
 
 // Third-party code is vendored in ../vendor/ (pinned versions, licences alongside; see
 // vendor/THIRD_PARTY_NOTICES.txt), so nothing executable is fetched from a CDN at run time.
@@ -266,8 +267,13 @@ function getOcrWorker() {
   return ocrWorker;
 }
 
-/** Free the OCR worker (~100 MB of WASM + language data). Called automatically after idling. */
+/** Free whichever OCR engine is loaded (each takes 100 MB or more). Called automatically after idling. */
 export async function terminateOcr() {
+  stopPaddle();
+  await terminateTesseract();
+}
+
+async function terminateTesseract() {
   clearTimeout(ocrIdleTimer);
   const w = ocrWorker;
   ocrWorker = null;
@@ -300,69 +306,115 @@ export function ocrPlan(dark) {
 /** No further pass starts once reading has taken this long (the first always runs). */
 export const OCR_BUDGET_MS = 20_000;
 
+/** Longest edge, in pixels, of the photo PaddleOCR reads (~13 MB of pixels: phones have little to spare). */
+const PADDLE_MAX_EDGE = 2048;
+
+async function photoPixels(dataUrl) {
+  const img = new Image();
+  img.src = dataUrl;
+  await img.decode();
+  const { width, height } = fitWithin(img.naturalWidth, img.naturalHeight, PADDLE_MAX_EDGE);
+  const canvas = document.createElement('canvas');
+  canvas.width = width;
+  canvas.height = height;
+  const ctx = canvas.getContext('2d', { willReadFrequently: true });
+  ctx.imageSmoothingQuality = 'high';
+  ctx.drawImage(img, 0, 0, width, height);
+  const { data } = ctx.getImageData(0, 0, width, height);
+  canvas.width = canvas.height = 0; // free the backing store now (helps iOS memory limits)
+  return { data, width, height };
+}
+
 /**
- * Read a label photo on-device. `onProgress(fraction, phase)` gets 0..1 and
- * 'loading' (engine download, first ~20%), 'recognizing', or 'retrying' (another
- * look at the photo, a different way; the fraction holds still).
+ * Read a label photo on-device. PaddleOCR (js/paddle.js) reads it; Tesseract, a document
+ * reader that copes badly with labels, takes over only if PaddleOCR can't be downloaded,
+ * started or run here. Never both in memory: each is stopped before the other starts.
+ * `onProgress(fraction, phase)` gets 0..1 and 'loading' (engine download),
+ * 'recognizing', or 'retrying' (Tesseract taking another look, a different way).
+ *
+ * opts.score, opts.goodScore, opts.budgetMs, opts.plan: Tesseract only, see tesseractLabel.
+ *
+ * Returns { engine: 'paddle' | 'tesseract', rawText, texts,
+ *   lines: { text, conf 0..1, height (px, 0 if unknown) }[], fields (parsed as is; js/labeltext.js does better) }.
+ */
+export async function ocrLabel(dataUrl, onProgress = () => {}, opts = {}) {
+  const run = async () => {
+    if (paddleSupported()) {
+      try {
+        await terminateTesseract();
+        const img = await photoPixels(dataUrl);
+        const { lines } = await paddleRead(img, (p, phase) => onProgress(phase === 'loading' ? 0.02 + 0.58 * p : 0.6 + 0.4 * p, phase));
+        const text = lines.map((l) => l.text).join('\n');
+        return { engine: 'paddle', fields: parseLabelText(text), rawText: text, texts: [text], lines };
+      } catch (err) {
+        console.info(`Label reader unavailable, using the fallback: ${err?.message || err}`);
+        stopPaddle();
+      }
+    }
+    return tesseractLabel(dataUrl, onProgress, opts);
+  };
+  // One recognition at a time: the workers and their progress callbacks are shared.
+  const job = ocrQueue.then(run, run);
+  ocrQueue = job.catch(() => {});
+  return job;
+}
+
+/**
+ * Read a label photo with Tesseract.
  *
  * opts.score(text) → 0..1, how well the text so far identifies a wine (e.g. a
  * reference-table match). With it, passes continue until the score reaches
  * opts.goodScore or the time budget runs out, and the best-scoring pass is kept.
  * Without it, a further pass runs only while too few letters were read.
  *
- * Returns { fields, rawText (the chosen pass), texts (every pass), passes }.
+ * Returns ocrLabel's result, with rawText the chosen pass, texts every pass, and passes.
  */
-export async function ocrLabel(dataUrl, onProgress = () => {}, opts = {}) {
+async function tesseractLabel(dataUrl, onProgress, opts) {
   const { score = null, goodScore = 0.78, budgetMs = OCR_BUDGET_MS } = opts;
-  const run = async () => {
-    clearTimeout(ocrIdleTimer);
-    let shown = 0;
-    // Tesseract reports each loading step from 0 again; never move the bar backwards.
-    ocrProgress = (p, phase) => { if (p >= shown) { shown = p; onProgress(p, phase); } };
+  clearTimeout(ocrIdleTimer);
+  let shown = 0;
+  // Tesseract reports each loading step from 0 again; never move the bar backwards.
+  ocrProgress = (p, phase) => { if (p >= shown) { shown = p; onProgress(p, phase); } };
+  try {
+    ocrProgress(0.02, 'loading');
+    const worker = await getOcrWorker();
+    const images = await ocrImages(dataUrl).catch(() => null);
+    const imageFor = (kind) => (images ? images.get(kind) : dataUrl);
+    // Without a score there's no telling which reading is better: one retry, as one block.
+    const plan = opts.plan || (score ? ocrPlan(images?.dark) : ['auto', 'block']);
+    const started = Date.now();
+    const passes = [];
+    let best = null;
     try {
-      ocrProgress(0.02, 'loading');
-      const worker = await getOcrWorker();
-      const images = await ocrImages(dataUrl).catch(() => null);
-      const imageFor = (kind) => (images ? images.get(kind) : dataUrl);
-      // Without a score there's no telling which reading is better: one retry, as one block.
-      const plan = opts.plan || (score ? ocrPlan(images?.dark) : ['auto', 'block']);
-      const started = Date.now();
-      const passes = [];
-      let best = null;
-      try {
-        for (const name of plan) {
-          if (passes.length) {
-            if (Date.now() - started > budgetMs) break;
-            const all = passes.map((p) => p.text).join('\n');
-            if (score ? score(all) >= goodScore : letterCount(best.text) >= OCR_RETRY_LETTERS) break;
-            onProgress(shown, 'retrying');
-          }
-          const pass = OCR_PASSES[name];
-          await worker.setParameters({ tessedit_pageseg_mode: pass.psm });
-          const t0 = Date.now();
-          const { data } = await worker.recognize(imageFor(pass.image), { rotateAuto: true });
-          const text = confidentText(data, pass.minConf);
-          const p = { name, text, ms: Date.now() - t0, letters: letterCount(text), confidence: Math.round(data?.confidence || 0) };
-          p.score = score ? score(text) : 0;
-          passes.push(p);
-          // Keep the pass that best names a wine, else the one that read the most.
-          if (!best || p.score > best.score || (p.score === best.score && p.letters > best.letters * 1.15)) best = p;
+      for (const name of plan) {
+        if (passes.length) {
+          if (Date.now() - started > budgetMs) break;
+          const all = passes.map((p) => p.text).join('\n');
+          if (score ? score(all) >= goodScore : letterCount(best.text) >= OCR_RETRY_LETTERS) break;
+          onProgress(shown, 'retrying');
         }
-      } finally {
-        await worker.setParameters({ tessedit_pageseg_mode: '3' }).catch(() => {});
+        const pass = OCR_PASSES[name];
+        await worker.setParameters({ tessedit_pageseg_mode: pass.psm });
+        const t0 = Date.now();
+        const { data } = await worker.recognize(imageFor(pass.image), { rotateAuto: true });
+        const text = confidentText(data, pass.minConf);
+        const p = { name, text, ms: Date.now() - t0, letters: letterCount(text), confidence: Math.round(data?.confidence || 0) };
+        p.score = score ? score(text) : 0;
+        passes.push(p);
+        // Keep the pass that best names a wine, else the one that read the most.
+        if (!best || p.score > best.score || (p.score === best.score && p.letters > best.letters * 1.15)) best = p;
       }
-      ocrProgress(1, 'recognizing');
-      const text = best?.text || '';
-      return { fields: parseLabelText(text), rawText: text, texts: passes.map((p) => p.text), passes: passes.map(({ text: _t, ...rest }) => rest) };
     } finally {
-      ocrProgress = () => {};
-      ocrIdleTimer = setTimeout(terminateOcr, OCR_IDLE_MS);
+      await worker.setParameters({ tessedit_pageseg_mode: '3' }).catch(() => {});
     }
-  };
-  // One recognition at a time: the worker and its progress callback are shared.
-  const job = ocrQueue.then(run, run);
-  ocrQueue = job.catch(() => {});
-  return job;
+    ocrProgress(1, 'recognizing');
+    const text = best?.text || '';
+    const lines = text.split('\n').filter((l) => l.trim()).map((l) => ({ text: l, conf: (best?.confidence || 0) / 100, height: 0 }));
+    return { engine: 'tesseract', lines, fields: parseLabelText(text), rawText: text, texts: passes.map((p) => p.text), passes: passes.map(({ text: _t, ...rest }) => rest) };
+  } finally {
+    ocrProgress = () => {};
+    ocrIdleTimer = setTimeout(terminateTesseract, OCR_IDLE_MS);
+  }
 }
 
 /**
@@ -1288,8 +1340,9 @@ function producerFromLine(lt, next = []) {
 /**
  * Heuristically map raw label text (usually messy OCR output) to wine fields.
  * Only fields it found are set; `type` is always set.
+ * `exact`: accept a region only if it is spelled right (accents aside).
  */
-export function parseLabelText(text, now = new Date()) {
+export function parseLabelText(text, now = new Date(), { exact = false } = {}) {
   const out = {};
   const rawLines = cleanOcrText(text).split('\n');
   const tokens = [];
@@ -1327,8 +1380,8 @@ export function parseLabelText(text, now = new Date()) {
 
   // Vocabulary.
   let releaseRegions = () => {};
-  const regionHits = claim(tokens, REGIONS, 'region', { fuzzy: true });
-  if (!regionHits.length) {
+  const regionHits = claim(tokens, REGIONS, 'region', { fuzzy: !exact });
+  if (!regionHits.length && !exact) {
     // A one-word line one letter off a region ("ALSAGE"): shorter words need the line to themselves.
     for (const ln of lines) {
       const free = tokens.slice(ln.start, ln.end).filter((t) => !t.role);
@@ -1510,6 +1563,14 @@ export function parseLabelText(text, now = new Date()) {
   for (const f of ['producer', 'name']) if (out[f]) out[f] = respell(out[f], out.country, german);
   return out;
 }
+
+/** Every word of the grapes, places and label terms known here (folded): what labels are made of. */
+export const LABEL_WORDS = new Set([...GRAPES, ...REGIONS, ...CLASSIFICATIONS, ...NOISE, ...COUNTRIES, ...BY_PHRASES]
+  .flatMap((e) => e.keys).concat([...PRODUCER_PREFIX], [...PRODUCER_SUFFIX], [...LEGAL_WORDS], [...PARTICLES]));
+/** Words that mark a producer's name ("Château …", "… Cellars"). */
+export const isHouseWord = (k) => PRODUCER_PREFIX.has(k) || PRODUCER_SUFFIX.has(k);
+/** Does this word look like one (vowels, no "wInE" case flips), rather than reader's confetti? */
+export const looksLikeWord = (w) => wordlike({ o: w, k: tokenKey(w) });
 
 // ---------- Spelling ----------
 
