@@ -3,9 +3,10 @@
 // scan does with the reference table: a clear match, a list to choose from, or an
 // honest "couldn't read it" with the other ways in.
 //
-// The OCR engine is replaced by a stub (the vendored tesseract.min.js URL is routed to
-// a few lines that return canned text per page-segmentation mode), so these tests need
-// no language download. The real engine is exercised by hand (see the e2e README).
+// These scans use the fallback engine: PaddleOCR is reported as unsupported, and Tesseract is
+// replaced by a stub (the vendored tesseract.min.js URL is routed to a few lines that return
+// canned text per page-segmentation mode), so nothing is downloaded. labelreader.e2e.cjs
+// covers the main engine.
 const { test, before, after } = require('node:test');
 const assert = require('node:assert/strict');
 const h = require('./helpers.cjs');
@@ -23,6 +24,8 @@ const STUB = `globalThis.Tesseract = { createWorker: async () => { let psm = '3'
   recognize: async () => ({ data: { text: (globalThis.__OCR_TEXT || {})[psm] || '', confidence: 80 } }),
   terminate: async () => {} }; } };`;
 const stubOcr = async (ctx) => {
+  await ctx.route('**/js/paddle.js', (route) => route.fulfill({ status: 200, contentType: 'text/javascript',
+    body: 'export const paddleSupported = () => false; export const stopPaddle = () => {}; export const paddleRead = async () => { throw new Error("unsupported"); };' }));
   await ctx.route('**/vendor/tesseract.js-5.1.1/tesseract.min.js', (route) => route.fulfill({ status: 200, contentType: 'text/javascript', body: STUB }));
 };
 

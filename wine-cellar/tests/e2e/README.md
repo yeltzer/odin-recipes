@@ -33,6 +33,8 @@ A test marked `{ todo: '…' }` documents an open app bug. It still runs, but it
 | `cellar.e2e.cjs` | search, type, readiness and location filters, group by location, every sort order |
 | `wine.e2e.cjs` | manual add with estimate, NV, validation, duplicate merge, detail edit/save/+1/delete |
 | `photo.e2e.cjs` | add by photo with the reader off, Claude reader (mocked): prefill, low confidence, API error |
+| `labelreader.e2e.cjs` | on-device label reader (PaddleOCR stubbed): clear match, wine not in the table, gibberish kept out of the form and shown as "Text we read", fallback to Tesseract when the models can’t be fetched, fail their check or the engine crashes, erase; the real engine with `E2E_OCR=1` (downloads ~16 MB) |
+| `refsearch.e2e.cjs` | "Find wine in the reference table" and scans with the fallback reader (Tesseract stubbed) |
 | `lookup.e2e.cjs` | published-window lookup (api.anthropic.com mocked with web search results and the record tool call): use, keep, edit form, cancel, error, no key, the after-scan setting |
 | `data.e2e.cjs` | CSV export/import round trip, JSON backup/erase/restore, settings persistence, dark theme |
 | `mobile.e2e.cjs` | 390×844 phone layout with no horizontal overflow, offline boot through the service worker |

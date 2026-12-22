@@ -203,6 +203,16 @@ export function spelledOut(candidates, lines, db) {
   return fits.length && (fits.length === 1 || fits[0].weight - fits[1].weight > 1) ? fits[0].e : null;
 }
 
+/** Does the wine have a name of its own (or is it just the house's wine), not only a place and a grape? */
+const ownName = (entry) => !entry.wine || tokens(entry.wine).some((t) => t.length >= 3 && !/\d/.test(t) && !isLabelWord(t) && !STOP.has(t));
+
+/** Is every telling word of the entry's wine name on the label (a letter or two misread at most)? */
+function wineWordsRead(entry, lines) {
+  const read = lines.flatMap((l) => tokens(l.text));
+  return tokens(entry.wine || '').every((t) => t.length < 3 || STOP.has(t) || GRAPES.has(t) || PLACES.has(t)
+    || read.some((r) => r === t || (t.length >= 5 && editDistance(r, t, 2) <= (t.length >= 8 ? 2 : 1))));
+}
+
 /**
  * What a label reading means.
  * @param {{engine, lines: {text, conf, height}[], texts?: string[]}} reading  ocrLabel's result
@@ -218,7 +228,13 @@ export function interpretReading({ engine = 'tesseract', lines = [], texts = [] 
   // Tesseract read the photo several ways: words from any pass may name the wine.
   const all = engine === 'tesseract' && texts.length ? texts.map((t) => splitRunTogether(t, db)) : [text];
   const found = db ? ocrCandidates(all, db, { limit: 40 }) : { candidates: [], strong: null };
-  if (!found.strong && engine !== 'tesseract' && found.candidates.length) found.strong = spelledOut(found.candidates, used, db);
+  if (engine !== 'tesseract') {
+    // ocrCandidates forgives missing words because garbled text loses them. In a clean reading a
+    // missing word means another wine ("Hochar" alone isn't "Hochar Père et Fils"), and a wine named
+    // only by place and grape ("Howell Mountain Cabernet") must account for every other word.
+    if (found.strong && !(wineWordsRead(found.strong, used) && ownName(found.strong))) found.strong = null;
+    if (!found.strong && found.candidates.length) found.strong = spelledOut(found.candidates, used, db);
+  }
   found.candidates = found.candidates.slice(0, 6);
   const readText = used.map((l) => l.text.trim()).filter(Boolean).slice(0, 20).join('\n').slice(0, 800);
 
@@ -230,15 +246,16 @@ export function interpretReading({ engine = 'tesseract', lines = [], texts = [] 
     return { fields, entry: found.strong, candidates: [], readText };
   }
   const good = used.filter((l) => readsAsWords(l, db, engine));
+  const guessed = tokens(fields.producer || '');
   fields = producerBySize(fields, good);
   const goodWords = new Set(good.flatMap((l) => foldWords(l.text)));
   for (const f of ['producer', 'name']) {
     if (fields[f] && !foldWords(fields[f]).every((k) => goodWords.has(k) || STOP.has(k))) delete fields[f];
   }
-  // Every likely wine is one house's, and the label spells its name: use the table's version of it.
+  // Every likely wine is one house's and that's who the label names as producer: use the table's version of it.
   const house = found.candidates[0]?.entry.producer;
   if (house && found.candidates.slice(0, 3).every((c) => c.entry.producer === house)
-    && producerTokens(house).core.length && producerTokens(house).core.every((t) => good.some((l) => tokens(l.text).includes(t)))) {
+    && producerTokens(house).core.length && producerTokens(house).core.every((t) => guessed.includes(t) && good.some((l) => tokens(l.text).includes(t)))) {
     fields.producer = house;
     if (fields.name && foldWords(fields.name).some((k) => foldWords(house).includes(k))) delete fields.name;
   }

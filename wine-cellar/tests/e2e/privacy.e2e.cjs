@@ -97,6 +97,7 @@ test('eraseEverything removes settings, the OCR cache, app caches and storage ke
         r.onerror = () => reject(r.error);
       });
       await (await caches.open('cellarbook-vendor-1')).put('vendor/x.js', new Response('x'));
+      await (await caches.open('cellarbook-ocr-models-1')).put('https://cdn.jsdelivr.net/npm/model.onnx', new Response('x'));
       await (await caches.open('other-app-cache')).put('x', new Response('x'));
       localStorage.setItem('cellarbook.ocrReady', 'eng');
       localStorage.setItem('other-app', 'keep');
@@ -106,6 +107,7 @@ test('eraseEverything removes settings, the OCR cache, app caches and storage ke
     assert.deepEqual(report.stores, ['wines', 'consumed', 'settings']);
     assert.deepEqual(report.ocrCache, { entries: 2, database: 'deleted' });
     assert.ok(report.caches.includes('cellarbook-vendor-1'));
+    assert.ok(report.caches.includes('cellarbook-ocr-models-1'), 'the label reader’s models');
     assert.deepEqual(report.storageKeys, ['cellarbook.ocrReady']);
 
     assert.deepEqual(await h.dbAll(page, 'wines'), []);
