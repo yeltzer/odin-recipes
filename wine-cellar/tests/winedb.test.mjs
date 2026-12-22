@@ -11,7 +11,7 @@ import {
 } from '../js/winedb.js';
 import { checkEntry, VQ } from '../tools/winedb-validate.mjs';
 import { FIX } from './fixtures/winedb-fixture.mjs';
-import { build, encode, serialize, dedupe, synthEntries, sourceFiles } from '../tools/winedb-build.mjs';
+import { build, encode, serialize, dedupe, aliasClashes, synthEntries, sourceFiles } from '../tools/winedb-build.mjs';
 import { hunt } from '../tools/winedb-falsepos.mjs';
 
 // ---------- Fixture: realistic entries with tricky neighbours ----------
@@ -358,6 +358,83 @@ describe('build script', () => {
     assert.throws(() => parseWineDb({ rows: [] }), /Unrecognised/);
   });
   test.after?.(() => rmSync(tmp, { recursive: true, force: true }));
+});
+
+describe('identity rule (build de-duplication)', () => {
+  const W = (producer, wine, more = {}) => ({
+    id: `zz-${tokens(`${producer} ${wine}`).join('-')}`, producer, wine, country: 'USA', region: 'Napa Valley',
+    appellation: 'Oakville', type: 'red', grapes: ['Cabernet Sauvignon'], tier: 'fine', from: 3, to: 15, conf: 'medium', ...more,
+  });
+  const same = (a, b) => identityKey(a) === identityKey(b);
+  test('a distinguishing word keeps two wines apart, house words included', () => {
+    for (const [p, a, b] of [
+      ['Kleine Zalze', 'Vineyard Selection Chenin Blanc', 'Cellar Selection Chenin Blanc'],
+      ['Tamber Bey Vineyards', 'Oakville Estate Cabernet Sauvignon', 'Oakville Cabernet Sauvignon'],
+      ['Merryvale Vineyards', 'St. Helena Estate Cabernet Sauvignon', 'St. Helena Cabernet Sauvignon'],
+      ['William Fèvre', 'Chablis Domaine', 'Chablis'],
+      ['Merryvale Vineyards', 'Reserve Cabernet Sauvignon', 'Cabernet Sauvignon'],
+      ['Duckhorn Vineyards', 'Howell Mountain Merlot', 'Merlot'],
+      ['Duckhorn Vineyards', 'Three Palms Vineyard Merlot', 'Merlot'],
+      ['Château Rauzan-Ségla', 'Ségla', ''], // a second wine named from the producer's name
+    ]) assert.ok(!same(W(p, a), W(p, b)), `${p}: "${a}" vs "${b}"`);
+    // Family words name another business: the négociant arm is not the domaine.
+    assert.ok(!same(W('Domaine Dujac', 'Chambolle-Musigny'), W('Dujac Fils & Père', 'Chambolle-Musigny')));
+  });
+  test('the same wine spelled differently is still one wine', () => {
+    for (const [a, b] of [
+      [W('Domaine Dujac', 'Morey-Saint-Denis'), W('Dujac', 'Morey Saint Denis')],
+      [W('Château Montrose', ''), W('Chateau Montrose', '')],
+      [W('Bouchard Père & Fils', 'Le Corton Grand Cru'), W('Bouchard Pere et Fils', 'Corton Grand Cru')],
+      [W('Château Latour', 'Le Pauillac de Château Latour'), W('Chateau Latour', 'Pauillac de Latour')],
+      [W('Duckhorn Vineyards', 'Merlot'), W('Duckhorn', 'Merlot')],
+    ]) assert.ok(same(a, b), `${a.producer} ${a.wine} vs ${b.producer} ${b.wine}`);
+    // …but not in another appellation or type.
+    assert.ok(!same(W('Duckhorn', 'Merlot'), W('Duckhorn', 'Merlot', { appellation: 'Howell Mountain' })));
+    assert.ok(!same(W('Duckhorn', 'Merlot'), W('Duckhorn', 'Merlot', { type: 'rose' })));
+  });
+  test('dedupe keeps distinct wines and drops a respelling', () => {
+    const items = [
+      W('Kleine Zalze', 'Cellar Selection Chenin Blanc', { type: 'white' }),
+      W('Kleine Zalze', 'Vineyard Selection Chenin Blanc', { type: 'white' }),
+      W('Kleine Zalze Wines', 'Cellar Selection Chenin Blanc', { type: 'white', id: 'zz-dup' }),
+    ].map((e, i) => ({ e, where: `t:${i + 1}` }));
+    const res = dedupe(items);
+    assert.equal(res.entries.length, 2);
+    assert.equal(res.drops.length, 1);
+    assert.match(res.drops[0], /zz-dup/);
+  });
+  test('an alias that is another entry\'s name is reported', () => {
+    const items = [
+      W('Robert Keenan Winery', 'Cabernet Sauvignon', { appellation: 'Spring Mountain District' }),
+      W('Robert Keenan Winery', 'Spring Mountain District Cabernet Sauvignon', { appellation: 'Spring Mountain District', aliases: ['Keenan Cabernet Sauvignon'] }),
+      W('Can Blau', '', { appellation: 'Montsant DO' }),
+      W('Can Blau', 'Blau', { appellation: 'Montsant DO', aliases: ['Can Blau Blau'] }),
+    ].map((e, i) => ({ e, where: `t:${i + 1}` }));
+    const clashes = aliasClashes(items);
+    assert.equal(clashes.length, 1, clashes.join('\n'));
+    assert.match(clashes[0], /t:2 .*"Keenan Cabernet Sauvignon" is the name of t:1/);
+  });
+  test('two near-identical wines: each label finds its own, a bare name gives a pick list', () => {
+    const entries = [
+      W('Tamber Bey Vineyards', 'Oakville Estate Cabernet Sauvignon'),
+      W('Tamber Bey Vineyards', 'Oakville Cabernet Sauvignon'),
+      W('Kleine Zalze', 'Vineyard Selection Chenin Blanc', { type: 'white', region: 'Stellenbosch', country: 'South Africa', appellation: undefined }),
+      W('Kleine Zalze', 'Cellar Selection Chenin Blanc', { type: 'white', region: 'Stellenbosch', country: 'South Africa', appellation: undefined }),
+      W('Domaine Dujac', 'Chambolle-Musigny', { region: 'Burgundy', country: 'France', appellation: 'Chambolle-Musigny' }),
+      W('Dujac Fils & Père', 'Chambolle-Musigny', { region: 'Burgundy', country: 'France', appellation: 'Chambolle-Musigny' }),
+    ];
+    const db = parseWineDb(serialize(encode(dedupe(entries.map((e, i) => ({ e, where: `t:${i + 1}` }))).entries)));
+    assert.equal(db.n, 6);
+    const id = (f) => { const r = matchWine(f, db); return r?.entry ? r.entry.id : r?.producerOnly ? `pick:${r.candidates.slice(0, 2).map((c) => c.id).join(',')}` : null; };
+    assert.equal(id({ producer: 'Tamber Bey', name: 'Oakville Estate Cabernet Sauvignon', vintage: 2019 }), entries[0].id);
+    assert.equal(id({ producer: 'Kleine Zalze', name: 'Vineyard Selection Chenin Blanc' }), entries[2].id);
+    assert.equal(id({ producer: 'Kleine Zalze', name: 'Cellar Selection Chenin Blanc' }), entries[3].id);
+    assert.equal(id({ producer: 'Domaine Dujac', name: 'Chambolle-Musigny' }), entries[4].id);
+    assert.equal(id({ producer: 'Dujac Fils & Père', name: 'Chambolle-Musigny' }), entries[5].id);
+    // The shorter name could be the longer one with a word unread: let the person pick.
+    const r = matchWine({ producer: 'Tamber Bey', name: 'Oakville Cabernet Sauvignon', vintage: 2019 }, db);
+    assert.ok(r?.producerOnly && r.candidates.slice(0, 2).some((c) => c.id === entries[1].id), id({ producer: 'Tamber Bey', name: 'Oakville Cabernet Sauvignon' }));
+  });
 });
 
 describe('loadWineDb', () => {

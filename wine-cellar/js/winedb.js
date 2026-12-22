@@ -338,13 +338,30 @@ export function wineTokens(wine) {
   return u.length ? u : t;
 }
 
+// Producer words that name a different business, not a spelling: "Dujac Fils & Père"
+// (the négociant) is not "Domaine Dujac". Kept, sorted, in the identity.
+const KIN_WORDS = words('fils pere freres hijos herederos hermanos hnos sons son');
+
 /**
  * Identity used for de-duplication: folded producer core + wine + type + appellation
  * (or region). The appellation keeps apart unrelated estates whose names fold the same
  * (Château de Seguin in Bordeaux Supérieur, Château Seguin in Pessac-Léognan).
+ *
+ * The producer part drops house words ("Domaine Dujac" = "Dujac") but keeps family
+ * words ("Dujac Fils & Père" ≠ "Domaine Dujac"). The wine part drops only articles
+ * and house words repeated from the producer's name ("Le Pauillac de Château Latour"
+ * = "Pauillac de Latour"): every other word distinguishes a wine, house words
+ * included — "Vineyard Selection" ≠ "Cellar Selection", "Oakville Estate" ≠
+ * "Oakville", "Chablis Domaine" ≠ "Chablis" — and so do producer-name words
+ * ("Ségla" is Rauzan-Ségla's second wine).
  */
 export function identityKey(e) {
-  return `${producerTokens(e.producer).core.join(' ')}|${wineTokens(e.wine).join(' ')}|${e.type}|${fold(e.appellation || e.region)}`;
+  const pt = producerTokens(e.producer);
+  const prodToks = tokens(e.producer);
+  const kin = [...new Set(prodToks.filter((t) => KIN_WORDS.has(t)))].sort();
+  const house = new Set(prodToks.filter((t) => PRODUCER_WORDS.has(t)));
+  const wine = tokens(e.wine).filter((t) => !STOP.has(t) && !house.has(t));
+  return `${[...pt.core, ...kin].join(' ')}|${wine.join(' ')}|${e.type}|${fold(e.appellation || e.region)}`;
 }
 
 /** URL-safe slug of a string (id compression in the built file). */
@@ -1547,7 +1564,16 @@ export function matchWine(fields, db) {
     // Near tie with another wine (a second wine named like the appellation, two
     // estates with the same name): let the person pick rather than guess.
     const tied = scored.filter((s) => s.i !== top.i && atLeast(s.score, MATCH_THRESHOLD) && top.score - s.score < TIE);
-    if (tied.length) return pickList([top, ...tied], scored, query, db, 'several wines fit equally well');
+    if (tied.length) {
+      // Wines told apart only by a word the matcher reads loosely ("Oakville Estate" and
+      // "Oakville", "Cellar Selection" and "Vineyard Selection", "Domaine Dujac" and
+      // "Dujac Fils & Père"): the one whose distinguishing words the label prints.
+      const lit = literalPick([top, ...tied], query, x, db);
+      if (!lit) return pickList([top, ...tied], scored, query, db, 'several wines fit equally well');
+      const alternatives = [top, ...tied].filter((s) => s !== lit).slice(0, 3)
+        .map((s) => ({ entry: db.entry(s.i), score: round(Math.min(1, s.score)) }));
+      return { entry: db.entry(lit.i), score: round(Math.min(1, lit.score)), reasons: [...lit.reasons, 'its own name words single it out'], alternatives };
+    }
     // Only part of the producer's name, and it is part of another producer's name too
     // ("Mouton": Mouton Rothschild or Mouton Cadet?).
     if (top.producerScore > 0 && !atLeast(top.producerScore, 1)) {
@@ -1588,6 +1614,36 @@ export function explainMatch(fields, db) {
     if (s) out.push({ label: entryLabel(db.entry(i)), score: round(s.score), rank: round(s.rank), producerScore: round(s.producerScore), reasons: s.reasons });
   }
   return out.sort((a, b) => b.rank - a.rank);
+}
+
+/**
+ * Among near-tied wines, the one whose distinguishing words (words of its producer
+ * and wine name that not every tied wine has) all appear in the query, when there
+ * is at least one and it has more of them than any other such wine; else null (a
+ * pick list).
+ */
+function literalPick(tied, query, x, db) {
+  const qset = new Set();
+  for (let k = 0; k < query.ident; k++) {
+    qset.add(query.q[k]);
+    for (const [t, sim] of x.sims.get(query.q[k]) || []) if (sim >= 0.85) qset.add(t);
+  }
+  const words = tied.map((s) => {
+    const e = db.entry(s.i);
+    return new Set(tokens(`${e.producer} ${e.wine}`).filter((t) => !STOP.has(t)));
+  });
+  const common = new Set([...words[0]].filter((t) => words.every((w) => w.has(t))));
+  let best = null;
+  let bestN = -1;
+  let shared = false;
+  tied.forEach((s, k) => {
+    const own = [...words[k]].filter((t) => !common.has(t));
+    if (!own.every((t) => qset.has(t))) return;
+    if (own.length > bestN) { best = s; bestN = own.length; shared = false; } else if (own.length === bestN) shared = true;
+  });
+  // A wine whose distinguishing words are none ("Oakville" beside "Oakville Estate") is
+  // not picked: the label may print the missing word where it wasn't read.
+  return best && !shared && bestN > 0 ? best : null;
 }
 
 /** Score gap under which two passing wines count as a tie. */

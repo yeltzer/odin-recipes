@@ -7,8 +7,10 @@
 //
 // Reads data/winedb/src/*.jsonl (00-example.jsonl only when it is the only
 // file), validates each entry with winedb-validate.mjs, skips invalid ones,
-// drops duplicates (same folded producer, wine and type: the higher-confidence
-// entry stays), drops aliases that add nothing, and writes a compact file:
+// drops duplicates (same identityKey: folded producer, wine, type and appellation;
+// the higher-confidence entry stays), reports an alias that is another entry's
+// name (a likely duplicate or a misleading alias, fixed in the source), drops
+// aliases that add nothing, and writes a compact file:
 // string tables plus one array per wine (see data/winedb/README.md).
 import { readFileSync, writeFileSync, readdirSync } from 'node:fs';
 import { gzipSync } from 'node:zlib';
@@ -16,7 +18,7 @@ import { dirname, join, basename } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { checkEntry } from './winedb-validate.mjs';
 import {
-  FORMAT, FORMAT_VERSION, TYPES, TIERS, CONF, VQ_KEYS, identityKey, slugify, plainSlug, aliasUseless, parseWineDb, matchWine,
+  FORMAT, FORMAT_VERSION, TYPES, TIERS, CONF, VQ_KEYS, identityKey, tokens, slugify, plainSlug, aliasUseless, parseWineDb, matchWine,
 } from '../js/winedb.js';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -51,7 +53,7 @@ export function readSources(files) {
 /**
  * De-duplicate and clean entries.
  * @param {{e: object, where: string}[]} items
- * @returns {{ entries: object[], drops: string[], aliasDrops: string[], idRenames: string[] }}
+ * @returns {{ entries: object[], drops: string[], aliasDrops: string[], idRenames: string[], aliasClashes: string[] }}
  */
 export function dedupe(items) {
   const byIdent = new Map();
@@ -96,8 +98,31 @@ export function dedupe(items) {
     }
     return out;
   });
-  return { entries, drops, aliasDrops, idRenames };
+  return { entries, drops, aliasDrops, idRenames, aliasClashes: aliasClashes(kept) };
   function order(it) { return pos.get(it.where); }
+}
+
+/**
+ * Aliases that name another entry of the same producer: the alias, read as
+ * producer + wine, has the other entry's identityKey ("Keenan Cabernet Sauvignon"
+ * on the Spring Mountain District Cabernet when "Cabernet Sauvignon" is its own
+ * entry). Either the two are one wine or the alias is wrong; the build reports it.
+ */
+export function aliasClashes(items) {
+  const byKey = new Map(items.map((it) => [identityKey(it.e), it]));
+  const out = [];
+  for (const it of items) {
+    const own = new Set(tokens(it.e.producer));
+    for (const a of it.e.aliases || []) {
+      // Each way of reading the alias's leading producer words as the producer ("Keenan" of Robert Keenan Winery).
+      const at = tokens(a);
+      for (let k = 1; k < at.length && own.has(at[k - 1]); k++) {
+        const o = byKey.get(identityKey({ ...it.e, wine: at.slice(k).join(' ') }));
+        if (o && o !== it) { out.push(`${it.where} ${it.e.id}: alias "${a}" is the name of ${o.where} ${o.e.id}`); break; }
+      }
+    }
+  }
+  return out;
 }
 
 /** Interned string table, most frequent first (smaller numbers in the rows). */
@@ -197,7 +222,7 @@ const kb = (b) => `${(b / 1024).toFixed(0)} KB`;
 export function build({ srcDir = join(DB_DIR, 'src'), outDir = DB_DIR, write = true, built } = {}) {
   const files = sourceFiles(srcDir);
   const { entries: items, invalid } = readSources(files);
-  const { entries, drops, aliasDrops, idRenames } = dedupe(items);
+  const { entries, drops, aliasDrops, idRenames, aliasClashes: clashes } = dedupe(items);
   const obj = encode(entries, built);
   const text = serialize(obj);
   const size = { raw: Buffer.byteLength(text), gzip: gzipSync(text).length };
@@ -207,7 +232,7 @@ export function build({ srcDir = join(DB_DIR, 'src'), outDir = DB_DIR, write = t
     writeFileSync(join(outDir, 'winedb.json'), text);
     writeFileSync(join(outDir, 'STATS.md'), stats);
   }
-  return { files, entries, invalid, drops, aliasDrops, idRenames, obj, text, size, stats };
+  return { files, entries, invalid, drops, aliasDrops, idRenames, aliasClashes: clashes, obj, text, size, stats };
 }
 
 // ---------- Synthetic data for benchmarks and tests ----------
@@ -323,8 +348,9 @@ if (import.meta.url === `file://${process.argv[1]}`) {
   const res = build();
   for (const x of res.invalid) console.error(`invalid ${x.where}: ${x.errors.join('; ')}`);
   for (const d of res.drops) console.log(`duplicate: ${d}`);
+  for (const d of res.aliasClashes) console.log(`alias clash: ${d}`);
   for (const d of res.idRenames) console.log(`id: ${d}`);
   for (const d of res.aliasDrops) console.log(`alias: ${d}`);
-  console.log(`${res.files.length} file(s), ${res.entries.length} wines; ${res.invalid.length} invalid skipped, ${res.drops.length} duplicates dropped, ${res.aliasDrops.length} aliases dropped; winedb.json ${kb(res.size.raw)} raw, ${kb(res.size.gzip)} gzipped`);
+  console.log(`${res.files.length} file(s), ${res.entries.length} wines; ${res.invalid.length} invalid skipped, ${res.drops.length} duplicates dropped, ${res.aliasClashes.length} alias clashes, ${res.aliasDrops.length} aliases dropped; winedb.json ${kb(res.size.raw)} raw, ${kb(res.size.gzip)} gzipped`);
   process.exit(res.invalid.length && !args.includes('--lenient') ? 1 : 0);
 }

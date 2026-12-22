@@ -75,8 +75,18 @@ and skips invalid ones (exit code 1 unless `--lenient`). It drops duplicates:
 the same folded producer, wine, type and appellation (or region) in two
 places keeps the higher-confidence entry and its aliases are merged in. The
 appellation is part of the identity because unrelated estates can fold to the
-same name (Château de Seguin and Château Seguin). A reused `id` gets a `-2`
-suffix. Every drop and rename is printed.
+same name (Château de Seguin and Château Seguin). Folding the producer drops
+house words ("Domaine Dujac" = "Dujac") but keeps family words ("Dujac Fils &
+Père", the négociant, is another producer). Folding the wine name drops only
+articles and house words the producer's name repeats, so every other word keeps
+two wines apart: "Vineyard Selection" vs "Cellar Selection", "Oakville Estate"
+vs "Oakville", "Chablis Domaine" vs "Chablis". The build also reports an alias
+that is another entry's name for the same producer ("Keenan Cabernet
+Sauvignon" on the Spring Mountain District Cabernet beside a plain "Cabernet
+Sauvignon" entry): one wine entered twice, or a misleading alias; fix the
+source. A reused `id` gets a `-2` suffix. Every drop, clash and rename is
+printed; keep the build at 0 duplicates dropped and 0 alias clashes by removing
+the redundant source line.
 
 Commit `winedb.json` and `STATS.md` after a build: the app loads the built file,
 not the sources.
