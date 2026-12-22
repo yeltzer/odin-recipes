@@ -109,3 +109,10 @@ test('ocrMatchScore is 0..1 and higher for a readable label', () => {
   assert.ok(good > 0.75 && good <= 1, String(good));
   assert.equal(bad, 0);
 });
+
+test('a rare appellation read on the label can name the wine, but never across a grape clash', () => {
+  const hm = ocrCandidates('DUCKH0RN Howell Mtn', db).strong;
+  assert.ok(hm && /Howell Mountain/.test(hm.wine), 'Howell Mountain wine expected');
+  const clash = ocrCandidates('DUCKHORN Howell Mountain Merlot', db);
+  if (clash.strong) assert.match(clash.strong.wine, /Merlot/, 'a confident pick must not be a different grape');
+});

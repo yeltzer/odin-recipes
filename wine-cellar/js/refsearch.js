@@ -339,14 +339,15 @@ export function ocrCandidates(text, db, { limit = 6 } = {}) {
     // Named by the wine alone ("Monte Bello", "Insignia"): only a suggestion.
     if (pc < 0.5 && !(w && w.cover >= 0.7 && w.top >= STRONG_WORD)) continue;
     // Which of the producer's wines it is rests on a distinctive word, not "Napa Valley Cabernet".
-    const wineNamed = !w || w.top >= STRONG_WORD;
-    scored.push({ i, s, pc, wc, wineNamed, named: fullName || e.core.some((t) => !x.places.has(t)) });
+    // …or on a rare appellation read on the label ("Howell Mountain"), when the rest of the wine's name fits.
+    const wineNamed = !w || w.top >= STRONG_WORD || (pl.top >= STRONG_WORD && wc != null && wc >= 0.6);
+    scored.push({ i, s, pc, wc, wineNamed, clash: !!grapeClash, named: fullName || e.core.some((t) => !x.places.has(t)) });
   }
   scored.sort((a, b) => b.s - a.s || a.i - b.i);
   const keep = scored.filter((r) => r.s >= 0.38).slice(0, limit);
   const candidates = keep.map((r) => ({ entry: db.entry(r.i), score: Math.round(Math.min(1, r.s) * 1000) / 1000, producer: r.pc, wine: r.wc }));
   const [a, b] = keep;
-  const strong = a && a.s >= 0.78 && a.pc >= 0.8 && a.named && a.wineNamed && (a.wc == null || a.wc >= 0.6) && (!b || a.s - b.s >= 0.1) ? candidates[0].entry : null;
+  const strong = a && !a.clash && a.s >= 0.78 && a.pc >= 0.8 && a.named && a.wineNamed && (a.wc == null || a.wc >= 0.6) && (!b || a.s - b.s >= 0.1) ? candidates[0].entry : null;
   return { candidates, strong };
 }
 
