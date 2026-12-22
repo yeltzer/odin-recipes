@@ -269,7 +269,8 @@ async function eraseOcrCache(idb) {
  *  - the app's localStorage and sessionStorage keys ("cellarbook.*");
  *  - the OCR language data tesseract.js cached in IndexedDB;
  *  - the app's Cache Storage caches except the offline app shell (code only),
- *    so the app still opens offline afterwards.
+ *    so the app still opens offline afterwards. That includes the label reader's
+ *    downloaded models (js/paddle.js MODEL_CACHE).
  * Other apps' data on a shared origin is never touched.
  *
  * The database step comes first and is all-or-nothing: if it fails, this

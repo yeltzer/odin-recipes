@@ -38,7 +38,7 @@ The ideas below are common across the category. Cellarbook's code, text, data an
 
 | Seen in | Feature | In Cellarbook |
 |---|---|---|
-| Vivino, CellarTracker, newer AI apps | **Add by photographing the label** | **Add → Take photo.** Two readers. **Claude vision** (with your own API key) identifies producer, cuvée, vintage, grapes and region, and also suggests a producer- and vintage-specific drinking window and a typical value. **On-device OCR** (free, no key; reads English, French, Italian, Spanish, German and Portuguese labels) reads the text and matches vintage, grape, appellation, region, country and bottle size against built-in vocabularies. It reads the photo up to four ways (automatic layout; sparse text on a locally thresholded copy; inverted, for light lettering on dark labels; one text block), stopping as soon as the words name a wine in the reference table. Even garbled words ("Duekhorn … HOWELL MOUNTAIN") are looked up there: a clear match fills in the wine, otherwise a short list of likely wines is offered. Script and decorative lettering often defeat OCR, so **Find wine in the reference table** (type-ahead over producer and wine) is always there as the fallback. You always review the details before saving. |
+| Vivino, CellarTracker, newer AI apps | **Add by photographing the label** | **Add → Take photo.** Two readers. **Claude vision** (with your own API key) identifies producer, cuvée, vintage, grapes and region, and also suggests a producer- and vintage-specific drinking window and a typical value. **On-device OCR** (free, no key) uses PaddleOCR's PP-OCRv6 models, which read ordinary type, script and Fraktur lettering, accents included. The words are looked up in the reference table: a clear match fills in the wine, otherwise a short list of likely wines is offered, and vintage, grape, appellation, region, country and bottle size are matched against built-in vocabularies. If no wine matches and the text doesn't read like real words, the producer and name stay blank and the raw text is shown separately as "Text we read". If the device can't run PaddleOCR, Tesseract (six languages) takes over. **Find wine in the reference table** (type-ahead over producer and wine) is always there as the fallback. You always review the details before saving. |
 | All | **Inventory**: quantity, size, location / bin, price, value, score, notes | **Cellar** view: search, filter by type, readiness and location, six sort orders, +/− bottle buttons, and a "show finished" option. |
 | CellarTracker, InVintory | **Drinking windows**, estimated or set by you | Every wine gets an estimate from about 145 style rules (Barolo, classified Bordeaux, Mosel Spätlese, Vouvray, NV Champagne…), adjusted for price tier and large formats. Type your own window or accept Claude's to override it. The detail view draws the window on a timeline with *peak* and *now* markers. |
 | CellarTracker (drink-up reminders), InVintory (entering prime) | **When to drink** | **Dashboard → Drink plan.** Each wine's remaining bottles are spread across what's left of its window. For example, 12 bottles with three years left works out to about one a quarter. The result is grouped into **Past window**, **This quarter**, **Next quarter**, **Within a year** and **Later**, with "open one" buttons. Windows are guidance, not a guarantee: storage and bottles vary. |
@@ -105,8 +105,8 @@ A lookup costs about $0.14–$0.49: $10 per 1,000 web searches plus tokens (sear
 The privacy policy is [`privacy.html`](privacy.html). It works offline and is precached by the service worker. Its contact and controller details are placeholders (marked in red dashed boxes) that the owner must fill in before publishing.
 
 - **Nothing leaves the device unless you use Claude.** Opening the app contacts only the site that hosts it: fonts, scripts and styles are all served from this folder, and there are no analytics, ads or cookies. A label photo goes to Anthropic only when Claude reads it (reader set to "Claude", or "Auto" with a key). The photo is downscaled to 1280 px and re-encoded, which drops its EXIF/GPS metadata. A drinking-window lookup sends only the details that identify the wine. Both use the user's own key and Anthropic account.
-- **On-device OCR** runs locally. Its first use downloads ~10 MB (compressed; ~17 MB unpacked) of language data from jsDelivr (data, not code), which tesseract.js then keeps in IndexedDB. Starting the engine fails only when the download stops making progress (90 s without progress, 270 s in all; 30 s once cached).
-- **Erasing.** `eraseEverything()` in `js/db.js` removes every wine, history entry and setting (the API key included), the app's `cellarbook.*` local/session storage keys, tesseract.js's language cache (only its `*.traineddata` entries in idb-keyval's `keyval-store`, and the database itself if nothing else is in it), and every `cellarbook-*` cache except the app shell, so the app still opens offline. It never touches other apps' data on a shared origin. `db.clearCellar()` still erases only wines and history.
+- **On-device OCR** runs locally, in a Web Worker. Its first use downloads ~16 MB of models from jsDelivr (data, not code; pinned version, SHA-256 checked before every use) and the engine from this site (~3 MB compressed, 10.6 MB unpacked). The models are kept in the `cellarbook-ocr-models-1` cache and the engine in the vendor cache, so later scans work offline. Only if that reader can't be downloaded, started or run does the app fetch Tesseract's language data (~10 MB compressed; ~17 MB unpacked), which tesseract.js keeps in IndexedDB. The two engines are never in memory together. Starting Tesseract fails only when the download stops making progress (90 s without progress, 270 s in all; 30 s once cached).
+- **Erasing.** `eraseEverything()` in `js/db.js` removes every wine, history entry and setting (the API key included), the app's `cellarbook.*` local/session storage keys, tesseract.js's language cache (only its `*.traineddata` entries in idb-keyval's `keyval-store`, and the database itself if nothing else is in it), and every `cellarbook-*` cache except the app shell (the label reader's models included), so the app still opens offline. It never touches other apps' data on a shared origin. `db.clearCellar()` still erases only wines and history.
 - **Shared origin.** Every GitHub Pages site under one `<user>.github.io` shares a single origin, so any of them can read this app's IndexedDB, including a saved API key. Hosting the app on its own origin (a custom domain, or a dedicated `<name>.github.io` user site) is safer.
 - **Everything is escaped.** Wine names, notes, history entries and anything imported or read from a label are inserted into the page as text, never as HTML. Label photos are shown only if they are plain base64 JPEG/PNG/WebP/GIF data URLs.
 - **Imports are validated.** A JSON backup or CSV file is checked field by field (`js/sanitize.js`): types, number ranges, text length, dates, ids and photos. Records that can't be read are skipped and counted.
@@ -114,7 +114,7 @@ The privacy policy is [`privacy.html`](privacy.html). It works offline and is pr
 - **Backups are complete.** A JSON backup holds your wines, history, storage units, each bottle's slot and the monthly value history. Slots are checked against the units on restore, so none points at a missing unit or is claimed twice.
 - **Several tabs.** Each change is announced to the app's other open tabs, which reload. Changes re-read the stored wine first, so an out-of-date tab can't overwrite a newer change.
 - **Storage.** After your first save the app asks the browser to keep its data persistent. **Settings → Your data** shows how much space it uses. If storage is full, you get a clear message and nothing is half-saved.
-- **Content-Security-Policy.** `index.html` allows scripts, workers, fonts and styles only from this site (plus `'wasm-unsafe-eval'` for the OCR engine), and network requests only to this site, `api.anthropic.com` and `cdn.jsdelivr.net` (OCR language data). `privacy.html` allows nothing but this site.
+- **Content-Security-Policy.** `index.html` allows scripts, workers, fonts and styles only from this site (plus `'wasm-unsafe-eval'` for the OCR engine), and network requests only to this site, `api.anthropic.com` and `cdn.jsdelivr.net` (OCR models and language data). `privacy.html` allows nothing but this site.
 - **Exports.** CSV exports guard against spreadsheet formula injection. Your cellar, your history (History → Export CSV) and a full JSON backup can each be exported.
 
 ## Third-party code and licences
@@ -124,18 +124,24 @@ All third-party code is vendored, pinned and served from this folder, so nothing
 | Component | Files | Licence | Source |
 |---|---|---|---|
 | `@anthropic-ai/sdk` 1.23.0 | `vendor/anthropic-sdk-1.23.0/sdk.bundle.mjs`, `json-schema.bundle.mjs` | Apache-2.0 (earlier contributions MIT); bundles @opentelemetry/api (Apache-2.0), standardwebhooks, @stablelib/base64, buffer, esm.sh shims (MIT), qs-derived code, ieee754 (BSD-3), fast-sha256 (Unlicense) | esm.sh's self-contained `es2022/*.bundle.mjs` builds of the npm package |
+| onnxruntime-web 1.18.0 | `vendor/onnxruntime-web-1.18.0/ort.wasm-core.min.js`, `ort-wasm-simd.wasm` | MIT (`ThirdPartyNotices.txt` alongside) | npm tarball, `dist/esm/` and `dist/` |
+| PP-OCRv6 small models (16-bit ONNX) | downloaded at first OCR use from `cdn.jsdelivr.net/npm/@arcships/light-ocr-model-ppocrv6-small@0.3.4/…` | Apache-2.0 (`vendor/ppocrv6-models-LICENSE.txt`) | not bundled: data, ~16 MB; hashes in `js/paddle.js` |
 | tesseract.js 5.1.1 | `vendor/tesseract.js-5.1.1/tesseract.min.js`, `worker.min.js` | Apache-2.0 | npm tarball, `dist/` |
 | tesseract.js-core 5.1.1 | `vendor/tesseract.js-core-5.1.1/tesseract-core-lstm.wasm.js`, `tesseract-core-simd-lstm.wasm.js` | Apache-2.0; the WASM contains Tesseract, Leptonica, libjpeg, libpng, libtiff, zlib, giflib, libwebp and openlibm (notices in `licenses/`) | npm tarball |
 | Archivo (variable, wght 400–800, wdth 62–100) | `fonts/archivo-*.woff2`, `css/fonts.css` | SIL OFL 1.1 (`fonts/OFL.txt`) | the files Google Fonts serves (archivo v25) |
-| Tesseract language data (eng, fra, ita, spa, deu, por, `4.0.0_best_int`) | downloaded at first OCR use from `cdn.jsdelivr.net/npm/@tesseract.js-data/…` | Apache-2.0 (tessdata_best; `vendor/tessdata_best-LICENSE.txt`) | not bundled: it is data, not code, and ~10 MB compressed |
+| Tesseract language data (eng, fra, ita, spa, deu, por, `4.0.0_best_int`) | downloaded only if the fallback is needed, from `cdn.jsdelivr.net/npm/@tesseract.js-data/…` | Apache-2.0 (tessdata_best; `vendor/tessdata_best-LICENSE.txt`) | not bundled: it is data, not code, and ~10 MB compressed |
 
-Only the LSTM cores are vendored, because the app always runs Tesseract in LSTM-only mode (`createWorker(langs, 1)`). tesseract.js picks the SIMD build when the device supports it. The OCR worker starts from its own file (`workerBlobURL: false`), so the CSP needs no `blob:` workers. The service worker keeps the vendored files in a `cellarbook-vendor-1` cache, filling it on first use. That cache outlives app-shell version bumps, so on-device reading keeps working offline after its first run.
+onnxruntime-web is held at 1.18.0 on purpose: it is the last release with a single-threaded WASM build. Later ones declare a shared memory of up to 4 GB, which iPhones may refuse, and are larger. The build needs WASM SIMD (Safari 16.4+); older browsers get Tesseract.
+
+Only the LSTM cores of Tesseract are vendored, because the app always runs Tesseract in LSTM-only mode (`createWorker(langs, 1)`). tesseract.js picks the SIMD build when the device supports it. The OCR worker starts from its own file (`workerBlobURL: false`), so the CSP needs no `blob:` workers. The service worker keeps the vendored files in a `cellarbook-vendor-1` cache, filling it on first use. That cache outlives app-shell version bumps, so on-device reading keeps working offline after its first run.
 
 SHA-256 of the vendored files, to check them against their sources:
 
 ```
 92924589f5894bf5111624594fdcacba6c9f5a26bcf2d75744efc8e12fc70ea7  vendor/anthropic-sdk-1.23.0/sdk.bundle.mjs
 e537585987e6ecefce308f700bb99c061eb4b39a6e628ac60b153ad20bdc1163  vendor/anthropic-sdk-1.23.0/json-schema.bundle.mjs
+f3548206094b42c66f5b4e37f1c1e36e1e5cc29b659f34f0509eb61d6b5ee594  vendor/onnxruntime-web-1.18.0/ort.wasm-core.min.js
+f533b5f21790563d7556c611c3835ac65848ee326da2689aac54ed7d9cc8c6a4  vendor/onnxruntime-web-1.18.0/ort-wasm-simd.wasm
 a8e29918d098b2b06e1012bdaeffb4aec0445c5d5654709023e0bd1f442a80e8  vendor/tesseract.js-5.1.1/tesseract.min.js
 aca1229639fc9907d86f96e825955a2b7c5716d17f3bc3acd71f9c7ab66181fc  vendor/tesseract.js-5.1.1/worker.min.js
 8f04aa0cc81e7bde33f80e92fa01a7a665f0b4884d098acf5de9c7104a11dfaa  vendor/tesseract.js-core-5.1.1/tesseract-core-lstm.wasm.js
@@ -145,7 +151,7 @@ e3a28eade21a900c7155a247757f4b2834c07bb7ef07ad7efa55cebaac1e8f5e  fonts/archivo-
 332e6f66de84927cdffc60894e4e186ced783f5cb4b3e88200f45b7c1d306810  fonts/archivo-vietnamese.woff2
 ```
 
-To update a component, download the new release into a new versioned folder, add its licence files, change the path in `js/label.js` and the `VENDOR` list in `sw.js`, and update this table and the notices file. The vendored SDK bundle is also exercised by `tests/label.test.mjs` with a canned `fetch`.
+To update a component, download the new release into a new versioned folder, add its licence files, change the path in `js/label.js` or `js/paddle-worker.js` and the `VENDOR` list in `sw.js`, and update this table and the notices file. The vendored SDK bundle is also exercised by `tests/label.test.mjs` with a canned `fetch`.
 
 ## Legal
 
@@ -168,7 +174,11 @@ wine-cellar/
   js/windows.js         drinking-window estimates, reference windows and their precedence, readiness, quarterly drink plan (pure, tested)
   js/winedb.js          reference table: load, match a wine, window for an entry (pure apart from the fetch, tested)
   data/winedb/          reference table: sources (src/*.jsonl), built winedb.json, README
-  js/label.js           photo resize, on-device OCR, Claude vision, label-text parser
+  js/label.js           photo resize, on-device OCR (engine choice, Tesseract fallback), Claude vision, label-text parser
+  js/paddle.js          PaddleOCR: model download, check and cache; worker lifecycle
+  js/paddle-worker.js   Web Worker running the two networks with onnxruntime-web
+  js/paddle-core.js     text-box finding, cropping, CTC decoding, line layout (pure, tested)
+  js/labeltext.js       read text → fields: splits run-together words, matches wines, holds back gibberish (pure, tested)
   js/refsearch.js       reference-table type-ahead search; OCR words → likely reference wines
   js/lookup.js          published drinking windows: Claude + web search, source checking, cost (pure, tested)
   js/charts.js          dependency-free SVG charts (bar, line, proportion) with tooltips + table views
@@ -181,10 +191,11 @@ wine-cellar/
   js/sample.js          sample cellar for trying the app
   sw.js, manifest.webmanifest, icons/   offline + install
   fonts/                Archivo woff2 subsets + OFL.txt
-  vendor/               tesseract.js, tesseract.js-core, @anthropic-ai/sdk (pinned, with licences; THIRD_PARTY_NOTICES.txt)
+  vendor/               onnxruntime-web, tesseract.js, tesseract.js-core, @anthropic-ai/sdk (pinned, with licences; THIRD_PARTY_NOTICES.txt)
   tests/                unit tests (node --test):
     windows.test.mjs, windows-tz.test.mjs   drinking windows, readiness, drink plan, time zones
     label.test.mjs                          label-text parser, Claude request and error handling
+    paddle.test.mjs, labeltext.test.mjs     label reader: boxes, decoding, model checks; word splitting, gibberish gate
     lookup.test.mjs, vintage.test.mjs       web lookup (mocked client), vintage quality, window provenance
     reference.test.mjs                      reference windows: vintage adjustment, precedence, provenance, storage
     winedb.test.mjs, winedb-reported.test.mjs   reference matching; known matching problems (todo)

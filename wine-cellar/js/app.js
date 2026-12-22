@@ -5,7 +5,8 @@ import {
   setReferenceResolver, referenceFields, referenceWouldApply, activeWindowSource, REF_FIELDS,
 } from './windows.js';
 import { loadWineDb, matchWine, entryLabel } from './winedb.js';
-import { searchReference, ocrCandidates, ocrMatchScore } from './refsearch.js';
+import { searchReference, ocrMatchScore } from './refsearch.js';
+import { interpretReading } from './labeltext.js';
 import { lookupWindow, lookupToWineFields, estimateLookupCost, formatCost } from './lookup.js';
 import { resizeImage, resizeImageSet, ocrLabel, claudeReadLabel, terminateOcr, BOTTLE_SIZES } from './label.js';
 import { barChart, proportionBars, dataTable, lineChart } from './charts.js';
@@ -1379,7 +1380,7 @@ function renderAdd() {
   const mode = readerMode();
   $('#reader-hint').textContent = {
     claude: `Claude will read the label: the photo is sent to Anthropic with your API key${hasClaudeConsent() ? '' : ' (you’ll be asked first)'}. It identifies the wine and suggests a drinking window and value.`,
-    ocr: 'On-device text recognition (English, French, Italian, Spanish, German and Portuguese labels) picks out what it can and looks the words up in the reference table. The photo stays on this device. Script and decorative lettering often defeat it: then find the wine by name below, or add an Anthropic API key in Settings for full wine recognition.',
+    ocr: 'On-device text recognition (English, French, Italian, Spanish, German and Portuguese labels) reads the label and looks the words up in the reference table. The photo stays on this device. The first scan downloads the reader (about 19 MB); after that it works offline. If it can’t make out the lettering, find the wine by name below, or add an Anthropic API key in Settings for full wine recognition.',
     off: 'Label reading is off. The photo will be attached to the bottle.',
   }[mode];
   if (!$('#add-form-host').innerHTML) showForm({});
@@ -1526,6 +1527,7 @@ async function readLabel(dataUrl, ocrUrl = dataUrl, forceMode = '') {
   };
   let scanRef = null; // { entry } or { candidates } from the reference table, for the form
   let ocrWeak = false; // on-device reading found no wine: offer the other ways in
+  let readText = ''; // what the on-device reader saw, shown as such when no wine is matched
   const runOcr = async () => {
     prog.classList.remove('indeterminate');
     setProg(0.02, 'Loading text recognition…');
@@ -1537,25 +1539,20 @@ async function readLabel(dataUrl, ocrUrl = dataUrl, forceMode = '') {
       ? `Loading text recognition… ${Math.round(p * 100)}%`
       : phase === 'retrying' ? `Reading label another way… ${Math.round(p * 100)}%` : `Reading label… ${Math.round(p * 100)}%`),
     { score: (text) => (tbl ? ocrMatchScore(text, tbl) : 0) });
-    const f = { ...(res.fields || {}) };
     await tblP;
-    const found = tbl ? ocrCandidates(res.texts || [res.rawText || ''], tbl) : { candidates: [], strong: null };
-    if (found.strong) {
-      // The table's spelling beats the reader's ("Duekhorn" → Duckhorn Vineyards).
-      f.producer = found.strong.producer;
-      if (found.strong.wine) f.name = found.strong.wine; else delete f.name;
-      scanRef = { entry: found.strong };
-    } else if (found.candidates.length) {
-      scanRef = { candidates: found.candidates.map((c) => c.entry) };
-    }
-    return f;
+    const read = interpretReading(res, tbl);
+    readText = read.readText;
+    if (read.entry) scanRef = { entry: read.entry };
+    else if (read.candidates.length) scanRef = { candidates: read.candidates };
+    return read.fields;
   };
   const ocrMessage = (f) => {
     if (scanRef?.entry) return `Matched the label to ${entryLabel(scanRef.entry)} in the reference table. Check the details and save.`;
     if (scanRef?.candidates) return 'Read part of the label. Is it one of the wines listed below the name? If not, find it by name above, or type the details.';
     ocrWeak = true;
     const claude = state.settings.apiKey ? '' : ' Claude can read most labels: add an Anthropic API key in Settings.';
-    if (Object.keys(f).length > 1) return `Couldn’t match this label to a wine. Here’s what could be read, which may be garbled: check it, find the wine by name above, or type the details.${claude}`;
+    if (f.producer) return `This wine isn’t in the reference table. The details below are as printed on the label: check them, or find the wine by name above.${claude}`;
+    if (f.vintage || f.region || f.varietal) return `Couldn’t make out which wine this is, so the producer and name are left blank. Find the wine by name above, or type them.${claude}`;
     return `Couldn’t read this label. On-device text recognition often can’t read script or decorative lettering. Find the wine by name above, or type the details.${claude}`;
   };
   let fields = {};
@@ -1600,6 +1597,7 @@ async function readLabel(dataUrl, ocrUrl = dataUrl, forceMode = '') {
   else { showForm({ ...fields, photo: pendingPhoto }, message); $('#add-form-host form')?.offerScanRef?.(scanRef); }
   $('#add-form-host form')?.setValueNote?.(fields.valueUsd);
   if (ocrWeak) showScanHelp();
+  if (readText && !scanRef?.entry) showReadText(readText);
   // Opted in under Settings (which explains that this sends the wine's details to Anthropic).
   if (claudeRead && state.settings.lookupAfterScan === 'on') $('#add-form-host form')?.startLookup?.({ auto: true });
 }
@@ -1610,6 +1608,12 @@ function hideScanHelp() {
   const el = $('#scan-help');
   el.hidden = true;
   el.replaceChildren();
+  $('#scan-text').hidden = true;
+}
+/** The reader's raw text, labelled as that: it may be garbled, so it never goes in the form unchecked. */
+function showReadText(text) {
+  $('#scan-text p').textContent = text;
+  $('#scan-text').hidden = false;
 }
 function showScanHelp() {
   const el = $('#scan-help');
@@ -2746,7 +2750,7 @@ function setupSettings() {
   $('#clear-all').addEventListener('click', async () => {
     if (!confirm('Erase all Cellarbook data on this device?\n\nThis removes every wine, your history, storage map, settings and your Anthropic API key, and the on-device text-recognition data. Export a backup first if you might want it.\n\nPhotos already sent to Anthropic are kept by Anthropic under its own rules.')) return;
     try {
-      await terminateOcr(); // a running OCR worker holds its language cache open
+      await terminateOcr(); // a running OCR worker holds its language cache open, and a download would refill the cache
       await eraseEverything();
     } catch (err) {
       dbError(err, 'erase');

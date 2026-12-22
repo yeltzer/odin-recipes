@@ -84,7 +84,7 @@
             <li>your storage map and a monthly record of your cellar’s value;</li>
             <li>your settings, including your Anthropic API key if you add one (unless you choose to keep it only until you close the tab), and whether you allowed label photos to be sent to Anthropic.</li>
           </ul>
-          <p>The app also keeps its own files (code, styles, fonts and icons) in the browser’s cache so that it works offline, and, if you use on-device text recognition, the language data for it (see section 5).</p>
+          <p>The app also keeps its own files (code, styles, fonts and icons) in the browser’s cache so that it works offline, and, if you use on-device text recognition, the model or language data for it (see section 5).</p>
           <p>If you install the app on a phone, your device’s own backup (for example iCloud or Google backup) may include this storage, depending on your device settings. That backup is governed by your device provider’s terms, not by us.</p>
         </section>
 
@@ -113,7 +113,7 @@
 
         <section aria-labelledby="ocr">
           <h2 id="ocr">5. On-device text recognition</h2>
-          <p>On-device reading runs entirely on your device: the photo never leaves it. The recognition engine is part of the app. The first time you use it, the app downloads language data (about 15&nbsp;MB, for six languages) from the public jsDelivr network (<code>cdn.jsdelivr.net</code>). That download contains no information about you or your wines, but jsDelivr and its network providers see your IP address and the files requested, as for any download (see the <a href="https://www.jsdelivr.com/terms/privacy-policy-jsdelivr-net" rel="noopener noreferrer">jsDelivr privacy policy</a>). The data is then kept on your device, so later scans don’t download it again.</p>
+          <p>On-device reading runs entirely on your device: the photo never leaves it. The recognition engine is part of the app. The first time you use it, the app downloads the models it reads with (about 16&nbsp;MB) from the public jsDelivr network (<code>cdn.jsdelivr.net</code>). If your device can’t run that reader, an older one is used instead, and its language data (about 10&nbsp;MB, for six languages) is downloaded from the same place. That download contains no information about you or your wines, but jsDelivr and its network providers see your IP address and the files requested, as for any download (see the <a href="https://www.jsdelivr.com/terms/privacy-policy-jsdelivr-net" rel="noopener noreferrer">jsDelivr privacy policy</a>). The data is then kept on your device, so later scans don’t download it again.</p>
         </section>
 
         <section aria-labelledby="network">
@@ -127,7 +127,7 @@
               <tbody>
                 <tr><td data-label="Service">The site hosting the app (GitHub Pages, for the web version)</td><td data-label="When">When you open or update the app</td><td data-label="What it receives">Your IP address and the app files requested. GitHub keeps server logs under the <a href="https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement" rel="noopener noreferrer">GitHub privacy statement</a>. None of your cellar data is sent.</td></tr>
                 <tr><td data-label="Service">Anthropic (<code>api.anthropic.com</code>)</td><td data-label="When">Only when you use label reading with Claude or a drinking-window lookup</td><td data-label="What it receives">What sections 3 and 4 describe, and your IP address</td></tr>
-                <tr><td data-label="Service">jsDelivr (<code>cdn.jsdelivr.net</code>)</td><td data-label="When">The first time you use on-device text recognition</td><td data-label="What it receives">Your IP address and the language files requested</td></tr>
+                <tr><td data-label="Service">jsDelivr (<code>cdn.jsdelivr.net</code>)</td><td data-label="When">The first time you use on-device text recognition</td><td data-label="What it receives">Your IP address and the model or language files requested</td></tr>
               </tbody>
             </table>
           </div>

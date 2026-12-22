@@ -7,8 +7,9 @@ under its own licence; the full licence texts are in the files named here
 copies of the upstream releases; their SHA-256 hashes are listed in
 wine-cellar/README.md ("Third-party code and licences").
 
-Nothing executable is downloaded at run time. The only third-party download
-is data: the Tesseract language files (see "Language data" at the end).
+Nothing executable is downloaded at run time. The only third-party downloads
+are data: the label reader's models and, if the fallback reader is needed, the
+Tesseract language files (see "Downloaded, not bundled" at the end).
 
 
 1. Anthropic TypeScript SDK (@anthropic-ai/sdk) 1.23.0
@@ -88,9 +89,33 @@ is data: the Tesseract language files (see "Language data" at the end).
    (https://github.com/Omnibus-Type/Archivo)
 
 
-Language data (downloaded, not bundled)
----------------------------------------
-On-device text recognition downloads language data on first use from
+5. ONNX Runtime Web (onnxruntime-web) 1.18.0
+   Files:    vendor/onnxruntime-web-1.18.0/ort.wasm-core.min.js (dist/esm/)
+             vendor/onnxruntime-web-1.18.0/ort-wasm-simd.wasm (dist/)
+   Source:   https://registry.npmjs.org/onnxruntime-web/-/onnxruntime-web-1.18.0.tgz
+   Licence:  MIT - vendor/onnxruntime-web-1.18.0/LICENSE.txt
+   Copyright (c) Microsoft Corporation
+   Components it contains and their licences:
+             vendor/onnxruntime-web-1.18.0/ThirdPartyNotices.txt
+   Both licence files are the ones in the v1.18.0 tag of microsoft/onnxruntime.
+
+
+Downloaded, not bundled
+-----------------------
+PP-OCRv6 small text detection and recognition models (and the recogniser's
+character list), from PaddleOCR. Downloaded on the first on-device scan from
+https://cdn.jsdelivr.net/npm/@arcships/light-ocr-model-ppocrv6-small@0.3.4/bundle/
+(webgpu/det/inference.onnx, webgpu/rec/inference.onnx, rec/dictionary.json) and
+checked against the SHA-256 hashes in js/paddle.js.
+   Licence:  Apache License 2.0 - vendor/ppocrv6-models-LICENSE.txt
+   Copyright (c) PaddlePaddle Authors. The package converts PaddlePaddle's
+   official models to 16-bit ONNX; it is also Apache License 2.0. Its NOTICE:
+     light-ocr
+     Copyright 2026 light-ocr contributors
+     This product includes software developed by the light-ocr contributors.
+js/paddle-core.js follows PaddleOCR's published pre- and post-processing.
+
+If that reader can't be used, the fallback (Tesseract) downloads language data from
 https://cdn.jsdelivr.net/npm/@tesseract.js-data/<lang>/4.0.0_best_int
 (eng, fra, ita, spa, deu, por). The data comes from tesseract-ocr/tessdata_best
 (Copyright Google and the Tesseract authors) under the Apache License 2.0:

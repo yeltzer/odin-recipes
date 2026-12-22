@@ -183,6 +183,10 @@
           <p class="muted small" id="reader-hint"></p>
           <div class="progress" id="scan-progress" hidden><span></span><em></em></div>
           <div class="scan-actions" id="scan-help" hidden></div>
+          <section class="scan-text" id="scan-text" aria-labelledby="scan-text-h" hidden>
+            <h3 id="scan-text-h">Text we read <span class="muted">(may contain mistakes)</span></h3>
+            <p></p>
+          </section>
           <div class="ref-search" id="ref-search">
             <label for="ref-search-input" id="ref-search-label">Find wine in the reference table</label>
             <div class="combo">
@@ -310,10 +314,12 @@
           <details class="licences">
             <summary>Open-source components</summary>
             <ul class="small">
-              <li><a href="vendor/tesseract.js-5.1.1/LICENSE.txt">tesseract.js 5.1.1</a> and <a href="vendor/tesseract.js-core-5.1.1/LICENSE.txt">tesseract.js-core 5.1.1</a> (on-device text recognition): Apache License 2.0. The engine includes Tesseract (Apache 2.0), Leptonica, libjpeg, libpng, libtiff, zlib, giflib, libwebp and openlibm under their own licences.</li>
+              <li><a href="vendor/onnxruntime-web-1.18.0/LICENSE.txt">ONNX Runtime Web 1.18.0</a> (runs the on-device label reader): MIT License, with <a href="vendor/onnxruntime-web-1.18.0/ThirdPartyNotices.txt">third-party components</a> under their own licences.</li>
+              <li><a href="vendor/ppocrv6-models-LICENSE.txt">PaddleOCR PP-OCRv6 models</a> (downloaded on first use): Apache License 2.0.</li>
+              <li><a href="vendor/tesseract.js-5.1.1/LICENSE.txt">tesseract.js 5.1.1</a> and <a href="vendor/tesseract.js-core-5.1.1/LICENSE.txt">tesseract.js-core 5.1.1</a> (fallback text recognition): Apache License 2.0. The engine includes Tesseract (Apache 2.0), Leptonica, libjpeg, libpng, libtiff, zlib, giflib, libwebp and openlibm under their own licences.</li>
               <li><a href="vendor/anthropic-sdk-1.23.0/LICENSE">Anthropic TypeScript SDK 1.23.0</a>: Apache License 2.0, with components under MIT, BSD and Unlicense terms.</li>
               <li><a href="fonts/OFL.txt">Archivo typeface</a>: SIL Open Font License 1.1.</li>
-              <li><a href="vendor/tessdata_best-LICENSE.txt">Tesseract language data</a> (downloaded on first use): Apache License 2.0.</li>
+              <li><a href="vendor/tessdata_best-LICENSE.txt">Tesseract language data</a> (downloaded only if the fallback is needed): Apache License 2.0.</li>
             </ul>
           </details>
           <p class="muted small">Claude is a trademark of Anthropic, PBC. CellarTracker, Vivino and InVintory are trademarks of their respective owners. Cellarbook is not affiliated with or endorsed by any of them.</p>

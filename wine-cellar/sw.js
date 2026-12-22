@@ -4,36 +4,42 @@
 // - Vendored libraries (vendor/: the OCR engine and the Anthropic SDK): cache-first
 //   in their own cache, filled the first time they're used. Their paths carry
 //   their version, so a cached copy never goes stale, and the cache survives
-//   VERSION bumps (the OCR core is ~4 MB).
+//   VERSION bumps (the label reader's engine is ~11 MB, 3 MB compressed).
+// - The label reader's models (~16 MB, from jsDelivr): not handled here. js/paddle.js
+//   downloads them on the first scan, checks them and keeps them in MODEL_CACHE,
+//   which updates leave alone.
 // - The reference table (data/winedb/winedb.json, ~0.5–1.5 MB): not precached,
 //   since it's only needed once a wine is scanned or typed. The first use
 //   caches it in its own cache; later uses get the cached copy at once while
 //   a fresh copy is fetched in the background for next time. The cache name
 //   carries no VERSION, so app updates keep it; change DATA_CACHE's number
 //   only to throw it away.
-// - Everything else (the Anthropic API, the OCR language data on jsDelivr, POSTs,
+// - Everything else (the Anthropic API, the OCR models and language data on jsDelivr, POSTs,
 //   range requests) goes straight to the network untouched.
 // The fonts are self-hosted (fonts/) and part of the shell.
 // Bump VERSION whenever SHELL changes; bump VENDOR_CACHE's number if a vendored
 // file changes without its path changing. Only caches with our own prefix are
 // ever deleted: on a shared origin (e.g. GitHub Pages) other apps' caches live
 // next to ours. js/db.js eraseEverything() deletes every cache but the shell.
-const VERSION = 'v8';
+const VERSION = 'v9';
 const PREFIX = 'cellarbook-';
 const SHELL_CACHE = `${PREFIX}shell-${VERSION}`;
 const VENDOR_CACHE = `${PREFIX}vendor-1`;
 const DATA_CACHE = `${PREFIX}data-1`;
+const MODEL_CACHE = `${PREFIX}ocr-models-1`; // js/paddle.js
 const WINEDB_PATH = new URL('./data/winedb/winedb.json', self.location.href).pathname;
 const SHELL = [
   './', './index.html', './privacy.html', './css/styles.css', './css/fonts.css', './css/legal.css', './manifest.webmanifest',
   './fonts/archivo-latin.woff2', './fonts/archivo-latin-ext.woff2', './fonts/archivo-vietnamese.woff2',
   './icons/icon.svg', './icons/icon-192.png', './icons/icon-512.png',
-  './js/app.js', './js/db.js', './js/windows.js', './js/label.js', './js/charts.js', './js/csv.js', './js/sample.js',
+  './js/app.js', './js/db.js', './js/windows.js', './js/label.js', './js/labeltext.js', './js/paddle.js', './js/paddle-core.js', './js/paddle-worker.js', './js/charts.js', './js/csv.js', './js/sample.js',
   './js/sanitize.js', './js/winedb.js', './js/refsearch.js', './js/racks.js', './js/ics.js', './js/valuehistory.js', './js/lookup.js', './js/legal.js', './css/racks.css', './css/features.css',
 ];
 // Vendored files we may cache; anything else under vendor/ is left out (and
 // pruned from the vendor cache when a new version activates).
 const VENDOR = [
+  './vendor/onnxruntime-web-1.18.0/ort.wasm-core.min.js',
+  './vendor/onnxruntime-web-1.18.0/ort-wasm-simd.wasm',
   './vendor/tesseract.js-5.1.1/tesseract.min.js',
   './vendor/tesseract.js-5.1.1/worker.min.js',
   './vendor/tesseract.js-core-5.1.1/tesseract-core-lstm.wasm.js',
@@ -55,7 +61,7 @@ self.addEventListener('install', (e) => {
 
 self.addEventListener('activate', (e) => {
   e.waitUntil((async () => {
-    const keep = new Set([SHELL_CACHE, VENDOR_CACHE, DATA_CACHE]);
+    const keep = new Set([SHELL_CACHE, VENDOR_CACHE, DATA_CACHE, MODEL_CACHE]);
     const keys = await caches.keys();
     await Promise.all(keys.filter((k) => k.startsWith(PREFIX) && !keep.has(k)).map((k) => caches.delete(k)));
     const vendor = await caches.open(VENDOR_CACHE);
@@ -150,5 +156,5 @@ self.addEventListener('fetch', (e) => {
     else if (url.pathname === WINEDB_PATH) e.respondWith(cacheFirstRevalidate(e, DATA_CACHE).catch(() => Response.error()));
     else e.respondWith(networkFirst(e));
   }
-  // Anything else: not intercepted (Anthropic API, OCR language data on jsDelivr, ...).
+  // Anything else: not intercepted (Anthropic API, OCR models and language data on jsDelivr, ...).
 });
