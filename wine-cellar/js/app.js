@@ -3112,7 +3112,7 @@ function setupSettings() {
 
   $('#load-sample').addEventListener('click', loadSample);
   $('#clear-all').addEventListener('click', async () => {
-    if (!confirm('Erase all Cellarbook data on this device?\n\nThis removes every wine, your history, storage map, settings and your Anthropic API key, and the on-device text-recognition data. Export a backup first if you might want it.\n\nPhotos already sent to Anthropic are kept by Anthropic under its own rules.')) return;
+    if (!confirm('Erase all Cellarbook data on this device?\n\nThis removes every wine, your history, storage map, settings and your Anthropic API key, and the on-device text-recognition data. Export a backup first if you might want it.\n\nAutomatic backups already on GitHub stay there. Photos already sent to Anthropic are kept by Anthropic under its own rules.')) return;
     try {
       await terminateOcr(); // a running OCR worker holds its language cache open, and a download would refill the cache
       await backup.disconnect(); // stop a backup in progress; what is on GitHub stays
