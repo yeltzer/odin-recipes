@@ -192,17 +192,17 @@ test('a second purchase: what would be lost is said, a separate entry suggested;
   await h.withApp(async ({ page }) => {
     await h.openApp(page);
     const save = async (v) => { const f = await addManual(page, v); await f.getByRole('button', { name: 'Add to cellar' }).click(); return f; };
-    await save({ producer: 'Ridge', name: 'Monte Bello', quantity: 3, purchasePrice: 100, value: 250, location: 'Home', purchaseDate: '2023-04-01' });
+    await save({ producer: 'Ridge', name: 'Monte Bello', vintage: 2016, quantity: 3, purchasePrice: 100, value: 250, location: 'Home', purchaseDate: '2023-04-01' });
     await page.waitForFunction(() => !document.getElementById('view-cellar').hidden);
 
     // Only the date differs: adding is still the suggestion, but it says the date is lost.
-    let form = await save({ producer: 'Ridge', name: 'Monte Bello', quantity: 1, purchasePrice: 100, location: 'Home', purchaseDate: '2024-04-01' });
+    let form = await save({ producer: 'Ridge', name: 'Monte Bello', vintage: 2016, quantity: 1, purchasePrice: 100, location: 'Home', purchaseDate: '2024-04-01' });
     let dup = form.locator('.dup-notice');
     await dup.waitFor({ state: 'visible' });
     assert.match(await dup.innerText(), /different purchase date\. Adding to the entry you have won’t keep that/);
     assert.match(await dup.locator('.btn-primary').innerText(), /Add 1 bottle to it/);
 
-    form = await save({ producer: 'Ridge', name: 'Monte Bello', quantity: 6, purchasePrice: 220, location: 'Offsite', purchaseDate: '2025-04-01' });
+    form = await save({ producer: 'Ridge', name: 'Monte Bello', vintage: 2016, quantity: 6, purchasePrice: 220, location: 'Offsite', purchaseDate: '2025-04-01' });
     dup = form.locator('.dup-notice');
     await dup.waitFor({ state: 'visible' });
     assert.match(await dup.innerText(), /different price \(\$220, not \$100\), location and purchase date/);
@@ -212,7 +212,7 @@ test('a second purchase: what would be lost is said, a separate entry suggested;
     assert.deepEqual(wines.map((w) => [w.quantity, w.purchasePrice, w.location]).sort((a, b) => a[0] - b[0]), [[3, 100, 'Home'], [6, 220, 'Offsite']]);
 
     // More of the second purchase goes to the second entry.
-    form = await save({ producer: 'Ridge', name: 'Monte Bello', quantity: 1, purchasePrice: 220, location: 'Offsite', purchaseDate: '2025-04-01' });
+    form = await save({ producer: 'Ridge', name: 'Monte Bello', vintage: 2016, quantity: 1, purchasePrice: 220, location: 'Offsite', purchaseDate: '2025-04-01' });
     dup = form.locator('.dup-notice');
     await dup.waitFor({ state: 'visible' });
     assert.match(await dup.innerText(), /6 in cellar, Offsite/);
@@ -228,5 +228,27 @@ test('a second purchase: what would be lost is said, a separate entry suggested;
     assert.deepEqual([c.paid, c.price], [100, 250]);
     await h.nav(page, 'history');
     assert.match(await page.locator('#history-kpis').innerText(), /\$100 paid for it/);
+  });
+});
+
+test('no year: asked once before saving; sparkling wine and "NV" in the name are not asked', async () => {
+  await h.withApp(async ({ page }) => {
+    await h.openApp(page);
+    const ask = (f) => f.locator('.dup-notice');
+    const form = await addManual(page, { producer: 'Smith Family', name: 'Backyard Red' });
+    await form.getByRole('button', { name: 'Add to cellar' }).click();
+    await ask(form).waitFor({ state: 'visible' });
+    assert.match(await ask(form).innerText(), /Which year is it\?/);
+    assert.equal((await h.dbAll(page, 'wines')).length, 0);
+    await ask(form).getByRole('button', { name: 'Add the year' }).click();
+    assert.equal(await page.evaluate(() => document.activeElement.name), 'vintage');
+    await form.getByRole('button', { name: 'Add to cellar' }).click();
+    await ask(form).getByRole('button', { name: 'It has no year' }).click();
+    await page.waitForFunction(() => !document.getElementById('view-cellar').hidden);
+    assert.equal((await h.dbAll(page, 'wines')).length, 1);
+    const nv = await addManual(page, { producer: 'Smith Family', name: 'House White NV' });
+    await nv.getByRole('button', { name: 'Add to cellar' }).click();
+    await page.waitForFunction(() => !document.getElementById('view-cellar').hidden);
+    assert.equal((await h.dbAll(page, 'wines')).length, 2);
   });
 });

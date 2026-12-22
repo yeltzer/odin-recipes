@@ -223,6 +223,7 @@ test('Settings: match the sample cellar, review, apply', async () => {
     const add = await openAdd(page);
     await add.locator('[name=producer]').fill('Penfolds');
     await add.locator('[name=name]').fill('Shiraz');
+    await add.locator('[name=vintage]').fill('2018');
     await add.getByRole('button', { name: 'Add to cellar' }).click();
     await page.waitForFunction(() => !document.getElementById('view-cellar').hidden);
     const before = await h.dbAll(page, 'wines');

@@ -186,6 +186,7 @@ test('“Use about”: fills, follows the bottle size, goes with the match, save
     assert.equal(await val(page), '', 'gone with the match');
     await useRef(page, 'premium');
     await use.click();
+    await form(page).locator('[name=vintage]').fill('2018');
     await save(page);
     assert.equal((await stored(page)).valueSource, 'reference');
     await h.nav(page, 'add');

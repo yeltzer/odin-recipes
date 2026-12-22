@@ -14,8 +14,8 @@ const KEYS = ['producer', 'name', 'vintage', 'type', 'varietal', 'appellation', 
 const comparable = (ws) => ws.map((w) => Object.fromEntries(KEYS.map((k) => [k, w[k] === undefined || w[k] === null ? '' : String(w[k])])))
   .sort((a, b) => JSON.stringify(a).localeCompare(JSON.stringify(b)));
 
-async function download(page, sel) {
-  await h.nav(page, 'settings');
+async function download(page, sel, { settings = true } = {}) {
+  if (settings) await h.nav(page, 'settings');
   const [dl] = await Promise.all([page.waitForEvent('download'), page.locator(sel).click()]);
   const file = path.join(tmp(), dl.suggestedFilename());
   await dl.saveAs(file);
@@ -48,7 +48,14 @@ test('CSV export → erase → import round-trips the cellar', async () => {
     await page.waitForFunction(() => !document.getElementById('view-cellar').hidden);
     const after = await h.dbAll(page, 'wines');
     assert.equal(after.length, before.length);
-    assert.deepEqual(comparable(after), comparable(before));
+    // Everything in the file comes back as it was. A blank grape or place may now be
+    // filled in from the reference table, so those are compared only where they were set.
+    const key = (w) => `${w.producer}|${w.name}|${w.vintage || ''}|${w.sizeMl}`;
+    const old = new Map(before.map((w) => [key(w), w]));
+    assert.deepEqual(comparable(after.map((w) => {
+      const o = old.get(key(w)) || {};
+      return { ...w, ...Object.fromEntries(['varietal', 'appellation', 'region', 'country'].filter((k) => !o[k]).map((k) => [k, ''])) };
+    })), comparable(before));
     assert.equal((await h.cellarRows(page)).length, before.filter((w) => w.quantity > 0).length);
   });
 });
@@ -197,5 +204,82 @@ test('re-importing the same CSV does not silently duplicate every wine', async (
     await page.waitForTimeout(800);
     const after = (await h.dbAll(page, 'wines')).length;
     assert.ok(after === n || dialogs.log.length > before, `wines ${n} → ${after} with no prompt`);
+  });
+});
+
+const csvFile = (text) => ({ name: 'wines.csv', mimeType: 'text/csv', buffer: Buffer.from(text) });
+const IMPORT = 'Producer,Wine,Vintage,Type,Region,Price,Value,BeginConsume,EndConsume\n'
+  + 'Dunn Vineyards,Howell Mountain Cabernet Sauvignon,2018,,,,,,\n'
+  + 'Cloudy Bay,Sauvignon Blanc,2023,,My own region,30,,,\n'
+  + 'Ridge,Monte Bello,2016,Red,,,200,2030,2035\n'
+  + 'Nobody Known,Backyard Red,2016,Red,,,,,\n';
+
+test('CSV import matches wines to the reference table, keeping what the file says', async () => {
+  await h.withApp(async ({ page }) => {
+    await h.openApp(page);
+    await h.nav(page, 'settings');
+    await page.locator('#import-csv').setInputFiles(csvFile(IMPORT));
+    await h.waitToast(page, /Imported 4 wines\. 2 matched to the reference table/);
+    const by = Object.fromEntries((await h.dbAll(page, 'wines')).map((w) => [w.producer, w]));
+    const dunn = by['Dunn Vineyards'];
+    assert.ok(dunn.refId && dunn.refFrom >= 2028, JSON.stringify(dunn));
+    assert.equal(dunn.region, 'Napa Valley');
+    assert.match(dunn.varietal, /Cabernet/);
+    assert.equal(by['Cloudy Bay'].type, 'White'); // the file didn't say
+    assert.equal(by['Cloudy Bay'].region, 'My own region');
+    assert.deepEqual([by.Ridge.drinkFrom, by.Ridge.drinkBy, by.Ridge.windowSource, by.Ridge.refId], [2030, 2035, 'import', undefined]);
+    assert.equal(by['Nobody Known'].refId, undefined);
+
+    // Totals say what they cover, and guesses in the plan say they are guesses.
+    await h.nav(page, 'dashboard');
+    assert.match(await page.locator('#kpis').innerText(), /\$230[\s\S]*2 of 4 bottles priced; 1 at the price you paid; \$115 a bottle/);
+    let plan = '';
+    for (const t of await h.planCounts(page)) { await page.locator(`#plan-tiles [data-bucket="${t.key}"]`).click(); plan += await page.locator('#plan-list').innerText(); }
+    assert.match(plan, /Backyard Red[\s\S]{0,90}\(estimated\)/);
+    assert.match(plan, /Drink 2030–2035\./);
+  });
+});
+
+test('no prices at all: no "$0" value', async () => {
+  await h.withApp(async ({ page }) => {
+    await h.openApp(page);
+    await h.nav(page, 'settings');
+    await page.locator('#import-csv').setInputFiles(csvFile('Producer,Wine,Vintage\nNobody Known,Backyard Red,2016\n'));
+    await h.waitToast(page, /Imported 1 wine/);
+    await h.nav(page, 'dashboard');
+    const text = await page.locator('#kpis').innerText();
+    assert.match(text, /no prices yet/);
+    assert.doesNotMatch(text, /\$0/);
+  });
+});
+
+test('dashboard reminder to keep a copy: own wines only; saving or "Not now" clears it', async () => {
+  await h.withApp(async ({ page }) => {
+    await h.openApp(page);
+    await h.loadSample(page);
+    const box = page.locator('#copy-reminder');
+    await page.waitForTimeout(200);
+    assert.ok(await box.isHidden(), 'not for sample wines');
+    await h.nav(page, 'settings');
+    await page.locator('#import-csv').setInputFiles(csvFile(IMPORT));
+    await h.waitToast(page, /Imported 4 wines/);
+    await h.nav(page, 'dashboard');
+    await box.waitFor({ state: 'visible' });
+    assert.match(await box.innerText(), /stored only on this device/);
+    const { file } = await download(page, '#copy-save', { settings: false });
+    assert.ok(JSON.parse(fs.readFileSync(file, 'utf8')).wines.length >= 4);
+    await box.waitFor({ state: 'hidden' });
+
+    const setCopy = (v) => page.evaluate(async (val) => (await import('./js/db.js')).db.setSetting('savedCopy', val), v);
+    await setCopy({ at: Date.now() - 40 * 864e5 }); // an old copy, and wines added since
+    await page.reload();
+    await box.waitFor({ state: 'visible' });
+    assert.match(await box.innerText(), /40 days ago, and it has changed since/);
+    await page.locator('#copy-later').click();
+    await box.waitFor({ state: 'hidden' });
+    await page.reload();
+    await h.waitBooted(page);
+    await page.waitForTimeout(300);
+    assert.ok(await box.isHidden(), 'stays away after a reload');
   });
 });

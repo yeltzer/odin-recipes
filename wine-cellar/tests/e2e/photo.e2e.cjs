@@ -68,6 +68,7 @@ test('add by photo with reader off attaches the photo', async () => {
     assert.match(await page.locator('#capture-preview img').getAttribute('src'), /^data:image\/jpeg;base64,/);
     const form = page.locator('#add-form-host form');
     await form.locator('[name=producer]').fill('Photo Only Estate');
+    await form.locator('[name=vintage]').fill('2018');
     await form.getByRole('button', { name: 'Add to cellar' }).click();
     await page.waitForFunction(() => !document.getElementById('view-cellar').hidden);
     const [w] = await h.dbAll(page, 'wines');
@@ -179,6 +180,7 @@ test('Claude reader: low confidence and API errors fall back to the form', async
     assert.match(await notice.innerText(), /Couldn’t read the label|Used on-device reading instead/);
     assert.ok(await page.locator('#capture-preview img').count(), 'photo is kept');
     await page.locator('#add-form-host [name=producer]').fill('Typed After Error');
+    await page.locator('#add-form-host [name=vintage]').fill('2018');
     await page.locator('#add-form-host').getByRole('button', { name: 'Add to cellar' }).click();
     await page.waitForFunction(() => !document.getElementById('view-cellar').hidden);
     const [w] = await h.dbAll(page, 'wines');

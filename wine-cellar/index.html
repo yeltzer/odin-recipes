@@ -42,6 +42,14 @@
           </div>
         </div>
         <p class="notice backup-warning" id="backup-warning" hidden><span></span> <a href="#settings">Open Settings</a></p>
+        <div class="notice copy-reminder" id="copy-reminder" role="region" aria-label="Backup reminder" hidden>
+          <p id="copy-reminder-text"></p>
+          <div class="btn-row">
+            <button class="btn btn-primary btn-sm" type="button" id="copy-save">Save a copy</button>
+            <a class="btn btn-sm" href="#settings">Back up automatically</a>
+            <button class="btn btn-sm btn-ghost" type="button" id="copy-later">Not now</button>
+          </div>
+        </div>
         <div class="kpis" id="kpis"></div>
 
         <section class="panel" aria-labelledby="plan-title">
@@ -89,7 +97,7 @@
           <div class="panel-head">
             <div>
               <h2 id="value-title">Value over time</h2>
-              <p class="muted small" id="value-sub">Last 24 months. Months before Cellarbook started recording are estimated from purchase dates and your history, at today's prices. Values are estimates, not an appraisal.</p>
+              <p class="muted small" id="value-sub">Last 24 months. Months before Cellarbook started recording are estimated from purchase dates and your history, at today's prices. Bottles with no price aren't counted. Values are estimates, not an appraisal.</p>
             </div>
             <button class="btn-text" type="button" data-toggle-table="value" aria-expanded="false" aria-controls="table-value">Show table</button>
           </div>

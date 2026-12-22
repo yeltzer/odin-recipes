@@ -103,3 +103,28 @@ test('offline: after the first visit the app boots from the service worker', asy
     await ctx.setOffline(false);
   });
 });
+
+test('phone at 200% text: Undo is on screen, the wine name has room, nothing overflows', async () => {
+  await h.withApp({ mobile: true }, async ({ page }) => {
+    await h.openApp(page);
+    await h.loadSample(page);
+    await page.evaluate(() => { document.documentElement.style.fontSize = '200%'; });
+    await assertNoOverflow(page, 'dashboard at 200%');
+    await page.locator('#plan-list [data-open]').first().click();
+    const name = await page.locator('#dlg-wine-title').boundingBox();
+    assert.ok(name.width > 180, `name width ${name.width}`);
+    const close = await page.locator('#dlg-wine [data-close]').boundingBox();
+    assert.ok(close.y < name.y + 60, 'close button stays at the top');
+    await page.locator('#dlg-wine [data-close]').click();
+    await page.locator('#plan-list [data-drink]').first().click();
+    await page.getByRole('button', { name: 'Log it' }).click();
+    const undo = page.locator('#toast [data-undo]');
+    await undo.waitFor();
+    await page.waitForTimeout(300);
+    const u = await undo.boundingBox();
+    assert.ok(u.x >= 0 && u.x + u.width <= 390 && u.y >= 0 && u.y + u.height <= 844, JSON.stringify(u));
+    await undo.click();
+    await h.waitToast(page, /./);
+    assert.equal((await h.dbAll(page, 'consumed')).length, await page.evaluate(async () => (await import('./js/sample.js')).SAMPLE_CONSUMED((await import('./js/sample.js')).SAMPLE_WINES.map((w, i) => ({ ...w, id: String(i) }))).length));
+  });
+});

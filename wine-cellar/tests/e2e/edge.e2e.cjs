@@ -222,6 +222,7 @@ test('history dates are correct west of UTC', async () => {
     await h.waitBooted(page);
     await page.locator('#manual-entry').click();
     await page.locator('#add-form-host [name=producer]').fill('TZ Estate');
+    await page.locator('#add-form-host [name=vintage]').fill('2018');
     await page.locator('#add-form-host [name=quantity]').fill('3');
     await page.locator('#add-form-host button[type=submit]').click();
     await page.waitForFunction(() => !document.getElementById('view-cellar').hidden);

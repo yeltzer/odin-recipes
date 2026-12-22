@@ -147,6 +147,7 @@ async function init() {
   setupSettings();
   setupRefBulk();
   setupBackup();
+  setupCopyReminder();
   setupPrices();
   setupDrinkDialog();
   setupTakeOut();
@@ -247,6 +248,53 @@ async function renderBackup() {
   const warn = $('#backup-warning');
   warn.hidden = !backupNeedsYou(cfg);
   if (!warn.hidden) warn.querySelector('span').textContent = cfg.errorCode === 'choose' ? 'Automatic backup is paused: choose which cellar to keep.' : 'Your cellar isn’t being backed up.';
+}
+// ---------- Reminder to keep a copy (only without automatic backup) ----------
+const COPY_KEY = 'savedCopy'; // { at, snoozedUntil }: when a backup file was last saved on this device
+const COPY_EVERY = 30 * 86400000;
+const SAMPLE_IDS = new Set(SAMPLE_WINES.map((w) => `${w.producer}|${w.name}|${w.vintage}`));
+/** What to say, or '' when there is nothing worth reminding about. */
+function copyReminder(saved, now = Date.now()) {
+  const own = state.wines.filter((w) => !SAMPLE_IDS.has(`${w.producer}|${w.name}|${w.vintage}`));
+  if (own.length < 3 || now < (saved?.snoozedUntil || 0)) return '';
+  if (!saved?.at) return 'Your cellar is stored only on this device. If you lose it, or the browser clears its data, the cellar goes too.';
+  if (now - saved.at < COPY_EVERY) return '';
+  const changed = [...state.wines.map((w) => w.updatedAt), ...state.consumed.map((c) => c.date)].some((d) => Date.parse(d) > saved.at);
+  return changed ? `You last saved a copy of your cellar ${agoText(new Date(saved.at).toISOString())}, and it has changed since.` : '';
+}
+async function renderCopyReminder() {
+  const [cfg, saved] = await Promise.all([rawDb.getSetting(BACKUP_KEY, null), rawDb.getSetting(COPY_KEY, null)]).catch(() => [{}, null]);
+  const text = cfg ? '' : copyReminder(saved);
+  $('#copy-reminder').hidden = !text;
+  $('#copy-reminder-text').textContent = text;
+}
+/** Save the full backup file: the share sheet on a phone that offers it for files, else a download. */
+async function saveCopy() {
+  const name = `cellar-backup-${isoDay()}.json`;
+  const json = JSON.stringify(backupData(state));
+  const file = new File([json], name, { type: 'application/json' });
+  let shared = false;
+  if (matchMedia('(pointer: coarse)').matches && navigator.canShare?.({ files: [file] })) {
+    try {
+      await navigator.share({ files: [file] });
+      shared = true;
+    } catch (err) {
+      if (err?.name === 'AbortError') return; // closed without saving: keep reminding
+    }
+  }
+  if (!shared) download(name, json, 'application/json');
+  await rawDb.setSetting(COPY_KEY, { at: Date.now() }).catch(() => {});
+  await renderCopyReminder();
+  toast(shared ? 'Copy saved' : `Saved ${name} to your downloads`);
+}
+function setupCopyReminder() {
+  $('#copy-save').addEventListener('click', saveCopy);
+  $('#copy-later').addEventListener('click', async () => {
+    const saved = await rawDb.getSetting(COPY_KEY, null).catch(() => null);
+    await rawDb.setSetting(COPY_KEY, { ...saved, snoozedUntil: Date.now() + 14 * 86400000 }).catch(() => {});
+    await renderCopyReminder();
+    $('#dash-title').focus();
+  });
 }
 /** Fetch a version and, once confirmed, replace this cellar with it. */
 async function restoreFromGithub(commit) {
@@ -479,6 +527,15 @@ function renderDashboard() {
 
   const bottles = wines.reduce((s, w) => s + Number(w.quantity), 0);
   const value = wines.reduce((s, w) => s + Number(w.quantity) * (Number(w.value) || Number(w.purchasePrice) || 0), 0);
+  // Which bottles that figure covers, and which are only counted at what was paid.
+  const count = (f) => wines.filter(f).reduce((s, w) => s + Number(w.quantity), 0);
+  const priced = count((w) => Number(w.value) > 0 || Number(w.purchasePrice) > 0);
+  const atPaid = count((w) => !(Number(w.value) > 0) && Number(w.purchasePrice) > 0);
+  const cover = [
+    priced < bottles ? `${priced.toLocaleString()} of ${bottles.toLocaleString()} bottles priced` : '',
+    atPaid ? `${atPaid === priced ? 'all' : atPaid.toLocaleString()} at the price you paid` : '',
+    `${money(value / (priced || 1))} a bottle, estimated`,
+  ].filter(Boolean).join('; ');
   const readyBottles = wines.filter((w) => ['ready', 'peak', 'late', 'past'].includes(readiness(w, now)))
     .reduce((s, w) => s + Number(w.quantity), 0);
   const yearStart = new Date(now.getFullYear(), 0, 1);
@@ -491,8 +548,8 @@ function renderDashboard() {
   const valueTitle = fullValue !== shortValue ? ` title="${esc(fullValue)}"` : '';
   $('#kpis').innerHTML = `<p class="ledger">`
     + `<span class="kpi"><span class="kpi-value">${esc(bottles.toLocaleString())}</span> <span class="kpi-label sr-only">Bottles</span><span aria-hidden="true">${bottles === 1 ? 'bottle' : 'bottles'}</span> of <span class="kpi-sub">${esc(plural(wines.length, 'wine'))}</span></span>, `
-    + `<span class="kpi">worth about <span class="kpi-value"${valueTitle}>${esc(shortValue)}${valueTitle ? `<span class="sr-only"> (${esc(fullValue)})</span>` : ''}</span><span class="kpi-label sr-only">Estimated value</span>`
-    + `${bottles ? ` <span class="kpi-sub">(${esc(money(value / bottles))} a bottle, estimated)</span>` : ''}</span>. `
+    + (bottles && !priced ? '<span class="kpi">no prices yet, so no estimated value</span>. ' : `<span class="kpi">worth about <span class="kpi-value"${valueTitle}>${esc(shortValue)}${valueTitle ? `<span class="sr-only"> (${esc(fullValue)})</span>` : ''}</span><span class="kpi-label sr-only">Estimated value</span>`
+    + `${bottles ? ` <span class="kpi-sub">(${esc(cover)})</span>` : ''}</span>. `)
     + `<span class="kpi"><span class="kpi-value">${esc(readyBottles.toLocaleString())}</span> <span class="kpi-label sr-only">Ready to drink</span><span aria-hidden="true">ready to drink</span>`
     + `${bottles ? `<span class="kpi-sub sr-only"> (${Math.round((readyBottles / bottles) * 100)}% of cellar)</span>` : ''}</span>; `
     + `<span class="kpi"><span class="kpi-value">${esc(openedYear.toLocaleString())}</span> <span class="kpi-label">opened in ${now.getFullYear()}</span>${avg ? ` <span class="kpi-sub">(${esc(avg)})</span>` : ''}</span>.`
@@ -510,6 +567,7 @@ function renderDashboard() {
   }
   renderPicks(wines, now);
   renderCharts(wines, now);
+  renderCopyReminder();
 }
 
 function avgRatingText(list) {
@@ -590,14 +648,15 @@ function planItem({ wine: w, count, due, window: win }, now) {
   const monthYear = (d) => d.toLocaleDateString(undefined, { month: 'short', year: 'numeric' });
   // Separate short sentences, e.g. "Drink 2022–2026. Closes this year."
   const parts = [];
+  const guess = roughWindow(w, win);
   if (state.planBucket === 'overdue') {
-    parts.push(`Window closed ${win.to}`, 'Best enjoyed, shared or gifted soon');
+    parts.push(guess ? `Window probably closed around ${win.to} (estimated)` : `Window closed ${win.to}`, 'Best enjoyed, shared or gifted soon');
   } else {
-    parts.push(`Drink ${win.from}–${win.to}`);
+    parts.push(`Drink ${win.from}–${win.to}${guess ? ' (estimated)' : ''}`);
     if (win.to === y) parts.push('Closes this year');
     else if (win.to === y + 1) parts.push('Closes next year');
     else if (w.quantity > 1) parts.push(`About one every ${spacing(w, win, now)}`);
-    if (state.planBucket === 'later') parts.push(`Next one around ${monthYear(due)}`);
+    if (state.planBucket === 'later') parts.push(`Next one around ${due.getFullYear() > y + 1 ? due.getFullYear() : monthYear(due)}`);
     else if (state.planBucket !== 'thisQ' && win.from > y) parts.push(`Ready from ${win.from}`);
   }
   const period = { overdue: 'soon', thisQ: 'this quarter', nextQ: 'next quarter', year: 'within a year', later: 'later' }[state.planBucket];
@@ -2892,6 +2951,7 @@ function wineForm(w, message, onSavedCb, onCancel = null) {
    */
   form.applyScan = (fields, scanPhoto, msg, scanRef = null) => {
     const replaced = isOtherWine(fields, scanRef);
+    delete form.dataset.noVintage;
     if (replaced) clearScanned();
     else if (msg && scanned.size && !scanRef && !fields?.producer && !fields?.name) msg = `${msg} The details below are still from the last photo.`;
     // The same wine in another vintage: the new photo's year is the right one.
@@ -2940,7 +3000,10 @@ function wineForm(w, message, onSavedCb, onCancel = null) {
       : `Claude’s estimate: about ${n}, a typical US price, not converted to your currency. An estimate, not an appraisal.`;
   };
 
-  form.addEventListener('input', () => { form.querySelector('.dup-notice').hidden = true; });
+  form.addEventListener('input', () => { form.querySelector('.dup-notice').hidden = true; delete form.dataset.noVintage; });
+  /** Sparkling and fortified wines mostly carry no year; nor do wines the table or the name calls non-vintage. */
+  const usuallyNV = (d) => ['Sparkling', 'Fortified'].includes(d.type) || /\bn\.?v\b|non[- ]vintage/i.test(d.name)
+    || !!(ref?.entry || refEntry(ref?.fields.refId))?.nv;
   let saving = false;
   form.addEventListener('submit', async (e) => {
     e.preventDefault();
@@ -2956,6 +3019,18 @@ function wineForm(w, message, onSavedCb, onCancel = null) {
     if (!data.producer && !data.name) {
       toast('Add a producer or wine name', true);
       form.producer.focus();
+      return;
+    }
+    // No year: ask once, rather than quietly file the wine as non-vintage.
+    if (!w.id && !data.vintage && !form.dataset.noVintage && !usuallyNV(data)) {
+      const box = form.querySelector('.dup-notice');
+      box.innerHTML = `<p><strong>Which year is it?</strong> When to drink it depends on the year, usually on the front label.</p>
+        <div class="btn-row"><button type="button" class="btn btn-primary" data-add-year>Add the year</button>
+        <button type="button" class="btn" data-no-year>It has no year</button></div>`;
+      box.hidden = false;
+      box.querySelector('[data-add-year]').onclick = () => { box.hidden = true; form.vintage.focus(); };
+      box.querySelector('[data-no-year]').onclick = () => { form.dataset.noVintage = '1'; form.requestSubmit(); };
+      box.querySelector('[data-add-year]').focus();
       return;
     }
     const photo = (await newPhoto) || safePhoto(w);
@@ -3509,21 +3584,24 @@ function setupSettings() {
   $('#export-csv').addEventListener('click', () => download(`cellar-${isoDay()}.csv`, toCSV(state.wines), 'text/csv'));
   $('#export-history-csv').addEventListener('click', exportHistory);
   $('#export-history').addEventListener('click', exportHistory);
-  $('#export-json').addEventListener('click', () => download(`cellar-backup-${isoDay()}.json`,
-    JSON.stringify(backupData(state)), 'application/json'));
+  $('#export-json').addEventListener('click', saveCopy);
   $('#import-csv').addEventListener('change', async (e) => {
     const file = e.target.files[0];
     e.target.value = '';
     if (!file) return;
     if (file.size > MAX_CSV_BYTES) { toast(`That file is too large (${fmtBytes(file.size)}). CSV imports must be under ${fmtBytes(MAX_CSV_BYTES)}.`, true); return; }
     let records;
+    const typed = new Set(); // rows that say what type the wine is
     try {
       const wines = rowsToWines(parseCSV(await readTextFile(file)));
       const now = new Date().toISOString();
       const seen = new Set(state.wines.map((w) => w.id));
       // The same validation as a backup restore: types, ranges, lengths, no photos.
-      records = wines.map((w) => sanitizeWine({ type: 'Red', sizeMl: 750, ...w, photo: null, id: uid(), createdAt: now, updatedAt: now }, { now, seen }))
-        .filter(Boolean);
+      records = wines.map((w) => {
+        const r = sanitizeWine({ type: 'Red', sizeMl: 750, ...w, photo: null, id: uid(), createdAt: now, updatedAt: now }, { now, seen });
+        if (r && w.type) typed.add(r.id);
+        return r;
+      }).filter(Boolean);
     } catch (err) {
       toast(`Couldn’t read that file: ${err.message || err}`, true);
       return;
@@ -3544,6 +3622,8 @@ function setupSettings() {
         return;
       }
     }
+    const matched = await matchImported(records, typed);
+    records = matched.records;
     try {
       await db.putMany('wines', records); // all rows or none
     } catch (err) {
@@ -3552,7 +3632,7 @@ function setupSettings() {
     }
     state.wines.push(...records);
     askPersist();
-    toast(`Imported ${plural(records.length, 'wine')}`);
+    toast(`Imported ${plural(records.length, 'wine')}${matched.n ? `. ${num(matched.n)} matched to the reference table for ${matched.n === 1 ? 'its' : 'their'} drinking window` : ''}`);
     go('cellar');
   });
   $('#import-json').addEventListener('change', async (e) => {
@@ -3601,6 +3681,32 @@ function setupSettings() {
     toast('All data erased');
     go('dashboard');
   });
+}
+
+/**
+ * Match imported wines to the reference table, as the add form does: the match
+ * gives a drinking window where the file had none, and fills blank grape and
+ * place. What the file says is never replaced. `typed`: ids whose type the file gave.
+ */
+async function matchImported(records, typed) {
+  toast('Matching your wines to the reference table…');
+  const tbl = await Promise.race([getRefDb(), new Promise((r) => { setTimeout(r, 15000, null); })]);
+  if (!tbl) return { records, n: 0 }; // can be done later from Settings
+  const now = today();
+  let n = 0;
+  const out = [];
+  for (const [i, w] of records.entries()) {
+    if (i % 25 === 24) await new Promise((r) => { setTimeout(r); }); // keep the page responsive
+    let e = null;
+    try { e = matchWine(matchFieldsOf(typed.has(w.id) ? w : { ...w, type: '' }), tbl)?.entry; } catch { /* leave this wine as it is */ }
+    if (!e) { out.push(w); continue; }
+    const fill = { varietal: (e.grapes || []).join(', '), appellation: e.appellation, region: e.region, country: e.country };
+    const next = { ...w };
+    for (const [k, v] of Object.entries(fill)) if (v && !String(next[k] || '').trim()) next[k] = v;
+    if (!typed.has(w.id) && REF_TYPES[e.type]) next.type = REF_TYPES[e.type];
+    if (referenceWouldApply(next, e.conf)) { out.push(withRef(next, e, now)); n += 1; } else out.push(next);
+  }
+  return { records: out, n };
 }
 
 // ---------- Match the whole cellar to the reference table ----------
