@@ -174,7 +174,7 @@ const WINE_TEXT = ['producer', 'name', 'varietal', 'appellation', 'region', 'cou
 const WINE_KNOWN = new Set([...WINE_TEXT, 'id', 'vintage', 'type', 'sizeMl', 'quantity', 'purchaseDate', 'purchasePrice',
   'value', 'drinkFrom', 'drinkBy', 'peak', 'score', 'notes', 'photo', 'windowNote', 'windowSource', 'createdAt', 'updatedAt',
   'confidence', 'slots', 'windowImportedFrom', 'windowSources', 'windowCheckedAt',
-  'valueSource', 'valueCheckedAt', 'valueTriedAt', 'valueCurrency', 'valueSources', 'valueSoldOut',
+  'valueSource', 'valueCheckedAt', 'valueTriedAt', 'valueCurrency', 'valueSources', 'valueSoldOut', 'valueVintages',
   'refId', 'refConf', 'refFrom', 'refTo', 'refPeak', 'refNv', 'refLabel']);
 
 /** http(s) URL of at most 500 characters, else ''. */
@@ -260,6 +260,10 @@ export function cleanWineFields(src, { dateDayFirst = false } = {}) {
     w.valueSource = src.valueSource;
     if (src.valueSource === 'web' || src.valueSource === 'shops') {
       if (src.valueSoldOut === true) w.valueSoldOut = true;
+      if (Array.isArray(src.valueVintages)) {
+        const ys = src.valueVintages.filter((y) => Number.isInteger(y) && y >= 1900 && y <= 2100).slice(0, 10);
+        if (ys.length) w.valueVintages = ys;
+      }
       if (/^[A-Z]{3}$/.test(src.valueCurrency)) w.valueCurrency = src.valueCurrency;
       const at = normalizeDate(typeof src.valueCheckedAt === 'string' ? src.valueCheckedAt.slice(0, 10) : '');
       if (at) w.valueCheckedAt = at;

@@ -1263,11 +1263,12 @@ function priceSourcesHTML(sources, cur, { open = false } = {}) {
   return items.length ? `<details class="win-sources" ${open ? 'open' : ''}><summary>${esc(plural(items.length, 'listing'))}</summary><ul>${items.join('')}</ul></details>` : '';
 }
 /** "Middle of 3 shops’ prices, $100 to $120": how a price found was arrived at. */
-function priceBasis({ sources = [], currency, soldOut }) {
+function priceBasis({ sources = [], currency, soldOut, vintages }) {
   const prices = sources.map((s) => Number(s.price)).filter((p) => p > 0);
   const [low, high] = [Math.min(...prices), Math.max(...prices)].map((p) => inCurrency(p, currency));
   const what = prices.length > 1 ? `Middle of ${prices.length} shop prices${low === high ? '' : `, ${low} to ${high}`}` : 'One shop’s price';
-  return `${what}${soldOut ? '. Sold out everywhere we checked, so this is the last asking price' : ''}`;
+  const near = vintages?.length ? `Estimated from ${vintages.length > 1 ? `the ${vintages.slice(0, -1).join(', ')} and ${vintages.at(-1)} vintages` : `the ${vintages[0]} vintage`}, as no shop lists this one. ` : '';
+  return `${near}${what}${soldOut ? '. Sold out everywhere we checked, so this is the last asking price' : ''}`;
 }
 /** The market price in the wine sheet: the figure, where it came from and its listings. */
 function priceNowHTML(w) {
@@ -1279,7 +1280,7 @@ function priceNowHTML(w) {
   const found = ['web', 'shops'].includes(w.valueSource);
   const note = found
     ? w.valueCheckedAt
-      ? `${priceBasis({ sources: w.valueSources, currency: w.valueCurrency, soldOut: w.valueSoldOut })}. Checked ${fmtDate(w.valueCheckedAt)}. Before tax and shipping.`
+      ? `${priceBasis({ sources: w.valueSources, currency: w.valueCurrency, soldOut: w.valueSoldOut, vintages: w.valueVintages })}. Checked ${fmtDate(w.valueCheckedAt)}. Before tax and shipping.`
       : 'Found before this wine’s details were changed: update it for a current price.'
     : { claude: 'Claude’s estimate from the label, not a checked price.', reference: 'A rough figure for this kind of wine, not a checked price.' }[w.valueSource]
       || 'No source recorded, so automatic updates leave it alone.';

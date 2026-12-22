@@ -11,12 +11,17 @@ export const SHOPS = {
   'flaskfinewines.com': 'Flask Fine Wines', 'www.mrdwine.com': 'Mr. D Wine', 'vintagewinessd.com': 'Vintage Wines San Diego',
   'www.winechateau.com': 'Wine Chateau', 'www.crushwineco.com': 'Crush Wine & Spirits', 'www.chambersstwines.com': 'Chambers Street Wines',
   'www.vervewine.com': 'Verve Wine', 'www.cellar.com': 'Cellar.com', 'www.wineonsale.com': 'Wine on Sale', 'bottlebarn.com': 'Bottle Barn',
-  'kogodwine.com': 'Kogod Wine', 'woodswholesalewine.com': 'Woods Wholesale Wine', 'www.blackwellswines.com': 'Blackwell’s Wines',
-  'www.sommselect.com': 'SommSelect', 'www.lastbottlewines.com': 'Last Bottle Wines', 'www.missionliquor.com': 'Mission Liquor',
+  'woodswholesalewine.com': 'Woods Wholesale Wine', 'www.blackwellswines.com': 'Blackwell’s Wines', 'www.missionliquor.com': 'Mission Liquor',
   'www.dandm.com': 'D&M Wines', 'www.plumpjackwines.com': 'PlumpJack Wines', 'www.internetwines.com': 'Internet Wines',
+  'www.zachys.com': 'Zachys', 'cellaraiders.com': 'Cellaraiders', 'nyc.flatiron-wines.com': 'Flatiron Wines', 'leonandsonwine.com': 'Leon & Son',
+  '67wine.com': '67 Wine', 'vinchicago.com': 'Vin Chicago', 'solanocellars.com': 'Solano Cellars', 'www.linerandelsen.com': 'Liner & Elsen',
+  'www.pogoswine.com': 'Pogo’s Wine', 'bassins.com': 'MacArthur Beverages', 'www.grandwinecellar.com': 'Grand Wine Cellar',
+  'www.gordonswine.com': 'Gordon’s Fine Wines', 'buywinesonline.com': 'BuyWinesOnline', 'vinodivino.com': 'Vino Divino', 'columbuscirclewine.com': 'Columbus Circle Wine',
 };
 const API_PATH = '/api/2026-04/graphql.json';
-const QUERY = 'query($q:String!){products(first:20,query:$q){nodes{title vendor productType handle onlineStoreUrl variants(first:5){nodes{title availableForSale price{amount currencyCode}}}}}}';
+// One request: this vintage, and the wine in any vintage (see `near` below).
+const FIELDS = 'nodes{title handle variants(first:4){nodes{title availableForSale price{amount currencyCode}}}}';
+const QUERY = `query($q:String!,$any:String!){exact:products(first:8,query:$q){${FIELDS}} any:products(first:25,query:$any){${FIELDS}}}`;
 const TIMEOUT_MS = 12_000;
 
 // ---------- Words ----------
@@ -50,6 +55,8 @@ const GRAPES = { cabernet: 'cabernet', cab: 'cabernet', cabs: 'cabernet', merlot
 // Famous enough that shops leave out the house, or the house out of the name.
 const ALONE = ['dom perignon', 'sassicaia', 'tignanello', 'solaia', 'ornellaia', 'masseto', 'cristal'];
 
+// Bottles in the pack as a variant of its own: "750ml / 12 / 2021".
+const PACK_COUNT = /\/\s*(?!0?1\s*\/)\d{1,2}\s*\//;
 const PACK = /\b(?:(?!1\b)\d{1,2}\s*\/|\d+\s*-?\s*(?:pack|pk|packs|bottles|btls|btl|bottle)\b|\d+\s*x\s*\d*|x\s*\d+\b|case|cases|vertical|horizontal|gift|set|sets|bundle|assortment|assorted|mixed|sampler|trio|duo|library collection|lot of|pack)\b/;
 const NOT_WINE = /\b(?:glass|glasses|decanters?|corkscrew|candle|shirt|hat|book|poster|tasting|ticket|event|dinner|card|empty|futures?|en primeur|whiske?y|bourbon|scotch|cognac|vodka|gin|rum|tequila|beer|cigars?|membership|club|preorder|deposit)\b/;
 const FLAWED = /\b(?:damaged?|stained?|torn|soiled|scuffed|nicked|signed|autographed|etched|engraved|low fill|low shoulder|mid shoulder|bin soiled|missing label|no label)\b/;
@@ -110,9 +117,9 @@ export function wineTerms(wine) {
 }
 
 /** The search text for the shops: the words any title of this wine must have. */
-export function searchText(t) {
+export function searchText(t, { vintage = true } = {}) {
   const must = t.alone ? [t.alone] : [...t.own, ...t.must];
-  return [...new Set([...must, ...(t.must.length || t.alone ? [] : [...t.grapes].slice(0, 1)), t.vintage || ''])].filter(Boolean).join(' ');
+  return [...new Set([...must, ...(t.must.length || t.alone ? [] : [...t.grapes].slice(0, 1)), (vintage && t.vintage) || ''])].filter(Boolean).join(' ');
 }
 
 /** Is this title this wine? '' if so, else why not (for tests and tuning). */
@@ -121,6 +128,7 @@ export function titleProblem(t, title, variant = '') {
   const raw = `${title} ${variantText}`;
   const s = ` ${fold(raw).replace(/['’`]s\b/g, 's').replace(/['’`]/g, ' ')} `;
   const packy = s.replace(/\b\d+(?:[.,]\d+)?\s*(?:ml|cl|l)\b/g, ' ');
+  if (PACK_COUNT.test(packy)) return 'pack';
   if (PACK.test(packy) && !/\b1\s*(?:bottle|btl|pack)\b/.test(packy)) return 'pack';
   if (NOT_WINE.test(s)) return 'not a bottle of wine';
   if (FLAWED.test(s)) return 'flawed or signed bottle';
@@ -147,6 +155,9 @@ export function titleProblem(t, title, variant = '') {
   // ... or "Echo de Lynch-Bages", "St-Estèphe de Calon-Ségur".
   const of = new RegExp(`\\bd(?:e|es|u)?\\W+(?:l[ae]s?\\W+)?${t.own[0]}\\b`);
   if (t.bordeaux && of.test(s) && !of.test([...t.producer, ...t.name].join(' '))) return 'second wine';
+
+  // A sweet-wine château's "Bordeaux" is its dry white or its red.
+  if (t.bordeaux && t.type === 'dessert' && has.has('bordeaux') && lacks(t.district).length) return 'plain Bordeaux';
 
   const grapes = new Set([...has].map((w) => GRAPES[w]).filter(Boolean));
   if (t.grapes.size) {
@@ -178,17 +189,50 @@ const median = (sorted) => {
 };
 const FAR = 2.2; // times dearer or cheaper than the rest: another wine, or a mistake
 
-/** Listings → a price: { price, low, high, currency, soldOut, sources: [{title, url, publisher, price}] }, price null if there is none. */
+// No shop has this vintage: other vintages of the very same wine say roughly what it costs. Checked by
+// hiding 198 known prices (39 wines, several vintages each): typically 15% out, within 25% for 7 in 10. Further
+// than this many years apart, or before 2000 (when age and rarity set the price), it isn't.
+const NEAR_YEARS = 3;
+const NEAR_FROM = 2000;
+const NEAR_SPREAD = 2; // dearest vintage to cheapest: more, and they say nothing about this one
+
+/** Offers for the same wine in vintages close to this one: { offers, vintages } or null. */
+function nearOffers(wine, t, listings) {
+  if (!(t.vintage >= NEAR_FROM)) return null;
+  const terms = new Map(); // by vintage
+  const best = new Map(); // by shop and vintage
+  for (const l of listings) {
+    if (!sane(l)) continue;
+    const [y, ...more] = [...new Set(yearsIn(`${l.title} ${l.variant}`))].filter((x) => !t.said.has(String(x)));
+    if (!y || more.length || y === t.vintage || y < NEAR_FROM || Math.abs(y - t.vintage) > NEAR_YEARS) continue;
+    if (!terms.has(y)) terms.set(y, wineTerms({ ...wine, vintage: y }));
+    if (titleProblem(terms.get(y), l.title, l.variant)) continue;
+    const key = `${l.shop}|${y}`;
+    if (better(l, best.get(key))) best.set(key, { ...l, vintage: y });
+  }
+  let offers = [...best.values()];
+  if (offers.some((o) => o.inStock)) offers = offers.filter((o) => o.inStock);
+  if (!offers.length) return null;
+  const vintages = [...new Set(offers.map((o) => o.vintage))].sort();
+  const mids = vintages.map((y) => median(offers.filter((o) => o.vintage === y).map((o) => o.price).sort((a, b) => a - b))).sort((a, b) => a - b);
+  if (mids.at(-1) > mids[0] * NEAR_SPREAD) return null;
+  return { offers: offers.sort((a, b) => a.price - b.price), vintages, price: median(mids) };
+}
+const sane = (l) => l.price >= 3 && l.price < 100_000 && l.currency === 'USD';
+// One offer a shop, so that none counts twice: in stock first, then the cheapest.
+const better = (l, prev) => !prev || (l.inStock && !prev.inStock) || (l.inStock === prev.inStock && l.price < prev.price);
+
+/**
+ * Listings → a price. `vintages` is set when none is for this vintage and the price is estimated
+ * from those: { price, low, high, currency, soldOut, sources: [{title, url, publisher, price}] }, price null if there is none.
+ */
 export function priceFromListings(wine, listings) {
-  const none = { price: null, low: null, high: null, currency: 'USD', soldOut: false, sources: [] };
+  const none = { price: null, low: null, high: null, currency: 'USD', soldOut: false, vintages: null, sources: [] };
   const t = wineTerms(wine);
   if (!t) return none;
   const byShop = new Map();
   for (const l of listings) {
-    if (!(l.price >= 3 && l.price < 100_000) || l.currency !== 'USD' || titleProblem(t, l.title, l.variant)) continue;
-    // One offer a shop, so that none counts twice: in stock first, then the cheapest.
-    const prev = byShop.get(l.shop);
-    if (!prev || (l.inStock && !prev.inStock) || (l.inStock === prev.inStock && l.price < prev.price)) byShop.set(l.shop, l);
+    if (sane(l) && !titleProblem(t, l.title, l.variant) && better(l, byShop.get(l.shop))) byShop.set(l.shop, l);
   }
   // Agreement is judged on every offer, sold out or not: two that differ this much are two wines.
   let offers = [...byShop.values()].sort((a, b) => a.price - b.price);
@@ -199,14 +243,16 @@ export function priceFromListings(wine, listings) {
   }
   const inStock = offers.some((o) => o.inStock);
   if (inStock) offers = offers.filter((o) => o.inStock);
+  const near = offers.length ? null : nearOffers(wine, t, listings);
+  if (near) offers = near.offers;
   if (!offers.length) return none;
   const prices = offers.map((o) => o.price);
-  return { price: median(prices), low: prices[0], high: prices.at(-1), currency: 'USD', soldOut: !inStock,
+  return { price: near ? near.price : median(prices), low: prices[0], high: prices.at(-1), currency: 'USD', soldOut: !offers.some((o) => o.inStock), vintages: near ? near.vintages : null,
     sources: offers.slice(0, 10).map((o) => ({ title: o.title, url: o.url, publisher: SHOPS[o.shop] || o.shop, price: o.price })) };
 }
 
 // ---------- Asking the shops ----------
-async function askShop(shop, q, { fetch: fetchFn, signal, timeoutMs }) {
+async function askShop(shop, variables, { fetch: fetchFn, signal, timeoutMs }) {
   const ctl = new AbortController();
   const stop = () => ctl.abort();
   if (signal?.aborted) stop();
@@ -214,13 +260,14 @@ async function askShop(shop, q, { fetch: fetchFn, signal, timeoutMs }) {
   const timer = setTimeout(stop, timeoutMs);
   try {
     const res = await fetchFn(`https://${shop}${API_PATH}`, {
-      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ query: QUERY, variables: { q } }),
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ query: QUERY, variables }),
       credentials: 'omit', referrerPolicy: 'no-referrer', signal: ctl.signal,
     });
     if (!res.ok) return null;
-    const nodes = (await res.json())?.data?.products?.nodes;
-    if (!Array.isArray(nodes)) return null;
-    return nodes.flatMap((p) => (p?.variants?.nodes || []).map((v) => ({
+    const { exact, any } = (await res.json())?.data || {};
+    if (!Array.isArray(exact?.nodes) || !Array.isArray(any?.nodes)) return null;
+    const found = new Map([...any.nodes, ...exact.nodes].map((p) => [String(p?.handle), p])); // the two overlap
+    return [...found.values()].flatMap((p) => (p?.variants?.nodes || []).map((v) => ({
       shop, title: String(p.title || '').slice(0, 200), variant: String(v.title || '').slice(0, 100), inStock: v.availableForSale === true,
       price: Number(v.price?.amount), currency: String(v.price?.currencyCode || ''),
       // Only ever a link to the shop asked.
@@ -241,8 +288,8 @@ async function askShop(shop, q, { fetch: fetchFn, signal, timeoutMs }) {
 export async function shopPrice(wine, { fetch: fetchFn = (...a) => fetch(...a), signal, timeoutMs = TIMEOUT_MS, shops = Object.keys(SHOPS) } = {}) {
   const t = wineTerms(wine);
   if (!t) return { ...priceFromListings(wine, []), asked: 0, answered: 0 };
-  const q = searchText(t);
-  const replies = await Promise.all(shops.map((s) => askShop(s, q, { fetch: fetchFn, signal, timeoutMs })));
+  const variables = { q: searchText(t), any: searchText(t, { vintage: false }) };
+  const replies = await Promise.all(shops.map((s) => askShop(s, variables, { fetch: fetchFn, signal, timeoutMs })));
   if (signal?.aborted) throw Object.assign(new Error('Price check cancelled'), { code: 'aborted' });
   const answered = replies.filter(Boolean);
   if (!answered.length) throw Object.assign(new Error('None of the wine shops could be reached. Check your connection and try again'), { code: 'offline' });

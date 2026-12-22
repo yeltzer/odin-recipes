@@ -178,7 +178,7 @@ export async function lookupPrice(wine, { currency = '', today = new Date(), ...
 
 // ---------- On the wine ----------
 
-export const PRICE_FIELDS = ['valueSource', 'valueCheckedAt', 'valueCurrency', 'valueSources', 'valueSoldOut'];
+export const PRICE_FIELDS = ['valueSource', 'valueCheckedAt', 'valueCurrency', 'valueSources', 'valueSoldOut', 'valueVintages'];
 /** A wine without the record of where its price came from: the figure is the person's own. */
 export function withoutPriceSource(w) {
   const o = { ...w };
@@ -189,6 +189,7 @@ export function withoutPriceSource(w) {
 export const priceToWineFields = (r, source = 'web') => ({
   value: r.price, valueSource: source, valueCheckedAt: r.checkedAt, valueTriedAt: r.checkedAt, valueCurrency: r.currency, valueSources: r.sources,
   ...(r.soldOut ? { valueSoldOut: true } : {}),
+  ...(r.vintages?.length ? { valueVintages: r.vintages } : {}), // estimated from these, not this vintage's own price
 });
 /** What a price belongs to: a change to any of these makes it another bottle's price. */
 export const priceKey = (w) => JSON.stringify([w.producer, w.name, w.vintage, Number(w.sizeMl) || 750].map((v) => String(v ?? '').trim().toLowerCase()));

@@ -48,6 +48,7 @@ const CASES = {
   'Regions in the name': [W('Flowers', 'Sonoma Coast Pinot Noir', 2022, 'Sonoma Coast', 'Sonoma', 'Red', 'Pinot Noir'), ['Flowers Sonoma Coast Pinot Noir 2022'], ['Flowers Russian River Valley Pinot Noir 2022', 'Flowers 2022 Sonoma Pinot Noir', 'Flowers Sonoma Coast Chardonnay 2022']],
   'A lesser wine named after the commune': [W('Château Calon-Ségur', '', 2018, 'Saint-Estèphe', 'Bordeaux'), ['Bx Calon Segur 18 Saint Estephe 2018 750ml'], ['St Estephe de Calon Segur, Saint-Estephe, France 2018', 'Le Marquis de Calon Segur 2018']],
   'A second wine asked for by name': [W('Château Latour', 'Les Forts de Latour', 2019, 'Pauillac', 'Bordeaux'), ['Les Forts de Latour 2019 750ml :: 1 / 750 ml'], ['Chateau Latour 2019']],
+  'A sweet-wine château’s other wines': [W('Château La Rame', '', 2022, 'Sainte-Croix-du-Mont', 'Bordeaux', 'Dessert'), ['Chateau La Rame Sainte-Croix-du-Mont, Bordeaux 2022', 'Chateau La Rame 2022'], ['Chateau La Rame Bordeaux 2022', 'Chateau La Rame Bordeaux Rouge 2022']],
   'Yquem and its dry white': [W("Château d'Yquem", '', 2015, 'Sauternes', 'Bordeaux', 'Dessert'), ['Yquem - 2015 (750ml)'], ['Y de Yquem 2015', 'Y de Yquem 2015 Bordeaux Blanc']],
 };
 for (const [name, [wine, yes, no]] of Object.entries(CASES)) test(name, () => check(wine, yes, no));
@@ -84,6 +85,7 @@ test('zero, absurd and foreign prices are ignored', () => {
 });
 
 test('asking: name and vintage only, bad shops skipped, links stay on the shop', async () => {
+  const ALL = Object.keys(SHOPS).length;
   const sent = [];
   const node = { title: 'Opus One 2019', handle: 'opus/../x', variants: { nodes: [{ title: 'Default Title', availableForSale: true, price: { amount: '410.0', currencyCode: 'USD' } }] } };
   const fetch = async (url, o) => {
@@ -91,12 +93,13 @@ test('asking: name and vintage only, bad shops skipped, links stay on the shop',
     if (sent.length === 1) throw new TypeError('down');
     if (sent.length === 2) return new Response('no', { status: 429 });
     if (sent.length === 3) return new Response('<html>');
-    return Response.json({ data: { products: { nodes: sent.length === 4 ? [node] : [] } } });
+    return Response.json({ data: { exact: { nodes: sent.length === 4 ? [node] : [] }, any: { nodes: sent.length === 4 ? [node] : [] } } });
   };
   const r = await shopPrice({ ...OPUS, notes: 'secret', purchasePrice: 777 }, { fetch });
-  assert.deepEqual([r.price, r.asked, r.answered], [410, 19, 16]);
-  assert.equal(sent.length, 19);
+  assert.deepEqual([r.price, r.asked, r.answered], [410, ALL, ALL - 3]);
+  assert.equal(sent.length, ALL);
   assert.equal(JSON.parse(sent[0][1].body).variables.q, 'opus one 2019');
+  assert.equal(JSON.parse(sent[0][1].body).variables.any, 'opus one');
   assert.doesNotMatch(JSON.stringify(sent), /secret|777/);
   assert.deepEqual([sent[0][1].credentials, sent[0][1].referrerPolicy], ['omit', 'no-referrer']);
   assert.equal(r.sources[0].url, `https://${D}/products/opus%2F..%2Fx`);
@@ -114,3 +117,20 @@ test('the page may reach exactly these shops', () => {
   const csp = readFileSync(new URL('../index.html', import.meta.url), 'utf8').match(/connect-src ([^;]+)/)[1].split(' ');
   assert.deepEqual(csp.filter((h) => !/^'self'$|anthropic|github|jsdelivr/.test(h)).sort(), Object.keys(SHOPS).map((h) => `https://${h}`).sort());
 });
+
+test('no listing of this vintage: estimated from close ones, and labelled', () => {
+  const at = (shop, y, price, o = {}) => L(shop, price, { title: `Opus One ${y}`, ...o });
+  const r = priceFromListings(OPUS, [at('a', 2018, 300), at('b', 2018, 340), at('c', 2020, 360), at('d', 2020, 900, { title: 'Opus One 2020 1.5L' })]);
+  assert.equal(r.price, 340, 'middle of each vintage’s middle price');
+  assert.deepEqual(r.vintages, [2018, 2020]);
+  assert.equal(r.sources.length, 3);
+  // This vintage's own price always wins.
+  const own = priceFromListings(OPUS, [at('a', 2019, 400), at('b', 2018, 300)]);
+  assert.deepEqual([own.price, own.vintages], [400, null]);
+  // Too far away, too different from each other, too old, or without a vintage: nothing.
+  for (const l of [[at('a', 2015, 300)], [at('a', 2018, 100), at('b', 2020, 300)], [at('a', '', 300)], [at('a', '2018 2020', 300)]]) assert.equal(priceFromListings(OPUS, l).price, null);
+  assert.equal(priceFromListings({ ...OPUS, vintage: 1985 }, [at('a', 1986, 300)]).price, null);
+  assert.equal(priceFromListings({ ...OPUS, vintage: '' }, [at('a', 2018, 300)]).price, null);
+});
+test('a case sold as a variant is not a bottle', () => check(W('Melini', 'Chianti Riserva', 2012, 'Chianti', 'Tuscany'),
+  ['Melini Chianti Riserva :: 750mL / 1 / 2012'], ['Melini Chianti Riserva :: 750mL / 12 / 2012', 'Melini Chianti Riserva :: 750mL / 6 / 2012']));

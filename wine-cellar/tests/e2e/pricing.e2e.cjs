@@ -35,7 +35,7 @@ function mocks(calls, { shop = () => [], claude = () => [[100]] } = {}) {
       const list = await shop(q);
       if (list === 'down') return route.abort();
       const nodes = list[i] ? [{ title: list[i][0], handle: 'wine', variants: { nodes: [{ title: 'Default Title', availableForSale: list[i][2] !== false, price: { amount: String(list[i][1]), currencyCode: 'USD' } }] } }] : [];
-      return route.fulfill({ status: 200, headers: { ...CORS, 'content-type': 'application/json' }, body: JSON.stringify({ data: { products: { nodes } } }) }).catch(() => {});
+      return route.fulfill({ status: 200, headers: { ...CORS, 'content-type': 'application/json' }, body: JSON.stringify({ data: { exact: { nodes }, any: { nodes: [] } } }) }).catch(() => {});
     });
     await ctx.route('https://api.anthropic.com/**', async (route) => {
       const req = route.request();
@@ -97,7 +97,7 @@ test('first scan: asks once, then fills the shops’ price; the next scan needs 
     await h.nav(page, 'add');
     assert.match(await scan(page), /Market price: typically .*US\$[\d,]+/);
     await ask(page).waitFor();
-    assert.match(await ask(page).innerText(), /19 US wine shops[\s\S]*free[\s\S]*name and vintage[\s\S]*IP address/);
+    assert.match(await ask(page).innerText(), /31 US wine shops[\s\S]*free[\s\S]*name and vintage[\s\S]*IP address/);
     assert.equal(calls.shops.length, 0, 'nothing sent before the answer');
     await ask(page).getByRole('button', { name: 'Check shop prices' }).click();
     await note(page).filter({ hasText: 'Middle of 3 shop prices, $400 to $440. Checked today' }).waitFor();
@@ -266,7 +266,7 @@ test('no shop has it: Claude’s web search is offered with its cost and runs on
     const panel = dlg.locator('#price-panel-detail');
     await dlg.getByRole('button', { name: 'Update market price' }).click();
     await panel.locator('.lookup-window').filter({ hasText: 'No current price found' }).waitFor();
-    assert.match(await panel.innerText(), /None of the 19 shops[\s\S]*about \$0\.\d\d–\$0\.\d\d, billed to your Anthropic account/);
+    assert.match(await panel.innerText(), /None of the 31 shops[\s\S]*about \$0\.\d\d–\$0\.\d\d, billed to your Anthropic account/);
     assert.equal(calls.claude.length, 0);
     await panel.getByRole('button', { name: 'Search with Claude' }).click();
     await panel.locator('.lookup-window').filter({ hasText: '$90 → $110 a bottle' }).waitFor();
@@ -360,5 +360,22 @@ test('automatic updates: only once allowed, only what is due, never your own pri
     assert.equal(calls.shops.length, 2, 'nothing is due for a week');
     assert.equal(calls.claude.length, 0);
     assert.equal(await page.locator('#s-shop-prices').isChecked(), true);
+  });
+});
+
+test('no shop has this vintage: an estimate from close ones, saved and labelled as that', async () => {
+  const calls = {};
+  await h.withApp({ ...T, mobile: true, mocks: mocks(calls, { shop: () => [['Ridge Monte Bello 2017', 240], ['Ridge Monte Bello 2019', 260]] }) }, async ({ page }) => {
+    await start(page, [{ id: 'w1', producer: 'Ridge', name: 'Monte Bello', vintage: 2018 }]);
+    const dlg = await open(page, 'w1');
+    const box = dlg.locator('.price-box');
+    await box.getByRole('button', { name: 'Update market price' }).click();
+    await box.getByRole('button', { name: 'Check shop prices' }).click();
+    await h.waitToast(page, /Market price updated: \$250/);
+    assert.match(await box.innerText(), /Estimated from the 2017 and 2019 vintages, as no shop lists this one/);
+    const w = await stored(page, 'w1');
+    assert.deepEqual([w.value, w.valueVintages], [250, [2017, 2019]]);
+    const o = await h.noHorizontalOverflow(page);
+    assert.ok(o.sw <= o.iw);
   });
 });
