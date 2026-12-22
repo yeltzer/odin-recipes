@@ -34,9 +34,9 @@ import {
 // copy from the database. Writes that change a record also re-read it first
 // (see freshWine), so a tab that hasn't caught up yet can't overwrite newer data.
 const channel = typeof BroadcastChannel === 'function' ? new BroadcastChannel('cellarbook') : null;
-const announce = () => {
+const announce = (opts) => {
   try { channel?.postMessage({ type: 'changed', at: Date.now() }); } catch { /* closed */ }
-  backup.schedule().catch(() => {});
+  backup.schedule(opts).catch(() => {});
 };
 const WRITES = ['put', 'putMany', 'delete', 'deleteMany', 'clear', 'setSetting', 'replaceAll', 'deleteWine', 'putWineAndConsumed', 'clearCellar'];
 const db = Object.fromEntries(Object.entries(rawDb).map(([k, f]) => [k, WRITES.includes(k)
@@ -1415,7 +1415,8 @@ async function runPrices(pick, { own = false, auto = false, onStep = () => {} } 
       // updatedAt stays: the person didn't edit the wine.
       const found = r.price != null && r.currency === priceCurrency();
       const next = found ? withPrice(cur, r) : { ...cur, valueTriedAt: isoDay() };
-      try { await db.put('wines', next); } catch (err) { out.error = err; return out; }
+      try { await rawDb.put('wines', next); } catch (err) { out.error = err; return out; }
+      announce({ slowMs: 5 * 60_000 }); // one backup for many prices, so they don't crowd out older versions
       setWine(next);
       if (found) out.updated++; else out.missing++;
     }

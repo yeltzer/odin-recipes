@@ -172,3 +172,17 @@ test('many photos go up in batches', async () => {
   assert.equal(gh.files().size, 92, 'photos, cellar.json, README');
   assert.ok(gh.log.length < 20, `${gh.log.length} requests`);
 });
+
+test('a stream of price updates shares one later backup, and never delays a real change', async () => {
+  const gh = fakeGithub();
+  const d = device(gh);
+  await d.connect();
+  const n = gh.commits().length;
+  d.data = cellar(wine('1'), wine('2'));
+  await d.backup.schedule({ slowMs: 60_000 });
+  await new Promise((r) => setTimeout(r, 60));
+  assert.equal(gh.commits().length, n, 'not yet');
+  await d.backup.schedule();
+  await d.backup.schedule({ slowMs: 60_000 });
+  await until(() => gh.commits().length === n + 1);
+});

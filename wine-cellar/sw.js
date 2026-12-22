@@ -33,7 +33,7 @@ const SHELL = [
   './fonts/archivo-latin.woff2', './fonts/archivo-latin-ext.woff2', './fonts/archivo-vietnamese.woff2',
   './icons/icon.svg', './icons/icon-192.png', './icons/icon-512.png',
   './js/app.js', './js/db.js', './js/windows.js', './js/label.js', './js/labeltext.js', './js/paddle.js', './js/paddle-core.js', './js/paddle-worker.js', './js/charts.js', './js/csv.js', './js/sample.js',
-  './js/sanitize.js', './js/winedb.js', './js/refsearch.js', './js/racks.js', './js/ics.js', './js/valuehistory.js', './js/lookup.js', './js/backup.js', './js/cellarmatch.js', './js/legal.js', './css/racks.css', './css/features.css',
+  './js/sanitize.js', './js/winedb.js', './js/refsearch.js', './js/racks.js', './js/ics.js', './js/valuehistory.js', './js/lookup.js', './js/backup.js', './js/cellarmatch.js', './js/shopprices.js', './js/pricelookup.js', './js/legal.js', './css/racks.css', './css/features.css',
 ];
 // Vendored files we may cache; anything else under vendor/ is left out (and
 // pruned from the vendor cache when a new version activates).

@@ -34,7 +34,7 @@
           <ul>
             <li><strong>No account, no ads, no analytics, no tracking.</strong> Your cellar stays on your device.</li>
             <li>We, the developer, don’t run a server and never receive your data.</li>
-            <li>Data leaves your device only when you use an optional feature. Claude features (label reading or drinking-window lookup) send it to <strong>Anthropic</strong>, under <strong>your own</strong> Anthropic account and API key. Automatic backup sends it to <strong>GitHub</strong>, to a private repository in <strong>your own</strong> account.</li>
+            <li>Data leaves your device only when you use an optional feature. Claude features (label reading or drinking-window lookup) send it to <strong>Anthropic</strong>, under <strong>your own</strong> Anthropic account and API key. Automatic backup sends it to <strong>GitHub</strong>, to a private repository in <strong>your own</strong> account. Market prices send your wines’ names and vintages to <strong>US wine shops</strong>, once you allow it.</li>
             <li>You can export everything, and erase everything, from Settings.</li>
           </ul>
         </section>
@@ -109,7 +109,9 @@
         <section aria-labelledby="lookup">
           <h2 id="lookup">4. Drinking-window lookup (optional)</h2>
           <p>If you ask the app to look up a wine’s published drinking window, it sends Claude the details that identify the wine: producer, wine name, vintage, appellation, region, country, grapes, type and bottle size. It doesn’t send your notes, prices, storage locations, history or photos.</p>
-          <p>Claude then searches the web using Anthropic’s web search tool. Those searches are run by Anthropic and its search providers, not by your device, and are covered by Anthropic’s terms and privacy policy as described in section 3. The same key, account and billing apply. A lookup happens only when you ask for one.</p>
+          <p>Claude then searches the web using Anthropic’s web search tool. Those searches are run by Anthropic and its search providers, not by your device, and are covered by Anthropic’s terms and privacy policy as described in section 3. The same key, account and billing apply. A lookup happens only when you ask for one, or after a scan if you turn that on in Settings.</p>
+          <p><strong>Market prices.</strong> If you allow it, the app asks 19 US wine shops (listed in Settings → Market prices) what they charge for your wines: after a scan, when you ask, and about weekly for each wine in stock while the app is open. Each shop, and Shopify, which runs their sites, receives the wine’s name and vintage and your IP address, and handles them under its own privacy policy. Your notes, photos, storage locations and what you paid are not sent. You can turn this off in Settings.</p>
+          <p>If no shop lists a wine, you can choose “Search with Claude”. That sends Anthropic the wine’s producer, name, vintage, appellation, region, country, grapes, type and size, as for a drinking-window lookup, and never runs by itself.</p>
         </section>
 
         <section aria-labelledby="ocr">
@@ -129,6 +131,7 @@
                 <tr><td data-label="Service">The site hosting the app (GitHub Pages, for the web version)</td><td data-label="When">When you open or update the app</td><td data-label="What it receives">Your IP address and the app files requested. GitHub keeps server logs under the <a href="https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement" rel="noopener noreferrer">GitHub privacy statement</a>. None of your cellar data is sent.</td></tr>
                 <tr><td data-label="Service">Anthropic (<code>api.anthropic.com</code>)</td><td data-label="When">Only when you use label reading with Claude or a drinking-window lookup</td><td data-label="What it receives">What sections 3 and 4 describe, and your IP address</td></tr>
                 <tr><td data-label="Service">jsDelivr (<code>cdn.jsdelivr.net</code>)</td><td data-label="When">The first time you use on-device text recognition</td><td data-label="What it receives">Your IP address and the model or language files requested</td></tr>
+                <tr><td data-label="Service">19 US wine shops, on Shopify (listed in Settings → Market prices)</td><td data-label="When">Only if you allow shop prices: after a scan, when you ask, and about weekly for each wine</td><td data-label="What it receives">The wine’s name and vintage, and your IP address</td></tr>
                 <tr><td data-label="Service">GitHub (<code>api.github.com</code>)</td><td data-label="When">Only if you turn on automatic backup: when the app opens, after changes, and when you restore</td><td data-label="What it receives">What section 7 describes, your access key and your IP address</td></tr>
               </tbody>
             </table>
@@ -159,6 +162,7 @@
             <li>Storing your cellar on your device is necessary to provide the app you asked to use.</li>
             <li>Sending a photo or wine details to Anthropic is based on your consent, which you give by choosing to use Claude. You can withdraw it at any time, as described in section 3. Withdrawing doesn’t affect requests already made.</li>
             <li>Backing up to GitHub is based on your consent, which you give by connecting a repository. You can withdraw it by disconnecting.</li>
+            <li>Asking wine shops for prices is based on your consent, which the app asks for before the first check. You can withdraw it in Settings.</li>
           </ul>
         </section>
 
@@ -169,7 +173,7 @@
 
         <section aria-labelledby="transfers">
           <h2 id="transfers">11. International transfers</h2>
-          <p>If you use Claude, your photo or wine details go to Anthropic in the United States. That transfer is made by you, to your own Anthropic account, under Anthropic’s terms, which include its data-processing terms. Automatic backups, if you turn them on, go to GitHub in the United States in the same way, under your GitHub account’s terms. jsDelivr and GitHub may also process your IP address outside your country.</p>
+          <p>If you use Claude, your photo or wine details go to Anthropic in the United States. That transfer is made by you, to your own Anthropic account, under Anthropic’s terms, which include its data-processing terms. Automatic backups, if you turn them on, go to GitHub in the United States in the same way, under your GitHub account’s terms. The wine shops are in the United States too. jsDelivr and GitHub may also process your IP address outside your country.</p>
         </section>
 
         <section aria-labelledby="children">

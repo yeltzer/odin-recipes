@@ -42,5 +42,5 @@ A test marked `{ todo: '…' }` documents an open app bug. It still runs, but it
 | `reference.e2e.cjs` | reference table (the real `winedb.json`): match chip while typing, pick list (keyboard), Not this wine, manual window kept, scanned label (mocked Claude), Claude’s window kept by a medium match, detail-sheet match, Settings bulk match on the sample cellar, badge after reload, typing not blocked, vintage edited before the table loads, phone tap targets and pick-list announcement, failed load and retry |
 | `backup.e2e.cjs` | automatic GitHub backup (api.github.com replaced by `tests/fake-github.cjs`): setup, automatic saves, restore on a new device, older versions, changes from another device, erase, key and connection problems |
 | `takeout.e2e.cjs` | take a bottle out by photo |
-| `pricing.e2e.cjs` | market price on scanned wines |
+| `pricing.e2e.cjs` | market prices: shop prices after a scan (shops mocked), consent, updates, own prices kept, Update all, Claude search, currencies |
 | `edge.e2e.cjs` | emoji/RTL/long/HTML text, 0-quantity wines, 500 wines performance, known-bug repros |

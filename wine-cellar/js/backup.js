@@ -273,12 +273,15 @@ export function createBackup({ store, collect, onStatus = () => {}, fetch: fetch
 
   return {
     progress: () => progress,
-    /** Something was saved (or the app opened): back up shortly, once things settle. */
-    async schedule() {
+    /**
+     * Something was saved (or the app opened): back up shortly, once things settle. `slowMs` is for
+     * a stream of small automatic changes: they share a backup, and never hold up a sooner one.
+     */
+    async schedule({ slowMs = 0 } = {}) {
       const cfg = await store.get();
-      if (!cfg?.linked) return;
+      if (!cfg?.linked || (slowMs && timer)) return;
       clearTimeout(timer);
-      timer = setTimeout(() => { if (isOnline()) auto(); else timer = setTimeout(auto, retryMs); }, delayMs);
+      timer = setTimeout(() => { if (isOnline()) auto(); else timer = setTimeout(auto, retryMs); }, slowMs || delayMs);
     },
     /** The app is being put away: don't wait. */
     flush() { if (timer && isOnline()) auto(); },
