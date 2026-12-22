@@ -1720,7 +1720,11 @@ function setupTakeOut() {
   const status = $('#takeout-status');
   const list = $('#takeout-list');
   const say = (t) => { if (status.textContent !== t) status.textContent = t; };
-  const takeOut = (id) => { dlg.close(); openDrink(id); };
+  const takeOut = (id) => {
+    dlg.close();
+    if (state.wines.some((w) => w.id === id && Number(w.quantity) > 0)) openDrink(id);
+    else toast('That bottle is no longer in your cellar', true); // another tab took it out meanwhile
+  };
   const show = (matches) => {
     list.innerHTML = matches.map(({ wine: w, otherVintage }) => `<li><button class="btn" type="button" data-id="${esc(w.id)}">
       <strong>${esc(wineTitle(w))} ${esc(vintageLabel(w))}</strong>
@@ -1734,7 +1738,16 @@ function setupTakeOut() {
     dlg.showModal();
   }));
   $('#takeout-cancel').addEventListener('click', () => dlg.close());
-  $('#takeout-find').addEventListener('click', () => { dlg.close(); go('cellar'); $('#f-search').focus(); });
+  // Tap outside to close, like the other sheets.
+  dlg.addEventListener('pointerdown', (e) => { dlg.pressedOnBackdrop = onBackdrop(e); });
+  dlg.addEventListener('click', (e) => { if (backdropClick(e)) dlg.close(); });
+  $('#takeout-find').addEventListener('click', () => {
+    dlg.close();
+    const search = () => { $('#f-search').focus(); $('#f-search').select(); };
+    if (currentView() === 'cellar' && !isMapRoute()) { search(); return; }
+    window.addEventListener('hashchange', search, { once: true }); // after route() has shown the list
+    location.hash = '#cellar';
+  });
   dlg.addEventListener('close', () => { takeoutSeq++; }); // a reading still running no longer counts
   const onFile = async (e) => {
     const file = e.target.files?.[0];
