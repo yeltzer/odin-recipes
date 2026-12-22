@@ -140,3 +140,33 @@ test('every sort option produces a sane order', async () => {
     }
   });
 });
+
+test('search: words in any order with a total; finished wines offered; history search', async () => {
+  await h.withApp(async ({ page }) => {
+    await sampleCellar(page);
+    const total = page.locator('#list-total');
+    assert.ok(await total.isHidden());
+    await page.locator('#f-search').fill('estephe montrose chateau');
+    assert.equal((await h.cellarRows(page)).length, 1);
+    assert.match(await total.innerText(), /^\d+ bottles? of 1 wine shown, worth about \$[\d,]+\.$/);
+    const { id } = (await h.cellarRows(page))[0];
+    await page.evaluate(async (wid) => {
+      const { db } = await import('./js/db.js');
+      await db.put('wines', { ...(await db.get('wines', wid)), quantity: 0 });
+    }, id);
+    await page.reload();
+    await h.waitBooted(page);
+    await page.locator('#f-search').fill('estephe montrose');
+    await page.getByText('1 finished wine matches.').waitFor();
+    await page.locator('[data-show-gone]').click();
+    assert.equal((await h.cellarRows(page)).length, 1);
+
+    await h.nav(page, 'history');
+    const all = await page.locator('#history-list li').count();
+    await page.locator('#h-search').fill('chicken tuesday');
+    await page.locator('#history-found').filter({ hasText: '1 bottle found.' }).waitFor();
+    assert.equal(await page.locator('#history-list li').count(), 1);
+    await page.locator('#h-search').fill('');
+    await page.waitForFunction((n) => document.querySelectorAll('#history-list li').length === n, all);
+  });
+});

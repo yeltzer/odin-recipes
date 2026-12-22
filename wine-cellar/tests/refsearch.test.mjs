@@ -116,3 +116,10 @@ test('a rare appellation read on the label can name the wine, but never across a
   const clash = ocrCandidates('DUCKHORN Howell Mountain Merlot', db);
   if (clash.strong) assert.match(clash.strong.wine, /Merlot/, 'a confident pick must not be a different grape');
 });
+
+test('searchReference: the plain wine comes before its special bottlings', () => {
+  const first = (q) => label(searchReference(q, db).entries[0]);
+  assert.equal(first('kim crawford sauvignon blanc'), 'Kim Crawford | Sauvignon Blanc');
+  assert.equal(first('la marca prosecco'), 'La Marca | Prosecco');
+  assert.equal(first('yellow tail shiraz'), 'Yellow Tail | Shiraz');
+});

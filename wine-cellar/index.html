@@ -52,6 +52,17 @@
         </div>
         <div class="kpis" id="kpis"></div>
 
+        <section class="panel tonight" aria-labelledby="pick-title">
+          <div class="panel-head"><h2 id="pick-title">Pick a bottle for tonight</h2>
+            <label class="pick-people">For <select id="pick-people">
+              <option value="2">1 or 2 people</option><option value="4">4 people</option><option value="6">6 people</option>
+              <option value="8">8 people</option><option value="12">12 people</option>
+            </select></label></div>
+          <div class="chips" id="food-chips" role="group" aria-label="What are you eating?"></div>
+          <ol class="picks" id="picks"></ol>
+          <p class="muted small pick-note">Ideas by style and readiness. Pairings are guidance, not a guarantee.</p>
+        </section>
+
         <section class="panel" aria-labelledby="plan-title">
           <div class="panel-head">
             <div>
@@ -67,19 +78,12 @@
           <div id="plan-list" class="plan-list" role="tabpanel"></div>
         </section>
 
-        <div class="grid-2">
-          <section class="panel" aria-labelledby="pick-title">
-            <div class="panel-head"><div><h2 id="pick-title">Pick a bottle for tonight</h2><p class="muted small">Ideas by style and readiness. Pairings are guidance, not a guarantee.</p></div></div>
-            <div class="chips" id="food-chips" role="group" aria-label="What are you eating?"></div>
-            <ol class="picks" id="picks"></ol>
-          </section>
-          <section class="panel" aria-labelledby="mix-title">
-            <div class="panel-head">
-              <h2 id="mix-title">Cellar mix</h2>
-            </div>
-            <div id="chart-mix"></div>
-          </section>
-        </div>
+        <section class="panel" aria-labelledby="mix-title">
+          <div class="panel-head">
+            <h2 id="mix-title">Cellar mix</h2>
+          </div>
+          <div id="chart-mix"></div>
+        </section>
 
         <section class="panel" aria-labelledby="timeline-title">
           <div class="panel-head">
@@ -136,7 +140,7 @@
         </nav>
         <div class="filters">
           <label class="search"><span class="sr-only">Search</span>
-            <input id="f-search" type="search" placeholder="Search producer, wine, grape, region…" autocomplete="off" />
+            <input id="f-search" type="search" placeholder="Search any words: wine, year, bin, notes…" autocomplete="off" />
           </label>
           <select id="f-sort" aria-label="Sort">
             <option value="urgency">Sort: open soonest</option>
@@ -161,6 +165,7 @@
           <label class="check"><input type="checkbox" id="f-group" /> Group by location</label>
           <label class="check"><input type="checkbox" id="f-gone" /> Show finished</label>
         </div>
+        <p class="list-total" id="list-total" role="status" hidden></p>
         <ul class="wine-list" id="wine-list"></ul>
         <div class="cellar-map" id="cellar-map" hidden>
           <p class="map-found" id="map-found" aria-live="polite" hidden></p>
@@ -225,6 +230,12 @@
           <button class="btn" id="export-history" type="button" hidden>Export CSV</button>
         </div>
         <div class="kpis" id="history-kpis"></div>
+        <div class="filters" id="history-filters" hidden>
+          <label class="search"><span class="sr-only">Search history</span>
+            <input id="h-search" type="search" placeholder="Search wine, guest, occasion, notes…" autocomplete="off" />
+          </label>
+        </div>
+        <p class="muted small" id="history-found" role="status"></p>
         <ul class="history-list" id="history-list"></ul>
       </section>
 

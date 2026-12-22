@@ -796,3 +796,30 @@ h1, h2 { overflow-wrap: break-word; }
 .copy-reminder { margin: 0 0 1.25rem; }
 .copy-reminder p { margin: 0 0 0.6rem; }
 .winbar-scale span:first-child, .winbar-scale span:last-child { white-space: nowrap; }
+
+/* ---------- Tonight: one bottle, then other ideas on request ---------- */
+.tonight .panel-head { flex-wrap: wrap; }
+.pick-people { display: flex; align-items: center; gap: 0.5rem; font-size: 0.9375rem; white-space: nowrap; max-width: 100%; }
+.pick-people select { min-width: 0; min-height: 44px; padding: 0.4rem 0.6rem; border-radius: var(--radius-sm); border: 1px solid var(--field-line); background: var(--surface); }
+.pick.pick-main { align-items: flex-start; flex-wrap: nowrap; padding: 1.1rem 0; }
+.pick-main > .thumb { align-self: flex-start; }
+.pick-body { flex: 1; min-width: 0; }
+.pick-main .row-title { font-family: var(--serif); font-stretch: var(--narrow); font-size: min(1.625rem, 9vw); font-weight: 700; line-height: 1.12; }
+.pick-body p { margin: 0.3rem 0 0; }
+.pick-where { font-weight: 600; }
+.pick-body .btn-row { margin-top: 0.8rem; }
+.pick-more { padding: 0.35rem 0 0.6rem; border-top: 1px solid var(--line); }
+.pick-more .btn-text { min-height: 44px; }
+.pick-note { margin: 0.6rem 0 0; }
+@media (max-width: 760px) {
+  .tonight .chips { flex-wrap: nowrap; overflow-x: auto; margin-inline: -1rem; padding: 0.2rem 1rem; scrollbar-width: none; }
+  .tonight .chips::-webkit-scrollbar { display: none; }
+  .tonight .chip { flex: none; }
+}
+/* ---------- Add form: the short part, then the rest ---------- */
+.more-details { border-top: 1px solid var(--line); min-width: 0; }
+.more-details > summary { min-height: 44px; padding: 0.7rem 0; cursor: pointer; font-weight: 600; }
+.more-details > .form-grid { padding-top: 0.4rem; }
+.more-sum { font-weight: 400; color: var(--text-2); font-size: 0.9375rem; margin-left: 0.35rem; }
+.more-details[open] .more-sum { display: none; }
+.list-total { margin: 0 0 0.75rem; font-size: 0.9375rem; }

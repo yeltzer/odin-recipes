@@ -76,7 +76,7 @@ test('privacy policy opens offline once the app has been installed', async () =>
 });
 
 test('eraseEverything removes settings, the OCR cache, app caches and storage keys, and keeps the app shell', async () => {
-  await h.withApp({ serviceWorkers: 'allow' }, async ({ page }) => {
+  await h.withApp({ shortForm: true, serviceWorkers: 'allow' }, async ({ page }) => {
     await h.openApp(page);
     await h.loadSample(page);
     await h.setSetting(page, '#s-key', 'sk-ant-e2e-secret');

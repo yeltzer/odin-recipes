@@ -45,7 +45,9 @@ The ideas below are common across the category. Cellarbook's code, text, data an
 | CellarTracker | **Readiness status** | Badges for *Hold*, *Nearly ready*, *Ready*, *At peak*, *Drink soon* and *Past window*. Each has an icon and a label, so the status isn't shown by colour alone. |
 | All | **Take bottles out**, with tasting notes | **Open** on any bottle logs *drank, gifted, sold* or *spoiled*, with date, 1–5 stars, occasion and notes. An Undo toast appears, and every history entry can be returned to the cellar. |
 | InVintory | **Analytics** | KPI tiles (bottles, estimated value, ready-to-drink share, opened this year with average rating). A *cellar mix* chart by type. A *when windows close* chart by year. *Bottles opened* over the last 12 months. Every chart has a table view. |
-| VinoCell | **Food pairing** | **Pick a bottle for tonight.** Pick a dish (steak, fish, pasta, spicy, cheese…) and it suggests ready bottles that match, the most urgent first. Pairings are general guidance. |
+| VinoCell | **Food pairing** | **Pick a bottle for tonight.** Pick a dish (steak, fish, pasta, spicy, cheese…) and, if you like, how many people. It suggests one bottle, with where it is, why, and how to serve it; "Not this one" moves on and other ideas are one tap away. Bottles past their window come last. Pairings are general guidance. |
+| All | **Quick add** | **Add.** Wine, year, bottles, type and place; everything else is under "More details". "Save and add next" keeps the place and purchase date for the next bottle. |
+| CellarTracker | **Search** | **Cellar** and **History.** Any words in any order, without accents: producer, year, grape, place, bin, size ("magnum"), notes, guests and occasions. Shows how many bottles were found and what they are worth. |
 | InVintory (VinLocate), VinoCell | **Cellar map**: where each bottle is | **Cellar → Map.** Draw your racks, fridges, shelves and boxes as grids. New bottles are placed automatically (next to bottles of the same wine, or in a unit named like their location), opening one frees its slot, and Undo puts it back. **Find in map** on any wine highlights its bottles. "Create units from my locations" turns the locations you've typed into units in one step. Every slot is a labelled button, with arrow-key navigation. |
 | CellarTracker, InVintory | **Reminders** | **Drink plan → Add to calendar** downloads an `.ics` file of the plan for your phone's calendar: one reminder a quarter listing what to open, or one per bottle (Settings → Display). Apple Calendar and Outlook update reminders you imported before; Google Calendar's import adds them again. |
 | InVintory | **Value over time** | **Dashboard → Value over time.** Your cellar's value and what you paid, by month, for the last 24 months. Earlier months are estimated from purchase dates and your history; from now on a snapshot is recorded each month. Has a table view. |
@@ -192,6 +194,8 @@ wine-cellar/
   js/shopprices.js      current prices from wine shops: search, strict title matching, median (tested)
   js/pricelookup.js     price fields, which prices are due, and the optional Claude price search (tested)
   js/cellarmatch.js     which bottle in the cellar a label is (pure, tested)
+  js/cellarsearch.js    search over the cellar and history (pure, tested)
+  js/picks.js           tonight's bottle: which one and why (pure, tested)
   js/valuehistory.js    cellar value by month, snapshots, stats (pure, tested)
   js/csv.js             CSV import/export (CellarTracker/Vivino/InVintory column aliases, encodings)
   js/sanitize.js        validation for backups, CSV rows and label output (uses racks.js, valuehistory.js)

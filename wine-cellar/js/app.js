@@ -8,6 +8,8 @@ import { loadWineDb, matchWine, entryLabel, fold } from './winedb.js';
 import { searchReference, ocrMatchScore } from './refsearch.js';
 import { interpretReading } from './labeltext.js';
 import { matchCellar } from './cellarmatch.js';
+import { searchWines, searchHistory } from './cellarsearch.js';
+import { FOODS, pickTonight, pickReason, servingTip } from './picks.js';
 import { createBackup, parseRepo, tokenProblem } from './backup.js';
 import { lookupWindow, lookupToWineFields, estimateLookupCost, formatCost } from './lookup.js';
 import {
@@ -152,6 +154,7 @@ async function init() {
   setupDrinkDialog();
   setupTakeOut();
   setupPicks();
+  setupHistorySearch();
   setupPlanExport();
   setupMap();
   $$('[data-toggle-table]').forEach((b) => b.addEventListener('click', () => {
@@ -520,17 +523,29 @@ function inCellar() {
   return state.wines.filter((w) => Number(w.quantity) > 0);
 }
 
+/** What bottles are worth together, how many of them have a price, and how many only the price paid. */
+function valueOf(wines) {
+  const out = { value: 0, priced: 0, atPaid: 0 };
+  for (const w of wines) {
+    const n = Math.max(0, Number(w.quantity) || 0);
+    const v = Number(w.value) > 0 ? Number(w.value) : 0;
+    const each = v || (Number(w.purchasePrice) > 0 ? Number(w.purchasePrice) : 0);
+    if (!each) continue;
+    out.value += n * each;
+    out.priced += n;
+    if (!v) out.atPaid += n;
+  }
+  return out;
+}
+
 function renderDashboard() {
   const now = today();
   const wines = inCellar();
   $('#dash-date').textContent = '';
 
   const bottles = wines.reduce((s, w) => s + Number(w.quantity), 0);
-  const value = wines.reduce((s, w) => s + Number(w.quantity) * (Number(w.value) || Number(w.purchasePrice) || 0), 0);
-  // Which bottles that figure covers, and which are only counted at what was paid.
-  const count = (f) => wines.filter(f).reduce((s, w) => s + Number(w.quantity), 0);
-  const priced = count((w) => Number(w.value) > 0 || Number(w.purchasePrice) > 0);
-  const atPaid = count((w) => !(Number(w.value) > 0) && Number(w.purchasePrice) > 0);
+  // Also which bottles that figure covers, and which are only counted at what was paid.
+  const { value, priced, atPaid } = valueOf(wines);
   const cover = [
     priced < bottles ? `${priced.toLocaleString()} of ${bottles.toLocaleString()} bottles priced` : '',
     atPaid ? `${atPaid === priced ? 'all' : atPaid.toLocaleString()} at the price you paid` : '',
@@ -694,28 +709,9 @@ function badge(r) {
 }
 
 // What to open tonight
-const FOODS = [
-  ['any', 'Anything'],
-  ['red-meat', 'Steak & red meat'],
-  ['poultry', 'Chicken & pork'],
-  ['fish', 'Fish & seafood'],
-  ['pasta', 'Pasta & pizza'],
-  ['spicy', 'Spicy & Asian'],
-  ['cheese', 'Cheese board'],
-  ['dessert', 'Dessert'],
-  ['celebrate', 'Celebration'],
-];
-const PAIRING = {
-  'red-meat': { types: ['Red'], re: /cabernet|syrah|shiraz|malbec|nebbiolo|barolo|barbaresco|tempranillo|rioja|ribera|bordeaux|pauillac|margaux|julien|hermitage|ch[âa]teauneuf|brunello|aglianico|mourv|zinfandel|amarone/i },
-  poultry: { types: ['Red', 'White', 'Rosé'], re: /pinot noir|bourgogne|burgundy|gamay|beaujolais|morgon|chardonnay|meursault|chenin|grenache|c[ôo]tes du rh[ôo]ne|viognier/i },
-  fish: { types: ['White', 'Sparkling', 'Rosé'], re: /sauvignon blanc|sancerre|albari|chablis|muscadet|riesling|vermentino|gr[üu]ner|champagne|picpoul|assyrtiko|chardonnay/i },
-  pasta: { types: ['Red'], re: /sangiovese|chianti|barbera|nebbiolo|langhe|montepulciano|primitivo|zinfandel|valpolicella|dolcetto|aglianico|nero d'avola/i },
-  spicy: { types: ['White', 'Rosé', 'Sparkling', 'Orange'], re: /riesling|gew[üu]rz|pinot gris|pinot grigio|ros[ée]|chenin|vouvray|gr[üu]ner|moscato/i },
-  cheese: { types: ['Fortified', 'Dessert', 'Red', 'White'], re: /port|sauternes|tokaj|madeira|sherry|riesling|nebbiolo|chardonnay|cabernet/i },
-  dessert: { types: ['Dessert', 'Fortified', 'Sparkling'], re: /sauternes|tokaj|moscato|ice ?wine|eiswein|port|madeira|late harvest|demi[- ]sec/i },
-  celebrate: { types: ['Sparkling'], re: /champagne|cr[ée]mant|franciacorta|cava|prosecco|brut/i },
-};
-const URGENCY = { past: 6, late: 5, peak: 4, ready: 3, approaching: 0.5, 'too-young': -10 };
+function setupHistorySearch() {
+  $('#h-search').addEventListener('input', debounce(renderHistory, 120));
+}
 
 function setupPicks() {
   // Built once so a click doesn't rebuild the chip the keyboard focus is on.
@@ -725,38 +721,67 @@ function setupPicks() {
     if (!c) return;
     state.food = c.dataset.food;
     $$('#food-chips .chip').forEach((x) => x.setAttribute('aria-pressed', String(x === c)));
+    pickSkipped.clear();
     renderPicks(inCellar(), today());
   });
+  $('#pick-people').addEventListener('change', () => { pickSkipped.clear(); renderPicks(inCellar(), today()); });
 }
 
+const pickSkipped = new Set(); // "Not this one", until the app is reopened or the question changes
+let morePicks = false;
 function renderPicks(wines, now) {
-  const rule = PAIRING[state.food];
-  const scored = wines.map((w) => {
-    const r = readiness(w, now);
-    let s = URGENCY[r];
-    if (rule) {
-      const text = [w.name, w.varietal, w.appellation, w.region].join(' ');
-      const grape = rule.re.test(text);
-      const type = rule.types.includes(w.type);
-      if (!type) s -= 20; // wrong style altogether (e.g. a big red with oysters)
-      else s += grape ? 4 : 1.5;
-    }
-    const match = !!(rule && rule.re.test([w.name, w.varietal, w.appellation, w.region].join(' ')) && rule.types.includes(w.type));
-    s += Math.min(1, (Number(w.quantity) - 1) * 0.15); // prefer wines you have several of
-    return { w, s, r, match };
-  }).filter((x) => x.s > 0).sort((a, b) => b.s - a.s).slice(0, 4);
-  $('#picks').innerHTML = scored.length
-    ? scored.map(({ w, r, match }) => `<li class="pick" data-id="${esc(w.id)}">
+  const opts = { food: state.food, people: Number($('#pick-people').value) || 2, now };
+  let picks = pickTonight(wines, { ...opts, skip: pickSkipped });
+  if (!picks.length && pickSkipped.size) { // been through them all: start again
+    pickSkipped.clear();
+    picks = pickTonight(wines, opts);
+  }
+  const host = $('#picks');
+  $('.pick-note').hidden = !picks.length;
+  if (!picks.length) {
+    host.innerHTML = `<li class="muted empty-inline">${wines.length ? 'Nothing ready that suits this. Try another pairing.' : 'Add bottles to get suggestions.'}</li>`;
+    return;
+  }
+  host.innerHTML = picks.map((p, i) => {
+    const w = p.wine;
+    const id = esc(w.id);
+    const where = [w.location, w.bin].filter(Boolean).join(', ');
+    if (i) {
+      return `<li class="pick" data-id="${id}" ${morePicks ? '' : 'hidden'}>
         ${thumb(w)}
-        <button class="row-main" data-open="${esc(w.id)}">
+        <button class="row-main" data-open="${id}">
           <span class="row-title">${titleHTML(w)}</span>
-          <span class="row-sub">${esc([w.varietal || w.type, w.location].filter(Boolean).join(', '))}</span>
-          <span class="row-sub">${badge(r)}${match ? ' <span class="match">Classic match</span>' : ''}</span>
+          <span class="row-sub">${esc([w.varietal || w.type, where].filter(Boolean).join(', '))}</span>
+          <span class="row-sub">${badge(p.readiness)}${p.match ? ' <span class="match">Classic match</span>' : ''}</span>
         </button>
-        <button class="btn btn-sm" data-drink="${esc(w.id)}">Open<span class="sr-only"> ${esc(wineTitle(w))}</span></button>
-      </li>`).join('')
-    : `<li class="muted empty-inline">${wines.length ? 'Nothing ready that suits this. Try another pairing.' : 'Add bottles to get suggestions.'}</li>`;
-  bindWineRows($('#picks'));
+        <button class="btn btn-sm" data-drink="${id}">Open<span class="sr-only"> ${esc(wineTitle(w))}</span></button>
+      </li>`;
+    }
+    return `<li class="pick pick-main" data-id="${id}">
+      ${thumb(w)}
+      <div class="pick-body">
+        <button class="row-main" data-open="${id}"><span class="row-title">${titleHTML(w)}</span></button>
+        <p class="pick-where">${esc([where, plural(Number(w.quantity), 'bottle')].filter(Boolean).join(', '))}</p>
+        <p class="pick-why">${esc(pickReason(p, opts))}</p>
+        <p class="muted small">${esc(servingTip(w, now))}</p>
+        <div class="btn-row">
+          <button class="btn btn-primary" data-drink="${id}">Open this one<span class="sr-only">: ${esc(wineTitle(w))}</span></button>
+          ${picks.length > 1 ? '<button class="btn" type="button" data-pick-next>Not this one</button>' : ''}
+        </div>
+      </div>
+    </li>`;
+  }).join('') + (picks.length > 1 ? `<li class="pick-more"><button class="btn-text" type="button" data-pick-more aria-expanded="${morePicks}">${morePicks ? 'Hide other ideas' : `${plural(picks.length - 1, 'other idea')}`}</button></li>` : '');
+  bindWineRows(host);
+  host.querySelector('[data-pick-next]')?.addEventListener('click', () => {
+    pickSkipped.add(picks[0].wine.id);
+    renderPicks(inCellar(), today());
+    host.querySelector('[data-pick-next], .pick-main [data-drink]')?.focus();
+  });
+  host.querySelector('[data-pick-more]')?.addEventListener('click', () => {
+    morePicks = !morePicks;
+    renderPicks(inCellar(), today());
+    host.querySelector('[data-pick-more]')?.focus();
+  });
 }
 
 let lastChartWidth = 0;
@@ -1040,7 +1065,7 @@ function setupMap() {
 
 function renderCellarList() {
   const now = today();
-  const qText = $('#f-search').value.trim().toLowerCase();
+  const qText = $('#f-search').value.trim();
   const type = $('#f-type').value;
   const ready = $('#f-ready').value;
   const loc = $('#f-loc').value;
@@ -1048,7 +1073,7 @@ function renderCellarList() {
   const showGone = $('#f-gone').checked;
 
   let list = state.wines.filter((w) => showGone || Number(w.quantity) > 0);
-  if (qText) list = list.filter((w) => [w.producer, w.name, w.varietal, w.region, w.appellation, w.country, w.vintage, w.location, w.notes].join(' ').toLowerCase().includes(qText));
+  if (qText) list = searchWines(list, qText, state.consumed);
   if (type) list = list.filter((w) => w.type === type);
   if (loc) list = list.filter((w) => w.location === loc);
   if (ready) {
@@ -1068,11 +1093,20 @@ function renderCellarList() {
   list.sort((a, b) => { const x = key(a); const y = key(b); return x < y ? -1 : x > y ? 1 : 0; });
 
   renderCellarCount();
+  // What the search or filters add up to.
+  const total = $('#list-total');
+  total.hidden = !(list.length && (qText || type || ready || loc));
+  if (!total.hidden) {
+    const n = list.reduce((s, w) => s + Math.max(0, Number(w.quantity) || 0), 0);
+    const v = valueOf(list);
+    total.textContent = `${plural(n, 'bottle')} of ${plural(list.length, 'wine')} shown${v.value ? `, worth about ${money(v.value)}${v.priced < n ? ` (${num(v.priced)} of ${num(n)} bottles priced)` : ''}` : ''}.`;
+  }
 
   let html;
   if (!list.length) {
+    const finished = !showGone && qText ? searchWines(state.wines.filter((w) => !(Number(w.quantity) > 0)), qText, state.consumed).length : 0;
     html = `<li class="empty">${state.wines.length
-      ? 'No wines match these filters. <button type="button" class="btn-text" data-clear-filters>Clear filters</button>'
+      ? `No wines match these filters. <button type="button" class="btn-text" data-clear-filters>Clear filters</button>${finished ? `<p>${esc(plural(finished, 'finished wine'))} ${finished === 1 ? 'matches' : 'match'}. <button type="button" class="btn-text" data-show-gone>Show finished</button></p>` : ''}`
       : 'No bottles yet. <a href="#add">Add your first one</a>.'}</li>`;
   } else if ($('#f-group').checked) {
     const groups = new Map();
@@ -1096,6 +1130,7 @@ function renderCellarList() {
     $('#f-search').value = ''; $('#f-type').value = ''; $('#f-ready').value = ''; $('#f-loc').value = '';
     renderCellarList();
   });
+  $('#wine-list [data-show-gone]')?.addEventListener('click', () => { $('#f-gone').checked = true; renderCellarList(); $('#f-search').focus(); });
   bindWineRows($('#wine-list'));
 }
 
@@ -2305,6 +2340,7 @@ function setupRefSearch() {
     if (!$('#add-form-host form')) showForm({});
     const form = $('#add-form-host form');
     form.useEntry(e);
+    refSearchUsed = true;
     chosen = true;
     seq++;
     hideScanHelp();
@@ -2366,13 +2402,32 @@ function setupRefSearch() {
   input.addEventListener('blur', () => close());
 }
 
+let refSearchUsed = false; // the wine in the form was found by typing its name
+const MORE_KEY = 'cellarbook.moreDetails';
+function moreDetailsOpen() { try { return localStorage.getItem(MORE_KEY) === 'open'; } catch { return false; } }
+function setMoreDetails(open) { try { localStorage.setItem(MORE_KEY, open ? 'open' : 'shut'); } catch { /* private mode */ } }
+
 function showForm(w, message = '') {
   const host = $('#add-form-host');
   host.innerHTML = '';
-  host.appendChild(wineForm(w, message, async (saved, msg) => {
+  host.appendChild(wineForm(w, message, async (saved, msg, { next, data }) => {
+    const byName = refSearchUsed;
+    refSearchUsed = false;
     pendingPhoto = null;
     $('#capture-preview').innerHTML = $('#capture-preview').dataset.empty;
     host.innerHTML = ''; // the next visit to Add starts with a fresh form
+    if (next) {
+      // The next bottle from the same delivery: same place and date.
+      hideScanHelp();
+      $('#ref-search-status').textContent = '';
+      showForm({ location: data.location, purchaseDate: data.purchaseDate });
+      toast(`${msg || `Added ${wineTitle(saved)}`}. Ready for the next one`);
+      const to = byName ? $('#ref-search-input') : $('#add-title');
+      if (!byName) to.tabIndex = -1;
+      to.focus({ preventScroll: true });
+      (byName ? $('#ref-search') : $('#view-add')).scrollIntoView({ block: 'start' });
+      return;
+    }
     toast(msg || `Added ${wineTitle(saved)}`);
     go('cellar');
   }));
@@ -2404,7 +2459,7 @@ const maxVintage = () => today().getFullYear() + 1;
 
 function wineForm(w, message, onSavedCb, onCancel = null) {
   const form = document.createElement('form');
-  const onSaved = (...a) => { formSaved = true; return onSavedCb(...a); };
+  const onSaved = (saved, msg) => { formSaved = true; return onSavedCb(saved, msg, { next: addNext, data: readForm(form) }); };
   form.className = 'wine-form panel';
   const v = (k, d = '') => esc(w[k] ?? d);
   const photo0 = safePhoto(w);
@@ -2419,15 +2474,17 @@ function wineForm(w, message, onSavedCb, onCancel = null) {
         <div class="ref-pick" hidden></div>
       </div>
       <p class="sr-only ref-pick-status" role="status"></p>
-      <label>Vintage <input name="vintage" type="number" min="1900" max="${maxVintage()}" value="${v('vintage')}" placeholder="NV" /></label>
+      <label>Vintage <input name="vintage" type="number" min="1900" max="${maxVintage()}" value="${v('vintage')}" placeholder="Year" /></label>
+      <label>Bottles <input name="quantity" type="number" min="0" max="${MAX_BOTTLES}" step="1" value="${v('quantity', 1)}" required /></label>
       <label>Type <select name="type">${WINE_TYPES.map((t) => `<option ${t === (w.type || 'Red') ? 'selected' : ''}>${esc(t)}</option>`).join('')}</select></label>
+      <label>Location <input name="location" value="${v('location')}" placeholder="Wine fridge, Basement rack A" list="dl-locs" /></label>
+      <details class="span-4 more-details" ${w.id || moreDetailsOpen() ? 'open' : ''}><summary>More details <span class="more-sum"></span></summary>
+      <div class="form-grid">
       <label>Grape(s) <input name="varietal" value="${v('varietal')}" list="dl-grapes" /></label>
       <label>Appellation <input name="appellation" value="${v('appellation')}" /></label>
       <label>Region <input name="region" value="${v('region')}" /></label>
       <label>Country <input name="country" value="${v('country')}" /></label>
-      <label>Bottles <input name="quantity" type="number" min="0" max="${MAX_BOTTLES}" step="1" value="${v('quantity', 1)}" required /></label>
       <label>Size (ml) <select name="sizeMl">${sizeOptions(w.sizeMl)}</select></label>
-      <label>Location <input name="location" value="${v('location')}" placeholder="Wine fridge, Basement rack A" list="dl-locs" /></label>
       <label>Bin / slot <input name="bin" value="${v('bin')}" placeholder="Row 3, slot 4" /></label>
       <label>Purchase date <input name="purchaseDate" type="date" value="${v('purchaseDate', w.id ? '' : isoDay())}" /></label>
       <label>Price paid (per bottle) <input name="purchasePrice" type="number" min="0" step="0.01" value="${v('purchasePrice')}" /></label>
@@ -2455,14 +2512,31 @@ function wineForm(w, message, onSavedCb, onCancel = null) {
         <div class="form-photo" ${photo0 ? '' : 'hidden'}>${photo0 ? `<img src="${esc(photo0)}" alt="Current label photo" />` : ''}</div>
         <label>${photo0 ? 'Replace' : 'Add'} label photo <input name="photoFile" type="file" accept="image/*" /></label>
       </div>` : ''}
+      </div></details>
     </div>
     <datalist id="dl-locs">${[...new Set(state.wines.map((x) => x.location).filter(Boolean))].map((l) => `<option value="${esc(l)}">`).join('')}</datalist>
     <datalist id="dl-grapes">${['Cabernet Sauvignon', 'Merlot', 'Pinot Noir', 'Syrah', 'Nebbiolo', 'Sangiovese', 'Tempranillo', 'Grenache', 'Malbec', 'Zinfandel', 'Chardonnay', 'Sauvignon Blanc', 'Riesling', 'Chenin Blanc', 'Pinot Grigio'].map((g) => `<option value="${esc(g)}">`).join('')}</datalist>
     <div class="dup-notice notice" role="alert" hidden></div>
     <div class="btn-row end">
       ${onCancel ? '<button class="btn btn-ghost" type="button" data-cancel>Cancel</button>' : ''}
+      ${w.id ? '' : '<button class="btn" type="button" data-save-next>Save and add next</button>'}
       <button class="btn btn-primary" type="submit">${w.id ? 'Save changes' : 'Add to cellar'}</button>
     </div>`;
+  const more = form.querySelector('.more-details');
+  // Left open or shut the way the person last had it (the edit form always starts open).
+  if (!w.id) more.querySelector('summary').addEventListener('click', () => setMoreDetails(!more.open));
+  form.addEventListener('invalid', () => { more.open = true; }, true); // never leave a problem out of sight
+  /** On the closed section: what it would show about drinking and price. */
+  let summed = ['']; // the window part, kept for when only the price changes
+  const sumUp = (win, guess) => {
+    if (win !== undefined) summed = [win ? `Drink ${win.from}–${win.to}${guess ? ' (estimated)' : ''}` : ''];
+    const price = Number(form.elements.namedItem('value').value) || 0;
+    more.querySelector('.more-sum').textContent = [...summed, price ? `about ${money(price)} a bottle` : ''].filter(Boolean).join(', ');
+  };
+  // "Save and add next": remembered through the questions asked before saving.
+  let addNext = false;
+  form.querySelector('[data-save-next]')?.addEventListener('click', () => { addNext = true; form.requestSubmit(); });
+  form.querySelector('[type=submit]').addEventListener('click', () => { addNext = false; });
   form.querySelector('[data-cancel]')?.addEventListener('click', onCancel);
 
   // A promise, so saving straight after picking a photo still waits for the resize.
@@ -2523,6 +2597,8 @@ function wineForm(w, message, onSavedCb, onCancel = null) {
     wantShopPrice();
     // Where the window in the form comes from (it becomes yours once you change it).
     const shown = withFormRef(formWindowWine(data));
+    const shownWin = effectiveWindow(shown, now);
+    sumUp(data.producer || data.name ? shownWin : null, roughWindow(shown, shownWin));
     const p = windowProvenance(shown, now);
     form.querySelector('.window-prov').innerHTML = `${provBadge(p)}${p.kind === 'web' ? sourcesHTML(p.sources, { checkedAt: p.checkedAt }) : ''}`;
   };
@@ -2589,6 +2665,7 @@ function wineForm(w, message, onSavedCb, onCancel = null) {
     form.querySelector('.value-note').textContent = 'An estimate, not an appraisal.';
     shopNote.innerHTML = `${esc(priceBasis(r))}. Checked today, before tax and shipping. ${priceSourcesHTML(r.sources, r.currency)}`;
     showTypicalPrice();
+    sumUp();
   };
   /** The figure in the field is the person's own, not one this form or an earlier check put there. */
   const ownFigure = () => {
@@ -3343,7 +3420,11 @@ function renderHistory() {
     + `</p>` : '';
   const ids = new Set(state.wines.map((w) => w.id));
   const day = (d, o) => esc(localDate(d).toLocaleDateString(undefined, o));
-  $('#history-list').innerHTML = list.length ? list.map((c) => {
+  $('#history-filters').hidden = !list.length;
+  const q = list.length ? $('#h-search').value.trim() : '';
+  const found = searchHistory(list, q, state.wines);
+  $('#history-found').textContent = q ? (found.length ? `${plural(found.reduce((s, c) => s + (Number(c.qty) || 1), 0), 'bottle')} found.` : 'Nothing in your history matches that.') : '';
+  $('#history-list').innerHTML = list.length ? found.map((c) => {
     const exists = ids.has(c.wineId);
     return `
     <li class="history-item">

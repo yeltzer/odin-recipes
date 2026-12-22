@@ -93,6 +93,8 @@ async function withApp(opts, fn) {
     return route.abort('blockedbyclient');
   });
   if (opts.mocks) await opts.mocks(ctx);
+  // Most tests use the whole add form; pass { shortForm: true } for the way a new user finds it.
+  if (!opts.shortForm) await ctx.addInitScript(() => { try { if (!localStorage.getItem('cellarbook.moreDetails')) localStorage.setItem('cellarbook.moreDetails', 'open'); } catch { /* opaque origin */ } });
 
   const page = await ctx.newPage();
   page.setDefaultTimeout(opts.timeout || 10000);

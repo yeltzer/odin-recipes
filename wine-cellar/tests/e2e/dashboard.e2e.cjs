@@ -87,7 +87,7 @@ test('food chips change tonight\'s picks; chart tables toggle', async () => {
       await page.locator(`#food-chips [data-food="${f}"]`).click();
       assert.equal(await page.locator(`#food-chips [data-food="${f}"]`).getAttribute('aria-pressed'), 'true');
       assert.equal(await page.locator('#food-chips [aria-pressed="true"]').count(), 1);
-      const n = await page.locator('#picks li').count();
+      const n = await page.locator('#picks li:not(.pick-more)').count();
       assert.ok(n >= 1 && n <= 4, `picks for ${f}: ${n}`);
     }
     // Celebration → only sparkling wines
@@ -125,5 +125,27 @@ test('back/forward navigation switches views and closes open sheets', async () =
     // Unknown hash falls back to the dashboard
     await page.evaluate(() => { location.hash = '#nope'; });
     await page.waitForFunction(() => !document.getElementById('view-dashboard').hidden);
+  });
+});
+
+test("tonight: one bottle, not a faded one; Not this one moves on; a group is told how many bottles", async () => {
+  await h.withApp({ mobile: true }, async ({ page }) => {
+    await h.openApp(page);
+    await h.loadSample(page);
+    const main = page.locator('#picks .pick-main');
+    assert.equal(await page.locator('#picks .pick:visible').count(), 1);
+    assert.doesNotMatch(await main.innerText(), /may be tired/);
+    const first = await main.getAttribute('data-id');
+    await main.getByRole('button', { name: 'Not this one' }).click();
+    assert.notEqual(await main.getAttribute('data-id'), first);
+    await page.locator('#pick-people').selectOption('6');
+    assert.equal(await main.getByText(/6 people need about 3 bottles; you have \d+/).count(), 1);
+    await page.locator('[data-pick-more]').click();
+    assert.equal(await page.locator('#picks .pick:visible').count(), 4);
+    // The pick comes before the plan on the page.
+    const y = async (s) => (await page.locator(s).boundingBox()).y;
+    assert.ok(await y('#pick-title') < await y('#plan-title'));
+    await main.getByRole('button', { name: /Open this one/ }).click();
+    await page.locator('#dlg-drink').waitFor({ state: 'visible' });
   });
 });

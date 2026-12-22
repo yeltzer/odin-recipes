@@ -170,11 +170,13 @@ export function searchReference(query, db, { limit = 8 } = {}) {
     const e = x.ent[i];
     let s = 0;
     let ok = true;
+    const said = new Set();
     for (let k = 0; k < per.length && ok; k++) {
       let best = 0;
       for (const [v, q] of per[k]) {
         const role = e.pAll.includes(v) ? 3 : e.wAll.includes(v) ? 2.2 : e.alias.includes(v) ? 2 : e.place.includes(v) ? 1 : 0;
         if (role * q > best) best = role * q;
+        if (role) said.add(v);
       }
       if (!best) ok = false;
       s += best;
@@ -182,10 +184,11 @@ export function searchReference(query, db, { limit = 8 } = {}) {
     if (!ok) continue;
     // The producer's name starts with the first word typed: the most likely meaning.
     if (per[0].has(e.pAll[0]) || per[0].has(e.core[0])) s += 2;
-    scored.push({ i, s });
+    // Words of the wine's name that weren't typed: "Reserve", "Illuminate"…
+    scored.push({ i, s, extra: e.wine.filter((v) => !said.has(v)).length });
   }
   const label = (i) => { const e = db.entry(i); return `${e.producer} ${e.wine || ''}`; };
-  scored.sort((a, b) => b.s - a.s || label(a.i).localeCompare(label(b.i)));
+  scored.sort((a, b) => b.s - a.s || a.extra - b.extra || label(a.i).localeCompare(label(b.i)));
   return { entries: scored.slice(0, limit).map((r) => db.entry(r.i)), total: scored.length };
 }
 

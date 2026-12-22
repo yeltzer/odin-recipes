@@ -252,3 +252,43 @@ test('no year: asked once before saving; sparkling wine and "NV" in the name are
     assert.equal((await h.dbAll(page, 'wines')).length, 2);
   });
 });
+
+test('short form: a wine and a year are enough; "Save and add next" keeps place and date', async () => {
+  await h.withApp({ shortForm: true, mobile: true }, async ({ page }) => {
+    await h.openApp(page);
+    await h.nav(page, 'add');
+    const form = page.locator('#add-form-host form');
+    assert.ok(await form.locator('[name=purchasePrice]').isHidden());
+    await form.locator('summary').click();
+    await form.locator('[name=purchaseDate]').fill('2025-03-04');
+    await form.locator('summary').click();
+    await page.locator('#ref-search-input').fill('kim crawford sauvignon blanc');
+    await page.locator('#ref-search-list li').first().click();
+    await form.locator('[name=vintage]').fill('2024');
+    await form.locator('[name=location]').fill('Kitchen');
+    await form.locator('.more-sum').filter({ hasText: /Drink 20\d\d–20\d\d/ }).waitFor();
+    await form.getByRole('button', { name: 'Save and add next' }).click();
+    await h.waitToast(page, /Added Kim Crawford Sauvignon Blanc\. Ready for the next one/);
+    assert.ok(await page.locator('#view-add').isVisible());
+    assert.equal(await form.locator('[name=producer]').inputValue(), '');
+    assert.equal(await form.locator('[name=location]').inputValue(), 'Kitchen');
+    assert.equal(await form.locator('[name=purchaseDate]').inputValue(), '2025-03-04');
+    assert.equal(await page.evaluate(() => document.activeElement.id), 'ref-search-input');
+
+    // The year question comes up here too, and the answer still leads to the next bottle.
+    await form.locator('[name=producer]').fill('Smith Family');
+    await form.getByRole('button', { name: 'Save and add next' }).click();
+    await form.getByRole('button', { name: 'It has no year' }).click();
+    await h.waitToast(page, /Added Smith Family\. Ready/);
+    const wines = await h.dbAll(page, 'wines');
+    assert.deepEqual(wines.map((w) => [w.location, w.purchaseDate]), [['Kitchen', '2025-03-04'], ['Kitchen', '2025-03-04']]);
+
+    // A problem inside the closed part opens it.
+    await form.locator('[name=producer]').fill('Third');
+    await form.locator('[name=vintage]').fill('2020');
+    await form.locator('[name=drinkBy]').evaluate((e) => { e.value = '99999'; });
+    await form.getByRole('button', { name: 'Add to cellar' }).click();
+    assert.ok(await form.locator('[name=drinkBy]').isVisible());
+    assert.equal((await h.dbAll(page, 'wines')).length, 2);
+  });
+});
