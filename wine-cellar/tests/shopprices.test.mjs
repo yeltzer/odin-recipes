@@ -128,7 +128,7 @@ test('no listing of this vintage: estimated from close ones, and labelled', () =
   const own = priceFromListings(OPUS, [at('a', 2019, 400), at('b', 2018, 300)]);
   assert.deepEqual([own.price, own.vintages], [400, null]);
   // Too far away, too different from each other, too old, or without a vintage: nothing.
-  for (const l of [[at('a', 2015, 300)], [at('a', 2012, 60)], [at('a', 2018, 100), at('b', 2020, 300)], [at('a', '', 300)], [at('a', '2018 2020', 300)]]) assert.equal(priceFromListings(OPUS, l).price, null);
+  for (const l of [[at('a', 2015, 300)], [at('a', 2009, 60)], [at('a', 2018, 100), at('b', 2020, 300)], [at('a', '', 300)], [at('a', '2018 2020', 300)]]) assert.equal(priceFromListings(OPUS, l).price, null);
   assert.equal(priceFromListings({ ...OPUS, vintage: 1985 }, [at('a', 1986, 300)]).price, null);
   assert.equal(priceFromListings({ ...OPUS, vintage: '' }, [at('a', 2018, 300)]).price, null);
 });
@@ -181,4 +181,60 @@ test('more words about a wine already named', () => {
   check(W('Materra', 'Right Bank', 2018, 'Napa Valley', 'Napa Valley'), ['Materra Right Bank, Oak Knoll District, USA 2018', 'Materra Right Bank Red Bordeaux Blend 2018'], ['Materra Right Bank Reserve 2018']);
   check(W('HALL', 'Cabernet Sauvignon', 2018, 'Napa Valley', 'Napa Valley'), ['Hall Cabernet Sauvignon Napa Valley 2018'], ['Hall Cabernet Sauvignon Howell Mountain 2018', 'Hall Cuvee Cabernet Sauvignon 2018']);
   check(W('Clos Uroulat', 'Cuvée Marie', 2017, 'Jurançon Sec', 'Southwest', 'White'), ["Clos Uroulat Jurancon Sec 'Marie' 2017", 'Clos Uroulat Cuvee Marie 2017'], ['Clos Uroulat Jurancon Sec 2017']);
+});
+
+test('asking: every way shops write a name', () => {
+  const q = (...a) => searchText(wineTerms(W(...a)));
+  assert.equal(q('St. Francis Winery', 'Merlot', 2020), '(saint OR st) francis merlot 2020');
+  assert.equal(q('d’Arenberg', 'The Dead Arm Shiraz', 2019), "(arenberg OR d'arenberg) dead arm 2019");
+  assert.equal(q("Frog's Leap", 'Zinfandel', 2021), "(frogs OR frog's) leap zinfandel 2021");
+  assert.equal(q('Elderton', 'Shiraz', 2019), 'elderton (syrah OR shiraz) 2019');
+  assert.equal(q('Calera', 'Mt. Harlan Chardonnay', 2022), 'calera (mount OR mt) harlan 2022');
+  assert.equal(q('M. Chapoutier', 'La Sizeranne', 2020), 'chapoutier sizeranne 2020', 'initials come and go');
+  assert.equal(q('J Vineyards', 'Cuvée 20', ''), 'j 20');
+});
+
+test('the same wine in other words', () => {
+  const same = (w, title) => assert.equal(titleProblem(wineTerms(w), title), '', title);
+  const not = (w, title) => assert.notEqual(titleProblem(wineTerms(w), title), '', title);
+  same(W('Dutton-Goldfield', 'Walker Hill Vineyard Chardonnay', 2023, 'Green Valley of Russian River Valley', 'Sonoma County'), '2023 Dutton-Goldfield Walker Hill Chardonnay');
+  const estate = W('Williams Selyem', 'Estate Vineyard Chardonnay', 2021, 'Russian River Valley', 'Sonoma County');
+  not(estate, 'Williams Selyem Chardonnay Three Sisters Vineyard 2021');
+  not(estate, 'Williams Selyem Chardonnay 2021');
+  same(W('Domaine Denis Mortet', 'Chambertin Grand Cru', 2019, 'Chambertin', 'Burgundy'), '2019 Domaine Denis Mortet Chambertin Grand Cru Cote de Nuits, France');
+  not(W('Louis Jadot', 'Bourgogne', 2021, 'Bourgogne', 'Burgundy'), 'Louis Jadot Bourgogne Cote de Nuits-Villages 2021');
+  const breuer = { ...W('Georg Breuer', 'Nonnenberg Riesling', 2021, '', 'Rheingau'), type: 'white' };
+  same(breuer, "Georg Breuer Riesling 'Nonnenberg' Monopol Trocken, Rheingau 2021");
+  not({ ...breuer, name: 'Nonnenberg Riesling Auslese' }, 'Georg Breuer Nonnenberg Riesling Auslese Trocken 2021');
+  same({ ...W('CVNE', 'Cune Monopole', 2023, 'Rioja DOCa', 'Rioja'), type: 'white' }, 'CVNE Cune Blanco Monopole 2023');
+  not({ ...W('CVNE', 'Cune Crianza', 2020, 'Rioja DOCa', 'Rioja'), type: 'red' }, 'CVNE Cune Crianza Blanco 2020');
+});
+
+test('estimates: one far-off listing is left out, and an undated one never overrules dated ones', () => {
+  const w = W('Calera', 'Mt. Harlan Chardonnay', 2022, 'Mt. Harlan', 'Central Coast');
+  const at = (title, price, shop) => ({ shop, title, variant: '', inStock: true, price, currency: 'USD', url: '' });
+  const dated = [at('2023 Calera Mt. Harlan Chardonnay', 60, 'a'), at('2020 Calera Mount Harlan Chardonnay', 70, 'b')];
+  const undated = at('Calera Mt Harlan Chardonnay', 14.97, 'c');
+  const r = priceFromListings(w, [...dated, at('2020 Calera Chardonnay Mount Harlan', 420, 'd'), undated], { thisYear: 2026 });
+  assert.equal(r.price, 65);
+  assert.deepEqual(r.vintages, [2020, 2023]);
+  assert.equal(priceFromListings(w, [dated[0], at('2020 Calera Mt Harlan Chardonnay', 420, 'd'), undated], { thisYear: 2026 }).price, null);
+});
+
+test('under $100: seven to nine years away if nothing closer', () => {
+  const w = W('Lewis Cellars', 'The Big Blend', 2015, 'Napa Valley', 'Napa Valley');
+  const at = (y, price) => ({ shop: String(y), title: `Lewis Cellars The Big Blend ${y}`, variant: '', inStock: true, price, currency: 'USD', url: '' });
+  assert.deepEqual(priceFromListings(w, [at(2022, 73)], { thisYear: 2026 }).vintages, [2022]);
+  assert.equal(priceFromListings(w, [at(2022, 173)], { thisYear: 2026 }).price, null);
+  assert.equal(priceFromListings(w, [at(2025, 73)], { thisYear: 2026 }).price, null);
+  assert.deepEqual(priceFromListings(w, [at(2022, 73), at(2018, 60)], { thisYear: 2026 }).vintages, [2018]);
+});
+
+test('two offers that disagree: other vintages settle it, if they can', () => {
+  const at = (shop, y, price) => L(shop, price, { title: `Opus One ${y}` });
+  const get = (...l) => priceFromListings(OPUS, l, { thisYear: 2026 });
+  const r = get(at('a', 2019, 390), at('b', 2019, 900), at('c', 2018, 360), at('d', 2020, 400));
+  assert.deepEqual([r.price, r.vintages, r.sources.length], [390, null, 1]);
+  assert.equal(get(at('a', 2019, 390), at('b', 2019, 900)).price, null);
+  assert.equal(get(at('a', 2019, 390), at('b', 2019, 900), at('c', 2018, 590)).price, null, 'near neither');
 });

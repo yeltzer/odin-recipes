@@ -51,12 +51,13 @@ const TIMEOUT_MS = 12_000;
 /** Lower case without accents; punctuation stays, as sizes and packs need it ("1.5L", "6 / 750ml"). */
 const fold = (s) => String(s ?? '').toLowerCase().replace(/œ/g, 'oe').replace(/æ/g, 'ae').replace(/ß/g, 'ss').replace(/ø/g, 'o')
   .normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+const SHORT = { st: 'saint', ste: 'sainte', mt: 'mount' };
 const set = (s) => new Set(s.split(/\s+/).filter(Boolean));
-const words = (s) => fold(String(s ?? '')).replace(/['’`]s\b/g, 's').replace(/['’`]/g, ' ').split(/[^a-z0-9]+/).filter(Boolean).map((w) => (w === 'st' ? 'saint' : w === 'ste' ? 'sainte' : w));
+const words = (s) => fold(String(s ?? '')).replace(/['’`]s\b/g, 's').replace(/['’`]/g, ' ').split(/[^a-z0-9]+/).filter(Boolean).map((w) => (Object.hasOwn(SHORT, w) ? SHORT[w] : w));
 
 // Parts of a house's name that shops add or leave out.
 const HOUSE = set(`chateau ch domaine domaines dom estate estates winery wineries vineyard vineyards cellar cellars wine wines cantina cantine tenuta
-  tenute bodega bodegas azienda agricola weingut maison casa cave caves champagne family fattoria castello marchesi marchese vigneto vigneti co company fattorie beni`);
+  tenute bodega bodegas azienda agricola weingut maison casa cave caves champagne family fattoria castello marchesi marchese vigneto vigneti co company fattorie beni barone`);
 const LITTLE = set('the and of de du des d la le les l il lo i gli di del della dei delle da y e et el los las a au aux in by von van zu no n s');
 // Can appear in any title without making it another wine.
 const PLAIN = set(`red white rouge blanc bianco rosso tinto vino vin blend proprietary proprietaire table bottle btl each standard default title
@@ -76,7 +77,7 @@ const GRAPES = { cabernet: 'cabernet', cab: 'cabernet', cabs: 'cabernet', merlot
   semillon: 'semillon', viognier: 'viognier', chenin: 'chenin', gewurztraminer: 'gewurztraminer', carignan: 'carignan', carignane: 'carignan', gamay: 'gamay', albarino: 'albarino', vermentino: 'vermentino',
   fiano: 'fiano', aglianico: 'aglianico', touriga: 'touriga', roussanne: 'roussanne', marsanne: 'marsanne', meunier: 'meunier', sauvignon: 'sauvignon', sauv: 'sauvignon', muscat: 'muscat', moscato: 'muscat', cs: 'cabernet', pn: 'pinot' };
 // More about a wine that is already named by a word of its own ("Right Bank, Oak Knoll District").
-const ABOUT = set('cuvee meritage gsm');
+const ABOUT = set('cuvee meritage gsm monopole monopol');
 const NAPA_SONOMA = /\b(?:oak knoll|howell mountain|rutherford|oakville|yountville|(?:st|saint) helena|calistoga|atlas peak|(?:mt|mount) veeder|coombsville|stags leap|diamond mountain|spring mountain|dry creek|alexander|russian river|knights|chalk hill|sonoma mountain|moon mountain)(?: district| valley)?\b/g;
 // Famous enough that shops leave out the house, or the house out of the name.
 const ALONE = ['dom perignon', 'sassicaia', 'tignanello', 'solaia', 'ornellaia', 'masseto', 'cristal'];
@@ -112,7 +113,9 @@ export function wineTerms(wine) {
   const producer = words(wine.producer);
   const name = words(wine.name);
   const place = new Set(words(`${wine.appellation || ''} ${wine.region || ''} ${wine.country || ''}`));
-  const own = producer.filter((t) => !HOUSE.has(t) && !LITTLE.has(t));
+  let own = producer.filter((t) => !HOUSE.has(t) && !LITTLE.has(t));
+  // "M. Chapoutier" is often just "Chapoutier"; "J Vineyards" is all there is.
+  if (own.some((t) => t.length > 1)) own = own.filter((t) => t.length > 1);
   if (!own.length) return null;
   const grape = (t) => GRAPES[t];
   const cuvee = name.filter((t) => !grape(t) && !LITTLE.has(t) && !producer.includes(t) && !['red', 'white', 'wine', 'blend', 'proprietary', 'estate', 'nv', 'valley', 'county'].includes(t));
@@ -126,9 +129,14 @@ export function wineTerms(wine) {
   if (beyond.length || bordeaux) must = must.filter((t) => !appellation.has(t) && !/^(?:1er|premier)$/.test(t));
   // "Cuvée Marie" is also just "Marie".
   if (beyond.some((w) => w !== 'cuvee')) must = must.filter((w) => w !== 'cuvee');
+  // "Walker Hill Vineyard" is also just "Walker Hill".
+  if (must.some((w) => !/^vineyards?$/.test(w) && !CLASS_WORDS.has(w))) must = must.filter((w) => !/^vineyards?$/.test(w));
   const alone = ALONE.find((a) => ` ${name.join(' ')} `.includes(` ${a} `) || ` ${producer.join(' ')} `.includes(` ${a} `));
   return {
     own, must, alone,
+    // "d'Arenberg", "l'Ecole": what comes before the apostrophe, by the word after it.
+    owners: new Set([...fold(`${wine.producer || ''} ${wine.name || ''}`).matchAll(/([a-z]{2,})['’`]s\b/g)].map((m) => `${m[1]}s`)), // "Frog's" → frogs
+    elided: new Map([...fold(`${wine.producer || ''} ${wine.name || ''}`).matchAll(/\b([a-z]{1,5})['’`]([a-z]{2,})/g)].map((m) => [m[2], m[1]])),
     named: beyond.length > 0 || !!alone,
     wideNapa: /^(?:napa|sonoma) (?:valley|county|coast)$/i.test(wine.appellation || ''),
     // "Château Margaux": the house is named after a place, so "Margaux" by itself proves nothing.
@@ -146,16 +154,27 @@ export function wineTerms(wine) {
   };
 }
 
+// Shops' searches take words as they are written, so ask for every way of writing one: "saint" finds no
+// "St.", and "arenberg" no "d'Arenberg".
+const SPELLED = new Map(Object.entries({ saint: ['st'], sainte: ['ste'], mount: ['mt'], premier: ['1er'], '1er': ['premier'], syrah: ['shiraz'], grenache: ['garnacha'], gris: ['grigio'], mourvedre: ['monastrell'], muscat: ['moscato'], carignan: ['carignane'] }));
+function anySpelling(t, word) {
+  const ways = [word, ...(SPELLED.get(word) || [])];
+  if (t.elided.has(word)) ways.push(`${t.elided.get(word)}'${word}`);
+  if (t.owners.has(word)) ways.push(`${word.slice(0, -1)}'s`);
+  return ways.length > 1 ? `(${ways.join(' OR ')})` : word;
+}
+const query = (t, list) => [...new Set(list.filter(Boolean).flatMap((w) => String(w).split(' ')))].map((w) => anySpelling(t, w)).join(' ');
+
 /** The search text for the shops: the words any title of this wine must have. */
 export function searchText(t, { vintage = true } = {}) {
   const must = t.alone ? [t.alone] : [...t.own, ...t.must];
-  return [...new Set([...must, ...(t.must.length || t.alone ? [] : [...t.grapes].slice(0, 1)), (vintage && t.vintage) || ''])].filter(Boolean).join(' ');
+  return query(t, [...must, ...(t.must.length || t.alone ? [] : [...t.grapes].slice(0, 1)), vintage && t.vintage]);
 }
 
 /** Its own store's search: without the winery's name, which most of its titles don't have. */
 function ownSearch(t, vintage) {
   const about = [...new Set([...t.must, ...(t.must.length ? [] : [...t.grapes].slice(0, 1))])];
-  return [...(about.length ? about : t.own), (vintage && t.vintage) || ''].filter(Boolean).join(' ');
+  return query(t, [...(about.length ? about : t.own), vintage && t.vintage]);
 }
 
 /** Marks a price from the winery itself in its source's name. */
@@ -217,7 +236,7 @@ export function titleProblem(t, title, variant = '') {
   }
   for (const g of grapes) if (!t.allGrapes.has(g) && !t.said.has(g) && !(g === 'sauvignon' && t.allGrapes.has('cabernet'))) return `grape ${g}`;
 
-  const colour = { rose: 'ros', rosato: 'ros', rosado: 'ros', blanc: 'white', bianco: 'white', white: 'white', rouge: 'red', rosso: 'red', red: 'red', tinto: 'red' };
+  const colour = { rose: 'ros', rosato: 'ros', rosado: 'ros', blanc: 'white', bianco: 'white', blanco: 'white', branco: 'white', white: 'white', rouge: 'red', rosso: 'red', red: 'red', tinto: 'red' };
   for (const [w, c] of Object.entries(colour)) {
     if (has.has(w) && !t.said.has(w) && !t.type.startsWith(c)) return `colour ${w}`;
   }
@@ -227,8 +246,12 @@ export function titleProblem(t, title, variant = '') {
 
   let told = s.replace(/\bbordeaux(?:[ -]style)? blend\b/g, ' ');
   if (t.named && t.wideNapa) told = told.replace(NAPA_SONOMA, ' ');
+  if (t.place.has('burgundy')) told = told.replace(/\bcotes? de (?:nuits|beaune)\b(?!\W+vill)/g, ' ');
+  if (t.own.includes('hess')) told = told.replace(/\bhess collection\b/g, ' ');
+  // Dry, as a named single-vineyard Riesling without a sweetness level is.
+  if (t.named && !/\b(?:kabinett|spatlese|auslese|beerenauslese|trockenbeerenauslese|eiswein|feinherb)\b/.test(t.name.join(' '))) told = told.replace(/\btrocken\b/g, ' ');
   const rest = words(told.replace(/\b1\s*(?:\/|(?=bottle|btl))/g, ' ').replace(SIZE_WORDS, ' ').replace(SCORES, ' ')).filter((w) => !t.said.has(w) && !t.place.has(w) && !LITTLE.has(w) && !HOUSE.has(w) && !PLAIN.has(w)
-    && !GRAPES[w] && !colour[w] && !(t.named && ABOUT.has(w)) && Number(w) !== t.vintage && !(w.length === 2 && Number(w) === t.vintage % 100)
+    && !GRAPES[w] && !colour[w] && !(w.length > 4 && w.endsWith('s') && t.said.has(w.slice(0, -1))) && !(t.named && ABOUT.has(w)) && Number(w) !== t.vintage && !(w.length === 2 && Number(w) === t.vintage % 100)
     && !(t.bordeaux && BORDEAUX_PLAIN.has(w)) && !(w === 'brut' && t.type.startsWith('spark')) && !(!t.place.size && REGIONS.has(w)) && !(t.alone && ['moet', 'chandon', 'antinori', 'guido', 'san', 'roederer', 'louis', 'bolgheri', 'brut'].includes(w)));
   if (/^\s*(?:\d+\s*)?y d/.test(s) && !t.said.has('y')) return 'also says y'; // "Y" is Yquem's dry wine
   return rest.length ? `also says ${rest.join(' ')}` : '';
@@ -258,7 +281,8 @@ const problem = (t, l) => (l.house ? houseProblem(t, l.title) || titleProblem(t,
 // No shop has this vintage: the very same wine in others, or sold without saying which, tells roughly
 // what it costs. Checked by hiding known prices of 220 wines and estimating them from the rest: vintages
 // up to 3 years away were typically 13% out; up to 6 years away, and listings without a vintage, are as
-// good for a wine under $100 (within 25% for about 3 in 4) but not above it. Before 2000 age and rarity
+// good for a wine under $100 (within 25% for about 3 in 4) but not above it; for those, 7 to 9 years proved
+// no worse than 4 to 6, and beyond that they are no guide. Before 2000 age and rarity
 // set the price, so nothing else says what it is.
 const NEAR_FROM = 2000;
 const NEAR_SPREAD = 2; // dearest to cheapest: more, and they say nothing about this one
@@ -273,14 +297,15 @@ function nearOffers(wine, t, listings, thisYear) {
   for (const l of listings) {
     if (!sane(l)) continue;
     const [y = 0, ...more] = [...new Set(yearsIn(`${l.title} ${l.variant}`))].filter((x) => !t.said.has(String(x)));
-    if (more.length || y === t.vintage || (y && (y < NEAR_FROM || Math.abs(y - t.vintage) > 6))) continue;
+    if (more.length || y === t.vintage || (y && (y < NEAR_FROM || Math.abs(y - t.vintage) > 9))) continue;
     if (!terms.has(y)) terms.set(y, wineTerms({ ...wine, vintage: y || '' }));
     if (!problem(terms.get(y), l)) found.push({ ...l, vintage: y });
   }
-  const gap = (l) => Math.abs(l.vintage - t.vintage);
-  return estimate(found.filter((l) => l.vintage && gap(l) <= 3))
-    || estimate(found.filter((l) => l.vintage), CHEAP)
-    || (t.vintage >= thisYear - UNDATED_YEARS ? estimate(found.filter((l) => !l.vintage), CHEAP) : null);
+  const within = (years) => found.filter((l) => l.vintage && Math.abs(l.vintage - t.vintage) <= years);
+  return estimate(within(3)) || estimate(within(6), CHEAP)
+    // Not when dated listings disagree or are dearer: one that doesn't say its vintage can't settle that.
+    || (!within(6).length && t.vintage >= thisYear - UNDATED_YEARS ? estimate(found.filter((l) => !l.vintage), CHEAP) : null)
+    || (!within(6).length ? estimate(within(9), CHEAP) : null);
 }
 /** The middle of each vintage's middle price; null if there is none, they disagree or it's over `max`. */
 function estimate(listings, max = Infinity) {
@@ -289,7 +314,7 @@ function estimate(listings, max = Infinity) {
     const key = `${l.shop}|${l.vintage}`;
     if (better(l, best.get(key))) best.set(key, l);
   }
-  let offers = [...best.values()];
+  let offers = agreeing([...best.values()]);
   if (offers.some((o) => o.inStock)) offers = offers.filter((o) => o.inStock);
   if (!offers.length) return null;
   offers.sort((x, y) => x.price - y.price);
@@ -298,6 +323,12 @@ function estimate(listings, max = Infinity) {
   const spread = vintages[0] ? mids.at(-1) / mids[0] : offers.at(-1).price / offers[0].price;
   const price = median(mids);
   return spread > NEAR_SPREAD || price >= max ? null : { offers, vintages, price };
+}
+/** Without those far from the rest: a case's price on a bottle, or another wine. */
+function agreeing(offers) {
+  if (offers.length < 3) return offers;
+  const mid = median(offers.map((o) => o.price).sort((a, b) => a - b));
+  return offers.filter((o) => o.price <= mid * FAR && o.price >= mid / FAR);
 }
 const sane = (l) => l.price >= 3 && l.price < 100_000 && l.currency === 'USD';
 // One offer a shop, so that none counts twice: in stock first, then the cheapest.
@@ -317,11 +348,13 @@ export function priceFromListings(wine, listings, { thisYear = new Date().getFul
   }
   // Agreement is judged on every offer, sold out or not: two that differ this much are two wines.
   let offers = [...byShop.values()].sort((a, b) => a.price - b.price);
-  if (offers.length === 2 && offers[1].price > offers[0].price * FAR) return none;
-  if (offers.length > 2) {
-    const mid = median(offers.map((o) => o.price));
-    offers = offers.filter((o) => o.price <= mid * FAR && o.price >= mid / FAR);
+  if (offers.length === 2 && offers[1].price > offers[0].price * FAR) {
+    // Other vintages can tell which of the two is right.
+    const usual = nearOffers(wine, t, listings, thisYear)?.price;
+    offers = usual ? offers.filter((o) => o.price <= usual * 1.5 && o.price >= usual / 1.5) : [];
+    if (offers.length !== 1) return none;
   }
+  offers = agreeing(offers);
   const inStock = offers.some((o) => o.inStock);
   if (inStock) offers = offers.filter((o) => o.inStock);
   const near = offers.length ? null : nearOffers(wine, t, listings, thisYear);
