@@ -128,3 +128,29 @@ test('phone at 200% text: Undo is on screen, the wine name has room, nothing ove
     assert.equal((await h.dbAll(page, 'consumed')).length, await page.evaluate(async () => (await import('./js/sample.js')).SAMPLE_CONSUMED((await import('./js/sample.js')).SAMPLE_WINES.map((w, i) => ({ ...w, id: String(i) }))).length));
   });
 });
+
+test('date boxes stay in their column and clear of the box beside them', async () => {
+  await h.withApp({ mobile: true }, async ({ page }) => {
+    await h.openApp(page);
+    await h.loadSample(page);
+    const check = async (sel) => {
+      const r = await page.locator(sel).evaluate((el) => {
+        const box = (e) => e.getBoundingClientRect();
+        const a = box(el);
+        const others = [...el.form.querySelectorAll('input, select, textarea')].filter((e) => e !== el && box(e).width);
+        return {
+          appearance: getComputedStyle(el).appearance, over: a.right - box(el.closest('label')).right,
+          hits: others.filter((e) => { const b = box(e); return a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom; }).map((e) => e.name),
+        };
+      });
+      assert.equal(r.appearance, 'none', 'iPhone Safari sizes a native date box itself');
+      assert.ok(r.over <= 0.5, `${sel} is ${r.over}px wider than its column`);
+      assert.deepEqual(r.hits, []);
+    };
+    await h.nav(page, 'add');
+    await check('#add-form-host [name=purchaseDate]');
+    await h.nav(page, 'cellar');
+    await page.locator('#wine-list [data-drink]').first().click();
+    await check('#drink-form [name=date]');
+  });
+});

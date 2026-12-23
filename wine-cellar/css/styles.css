@@ -823,3 +823,7 @@ h1, h2 { overflow-wrap: break-word; }
 .more-sum { font-weight: 400; color: var(--text-2); font-size: 0.9375rem; margin-left: 0.35rem; }
 .more-details[open] .more-sum { display: none; }
 .list-total { margin: 0 0 0.75rem; font-size: 0.9375rem; }
+/* iPhone Safari gives date boxes a width of their own that ignores their column, so they
+   ran over the box beside them. Dropping its native look makes them follow the column. */
+input[type='date'] { -webkit-appearance: none; appearance: none; display: block; width: 100%; min-width: 0; max-width: 100%; min-height: 44px; }
+input[type='date']::-webkit-date-and-time-value { margin: 0; min-height: 1.5em; text-align: left; }
