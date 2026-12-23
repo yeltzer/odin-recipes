@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { SHOPS, WINERIES, wineryOf, shopPrice, sizeIn, wineTerms, searchText, titleProblem, priceFromListings } from '../js/shopprices.js';
+import { ABROAD, RATES_URL, SHOPS, WINERIES, wineryOf, shopPrice, sizeIn, wineTerms, searchText, titleProblem, priceFromListings } from '../js/shopprices.js';
 
 const W = (producer, name, vintage, appellation, region, type = 'Red', varietal = '', o = {}) => ({ producer, name, vintage, appellation, region, type, varietal, sizeMl: 750, ...o });
 const CS = 'Cabernet Sauvignon';
@@ -115,7 +115,7 @@ test('no shop reachable, a slow shop, a cancelled check', async () => {
 });
 test('the page may reach exactly these shops', () => {
   const csp = readFileSync(new URL('../index.html', import.meta.url), 'utf8').match(/connect-src ([^;]+)/)[1].split(' ');
-  assert.deepEqual(csp.filter((h) => !/^'self'$|anthropic|github|jsdelivr/.test(h)).sort(), [...Object.keys(SHOPS), ...Object.keys(WINERIES)].map((h) => `https://${h}`).sort());
+  assert.deepEqual(csp.filter((h) => !/^'self'$|anthropic|github|jsdelivr/.test(h)).sort(), [...Object.keys(SHOPS), ...Object.keys(WINERIES), ...Object.keys(ABROAD), new URL(RATES_URL).host].map((h) => `https://${h}`).sort());
 });
 
 test('no listing of this vintage: estimated from close ones, and labelled', () => {
@@ -237,4 +237,38 @@ test('two offers that disagree: other vintages settle it, if they can', () => {
   assert.deepEqual([r.price, r.vintages, r.sources.length], [390, null, 1]);
   assert.equal(get(at('a', 2019, 390), at('b', 2019, 900)).price, null);
   assert.equal(get(at('a', 2019, 390), at('b', 2019, 900), at('c', 2018, 590)).price, null, 'near neither');
+});
+
+test('shops abroad: only if allowed, only when no US shop has it, in dollars', async () => {
+  const wine = W('Passopisciaro', 'Contrada G', 2018, 'Terre Siciliane IGT', 'Sicily');
+  const reply = (title, amount, currencyCode) => { const nodes = title ? [{ title, handle: 'x', variants: { nodes: [{ title: 'Default Title', availableForSale: true, price: { amount, currencyCode } }] } }] : []; return Response.json({ data: { exact: { nodes }, any: { nodes } } }); };
+  const run = async ({ us = '', rates = { EUR: 0.8, GBP: 0.5 }, ...o }) => {
+    const hosts = [];
+    const fetch = async (url) => {
+      const h = new URL(url).host;
+      hosts.push(h);
+      if (url === RATES_URL) return rates ? Response.json({ rates }) : new Response('down', { status: 503 });
+      if (h === 'www.xtrawine.com') return reply('Passopisciaro Contrada G 2018', '40.0', 'EUR');
+      if (h === 'nywines.co.uk') return reply('Passopisciaro Contrada G 2018', '30.0', 'GBP');
+      if (h === 'zyn.ca') return reply('Passopisciaro Contrada G 2018', '1.0', 'XXX');
+      return reply(h === 'www.zachys.com' ? us : '', '45.0', 'USD');
+    };
+    return { r: await shopPrice(wine, { fetch, ...o }), abroad: hosts.filter((h) => Object.hasOwn(ABROAD, h)).length };
+  };
+  // The rate is kept for the day, so the failure comes first.
+  let x = await run({ abroad: true, rates: null });
+  assert.equal(x.r.price, null, 'no rate, no price');
+  x = await run({});
+  assert.deepEqual([x.r.price, x.r.abroad, x.abroad], [null, undefined, 0]);
+  x = await run({ abroad: true, us: 'Passopisciaro Contrada G 2018' });
+  assert.deepEqual([x.r.price, x.r.abroad, x.abroad], [45, undefined, 0]);
+  x = await run({ abroad: true });
+  assert.deepEqual([x.r.price, x.r.currency, x.r.abroad, x.abroad], [55, 'USD', true, Object.keys(ABROAD).length]);
+  assert.deepEqual(x.r.sources.map((s) => [s.publisher, s.price]), [['Xtrawine (Italy)', 50], ['NY Wines (UK)', 60]]);
+});
+
+test('wineries found under another address', () => {
+  assert.equal(wineryOf({ producer: 'St. Supéry Estate Vineyards & Winery' }), 'www.stsupery.com');
+  assert.equal(wineryOf({ producer: 'Spring Mountain Vineyard' }), 'club.springmountainvineyard.com');
+  assert.equal(wineryOf({ producer: 'Retro Cellars' }), 'www.retrocellars.com');
 });

@@ -39,8 +39,19 @@ export const WINERIES = {
   'cartercellars.com': 'Carter', 'www.hewittvineyard.com': 'Hewitt', 'www.hafnervineyard.com': 'Hafner', 'www.ponzivineyards.com': 'Ponzi', 'elvwines.com': 'Evening Land',
   'linguafranca.wine': 'Lingua Franca', 'www.halterranch.com': 'Halter Ranch', 'langetwins.com': 'LangeTwins', 'efeste.com': 'Efeste', 'seasmoke.com': 'Sea Smoke',
   'shop.unionwinecompany.com': 'Union Wine', 'bookerwines.com': 'Booker', 'www.lieuditwinery.com': 'Lieu Dit', 'sandhiwines.com': 'Sandhi',
+  'www.stsupery.com': 'St. Supéry', 'www.retrocellars.com': 'Retro Cellars', 'club.springmountainvineyard.com': 'Spring Mountain Vineyard',
   'www.toothandnailwine.com': 'Tooth & Nail', 'wolffer.com': 'Wölffer', 'rednewt.com': 'Red Newt', 'store.joshcellars.com': 'Josh',
 };
+// Asked only if the person allows it, and only for a wine nobody above has a price for: these stock the
+// Italian, Australian, English and French wines that US shops don't. Checked with 450 wines: typically
+// 27% from the US price where both have the same wine, so about as good as the estimates below.
+export const ABROAD = {
+  'www.xtrawine.com': ['Xtrawine', 'Italy'], 'checkout.callmewine.com': ['Callmewine', 'Italy'], 'www.tannico.it': ['Tannico', 'Italy'],
+  'nywines.co.uk': ['NY Wines', 'UK'], 'hic.wine': ['Hic!', 'UK'], 'highburyvintners.co.uk': ['Highbury Vintners', 'UK'],
+  'barrelandbatch.com.au': ['Barrel & Batch', 'Australia'], 'jimscellars.com.au': ['Jim’s Cellars', 'Australia'], 'www.boccaccio.com.au': ['Boccaccio Cellars', 'Australia'],
+  'zyn.ca': ['Zyn', 'Canada'],
+};
+export const RATES_URL = 'https://api.frankfurter.dev/v1/latest?base=USD&symbols=AUD,CAD,EUR,GBP'; // the European Central Bank's, free, no key
 const API_PATH = '/api/2026-04/graphql.json';
 // One request: this vintage, and the wine in any vintage (see `near` below).
 const FIELDS = 'nodes{title handle vendor variants(first:4){nodes{title availableForSale price{amount currencyCode}}}}';
@@ -362,7 +373,7 @@ export function priceFromListings(wine, listings, { thisYear = new Date().getFul
   if (!offers.length) return none;
   const prices = offers.map((o) => o.price);
   return { price: near ? near.price : median(prices), low: prices[0], high: prices.at(-1), currency: 'USD', soldOut: !offers.some((o) => o.inStock), vintages: near?.vintages[0] ? near.vintages : null, undated: near?.vintages[0] === 0,
-    sources: offers.slice(0, 10).map((o) => ({ title: o.title, url: o.url, publisher: o.house ? `${o.house}${AT_WINERY}` : SHOPS[o.shop] || o.shop, price: o.price })) };
+    sources: offers.slice(0, 10).map((o) => ({ title: o.title, url: o.url, publisher: o.house ? `${o.house}${AT_WINERY}` : SHOPS[o.shop] || (Object.hasOwn(ABROAD, o.shop) ? `${ABROAD[o.shop][0]} (${ABROAD[o.shop][1]})` : o.shop), price: o.price })) };
 }
 
 // ---------- Asking the shops ----------
@@ -397,11 +408,44 @@ async function askShop(shop, variables, { fetch: fetchFn, signal, timeoutMs }) {
   }
 }
 
+let rates = null; // { day, of } once fetched: units of each currency to a US dollar
+async function dollarRates({ fetch: fetchFn, signal, timeoutMs }) {
+  const day = new Date().toDateString();
+  if (rates?.day === day) return rates.of;
+  const ctl = new AbortController();
+  const stop = () => ctl.abort();
+  signal?.addEventListener('abort', stop, { once: true });
+  const timer = setTimeout(stop, timeoutMs);
+  try {
+    const res = await fetchFn(RATES_URL, { credentials: 'omit', referrerPolicy: 'no-referrer', signal: ctl.signal });
+    const got = res.ok ? (await res.json())?.rates : null;
+    const of = Object.fromEntries(Object.entries(got || {}).filter(([k, v]) => /^[A-Z]{3}$/.test(k) && Number.isFinite(v) && v > 0.01 && v < 1000));
+    if (!Object.keys(of).length) return null;
+    rates = { day, of };
+    return of;
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+    signal?.removeEventListener('abort', stop);
+  }
+}
+
+/** What shops abroad ask, in dollars: priceFromListings' result with `abroad`, or null. */
+async function abroadPrice(wine, variables, opts) {
+  const [of, ...replies] = await Promise.all([dollarRates(opts), ...Object.keys(ABROAD).map((s) => askShop(s, variables, opts))]);
+  if (!of) return null;
+  const listings = replies.filter(Boolean).flat().filter((l) => Object.hasOwn(of, l.currency))
+    .map((l) => ({ ...l, price: Math.round((l.price / of[l.currency]) * 100) / 100, currency: 'USD' }));
+  const r = priceFromListings(wine, listings);
+  return r.price == null ? null : { ...r, abroad: true };
+}
+
 /**
- * Ask every shop for a wine, and its winery if that has a store. Sends its name, vintage and nothing else.
+ * Ask every shop for a wine, and its winery if that has a store. With `abroad`, shops in other countries too if none of them has it. Sends its name, vintage and nothing else.
  * Resolves priceFromListings' result plus { asked, answered, checkedAt? }; throws { code: 'aborted' | 'offline' }.
  */
-export async function shopPrice(wine, { fetch: fetchFn = (...a) => fetch(...a), signal, timeoutMs = TIMEOUT_MS, shops = Object.keys(SHOPS) } = {}) {
+export async function shopPrice(wine, { fetch: fetchFn = (...a) => fetch(...a), signal, timeoutMs = TIMEOUT_MS, shops = Object.keys(SHOPS), abroad = false } = {}) {
   const t = wineTerms(wine);
   if (!t) return { ...priceFromListings(wine, []), asked: 0, answered: 0 };
   const opts = { fetch: fetchFn, signal, timeoutMs };
@@ -413,5 +457,8 @@ export async function shopPrice(wine, { fetch: fetchFn = (...a) => fetch(...a), 
   if (signal?.aborted) throw Object.assign(new Error('Price check cancelled'), { code: 'aborted' });
   const answered = replies.filter(Boolean);
   if (!answered.length) throw Object.assign(new Error('None of the wine shops could be reached. Check your connection and try again'), { code: 'offline' });
-  return { ...priceFromListings(wine, answered.flat()), asked: asks.length, answered: answered.length };
+  const r = priceFromListings(wine, answered.flat());
+  const far = abroad && r.price == null ? await abroadPrice(wine, variables, opts) : null;
+  if (signal?.aborted) throw Object.assign(new Error('Price check cancelled'), { code: 'aborted' });
+  return { ...(far || r), asked: asks.length, answered: answered.length };
 }

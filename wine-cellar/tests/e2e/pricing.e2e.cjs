@@ -20,11 +20,23 @@ const LABEL = { producer: 'Château Mock', wine_name: 'Grand Vin', vintage: 2015
  * `shop(q)` → listings [title, price, inStock=true] the first shops have, one each, or 'down'.
  * calls.shops: searches made (once per wine); calls.claude: scans and paid lookups.
  */
-function mocks(calls, { shop = () => [], claude = () => [[100]] } = {}) {
-  Object.assign(calls, { shops: [], bodies: [], claude: [] });
+function mocks(calls, { shop = () => [], claude = () => [[100]], abroad = () => null } = {}) {
+  Object.assign(calls, { shops: [], bodies: [], claude: [], abroad: [], rates: 0 });
   return async (ctx) => {
     await ctx.route('**/js/paddle.js', (r) => r.fulfill({ status: 200, contentType: 'text/javascript', body: PADDLE }));
-    const { SHOPS, WINERIES } = await import('../../js/shopprices.js');
+    const { ABROAD, RATES_URL, SHOPS, WINERIES } = await import('../../js/shopprices.js');
+    await ctx.route(RATES_URL, (r) => { calls.rates++; return r.fulfill({ status: 200, headers: { ...CORS, 'content-type': 'application/json' }, body: '{"rates":{"EUR":0.8,"GBP":0.8,"AUD":1.6,"CAD":1.6}}' }); });
+    // abroad(q) → [title, price in euros] at the first shop abroad, or null
+    await ctx.route((u) => Object.hasOwn(ABROAD, u.host), (route) => {
+      const req = route.request();
+      if (req.method() === 'OPTIONS') return route.fulfill({ status: 204, headers: CORS });
+      const { q } = JSON.parse(req.postData()).variables;
+      const first = new URL(req.url()).host === Object.keys(ABROAD)[0];
+      if (first) calls.abroad.push(q);
+      const it = first && abroad(q);
+      const nodes = it ? [{ title: it[0], handle: 'vino', variants: { nodes: [{ title: 'Default Title', availableForSale: true, price: { amount: String(it[1]), currencyCode: 'EUR' } }] } }] : [];
+      return route.fulfill({ status: 200, headers: { ...CORS, 'content-type': 'application/json' }, body: JSON.stringify({ data: { exact: { nodes }, any: { nodes: [] } } }) });
+    });
     const hosts = [...Object.keys(SHOPS), ...Object.keys(WINERIES)];
     await ctx.route((u) => hosts.includes(u.host), async (route) => {
       const req = route.request();
@@ -236,7 +248,7 @@ test('detail sheet: own price offered old → new; listings, date; edits keep it
     assert.doesNotMatch(calls.bodies.join(), /secret|777|Rack Z/);
     await box.getByRole('button', { name: 'Replace your price with this' }).click();
     await h.waitToast(page, /Market price updated: \$90 → \$250/);
-    assert.match(await box.innerText(), /\$250 a bottle[\s\S]*Checked .*Before tax and shipping/);
+    assert.match(await box.innerText(), /\$250 a bottle[\s\S]*Checked .*before tax and shipping/);
     await box.locator('summary').click();
     const a = box.locator('.win-sources a').first();
     assert.deepEqual([await a.getAttribute('href'), await a.getAttribute('rel')], ['https://flaskfinewines.com/products/wine', 'noopener noreferrer']);
@@ -417,5 +429,39 @@ test('listings that name no vintage: a rough estimate, saved and labelled as tha
     assert.match(await box.innerText(), /A rough estimate: these listings don’t say which vintage they sell/);
     const w = await stored(page, 'w1');
     assert.deepEqual([w.value, w.valueUndated, w.valueVintages], [30, true, undefined]);
+  });
+});
+
+const G = { id: 'g', producer: 'Passopisciaro', name: 'Contrada G', vintage: 2018, region: 'Sicily', country: 'Italy' };
+const abroadG = (q) => (/passopisciaro/.test(q) ? ['Passopisciaro Contrada G 2018', 40] : null);
+test('shops abroad: not asked until allowed; then only for what US shops lack, in dollars and labelled', async () => {
+  const calls = {};
+  await h.withApp({ ...T, mocks: mocks(calls, { shop: opusShop, abroad: abroadG }) }, async ({ page }) => {
+    await start(page, [G], { shopPrices: 'on' }); // allowed when only US shops were asked
+    const dlg = await open(page, 'g');
+    await dlg.getByRole('button', { name: 'Update market price' }).click();
+    await dlg.getByText('No current price found').waitFor();
+    assert.deepEqual([calls.abroad.length, calls.rates], [0, 0]);
+    await dlg.getByRole('button', { name: 'Ask shops abroad' }).click();
+    await dlg.getByText('No US shop we check lists it, so this is what shops abroad ask, converted to dollars.').waitFor();
+    assert.match(await dlg.innerText(), /\$50[\s\S]*before shipping/);
+    assert.match(await dlg.locator('.win-sources').last().innerText(), /listing/);
+    const w = await stored(page, 'g');
+    assert.deepEqual([w.value, w.valueAbroad, w.valueSources[0].publisher], [50, true, 'Xtrawine (Italy)']);
+    assert.equal(calls.rates, 1);
+  });
+});
+test('shops abroad: ticking the setting prices what is left; off with the shops', async () => {
+  const calls = {};
+  await h.withApp({ ...T, mocks: mocks(calls, { shop: opusShop, abroad: abroadG }) }, async ({ page }) => {
+    const today = await (async () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; })();
+    await start(page, [{ ...G, valueTriedAt: today }, { id: 'mine', producer: 'Passopisciaro', name: 'Contrada R', value: 77 }], { shopPrices: 'on' });
+    await h.nav(page, 'settings');
+    assert.equal(await page.locator('#s-shops-abroad').isChecked(), false);
+    await page.locator('#s-shops-abroad').check();
+    await page.waitForFunction(async () => { const { db } = await import('./js/db.js'); return (await db.get('wines', 'g')).value === 50; });
+    assert.equal((await stored(page, 'mine')).value, 77);
+    await page.locator('#s-shop-prices').uncheck();
+    await page.waitForFunction(() => { const a = document.getElementById('s-shops-abroad'); return !a.checked && a.disabled; });
   });
 });
