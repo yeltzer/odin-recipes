@@ -387,6 +387,7 @@
           <p class="muted small" id="storage-usage" hidden></p>
           <div class="btn-row">
             <button class="btn btn-ghost" id="load-sample" type="button">Load sample cellar</button>
+            <button class="btn btn-danger" id="erase-inventory" type="button">Erase all inventory</button>
             <button class="btn btn-danger" id="clear-all" type="button">Erase all data on this device</button>
           </div>
           <p class="muted small">Sample wines are for illustration only: names belong to their owners, and the values, scores and notes are invented.</p>
@@ -472,6 +473,24 @@
     </dialog>
 
     <!-- Permission to send label photos to Anthropic (asked before the first Claude scan) -->
+    <dialog id="dlg-erase" class="sheet sheet-sm" aria-labelledby="erase-title" aria-describedby="erase-body">
+      <form class="sheet-body" id="erase-form" autocomplete="off">
+        <h2 id="erase-title">Erase all inventory?</h2>
+        <div id="erase-body">
+          <p id="erase-what"></p>
+          <p class="small">Your tasting history, storage units and settings stay. This can’t be undone, except by restoring a backup.</p>
+        </div>
+        <p><button class="btn btn-sm" type="button" id="erase-copy">Save a copy first</button></p>
+        <div class="form-grid"><label class="span-4">Type yes to proceed
+          <input id="erase-yes" type="text" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" />
+        </label></div>
+        <div class="btn-row end">
+          <button class="btn btn-ghost" type="button" id="erase-cancel">Cancel</button>
+          <button class="btn btn-danger" type="submit" id="erase-go" disabled>Erase inventory</button>
+        </div>
+      </form>
+    </dialog>
+
     <dialog id="dlg-consent" class="sheet sheet-sm" aria-labelledby="consent-title" aria-describedby="consent-body">
       <form method="dialog" class="sheet-body">
         <h2 id="consent-title">Read this label with Claude?</h2>

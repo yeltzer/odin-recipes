@@ -283,3 +283,43 @@ test('dashboard reminder to keep a copy: own wines only; saving or "Not now" cle
     assert.ok(await box.isHidden(), 'stays away after a reload');
   });
 });
+
+test('Erase all inventory: only after typing yes; history and settings stay', async () => {
+  await h.withApp({ mobile: true }, async ({ page }) => {
+    await h.openApp(page);
+    await h.loadSample(page);
+    await h.setSetting(page, '#s-currency', '€');
+    const wines = (await h.dbAll(page, 'wines')).length;
+    const history = (await h.dbAll(page, 'consumed')).length;
+    await h.nav(page, 'settings');
+    const dlg = page.locator('#dlg-erase');
+    const go = dlg.getByRole('button', { name: 'Erase inventory' });
+    await page.locator('#erase-inventory').click();
+    assert.match(await dlg.innerText(), new RegExp(`${wines} wines, \\d+ bottles`));
+    assert.ok(await go.isDisabled());
+    for (const t of ['no', 'ye', 'yess']) { await page.locator('#erase-yes').fill(t); assert.ok(await go.isDisabled(), t); }
+    await page.locator('#erase-yes').press('Enter');
+    assert.equal((await h.dbAll(page, 'wines')).length, wines);
+    await page.locator('#erase-yes').fill('yes');
+    await dlg.getByRole('button', { name: 'Cancel' }).click();
+    assert.equal((await h.dbAll(page, 'wines')).length, wines);
+
+    await page.locator('#erase-inventory').click();
+    assert.equal(await page.locator('#erase-yes').inputValue(), '', 'asked afresh');
+    await page.locator('#erase-yes').fill(' Yes ');
+    await go.click();
+    await h.waitToast(page, /Inventory erased/);
+    assert.equal((await h.dbAll(page, 'wines')).length, 0);
+    assert.equal((await h.dbAll(page, 'consumed')).length, history);
+    assert.equal(await page.locator('#s-currency').inputValue(), '€');
+    await page.reload();
+    await h.waitBooted(page);
+    await h.nav(page, 'dashboard');
+    await page.getByText('Your cellar is empty').waitFor();
+    await h.nav(page, 'history');
+    assert.equal(await page.locator('#history-list .history-item').count(), history);
+    await h.nav(page, 'settings');
+    await page.locator('#erase-inventory').click();
+    await h.waitToast(page, /already empty/);
+  });
+});

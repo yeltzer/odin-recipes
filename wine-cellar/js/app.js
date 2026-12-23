@@ -290,6 +290,47 @@ async function saveCopy() {
   await renderCopyReminder();
   toast(shared ? 'Copy saved' : `Saved ${name} to your downloads`);
 }
+/** Settings → Erase all inventory: every wine goes, once "yes" is typed. History and settings stay. */
+function setupEraseInventory() {
+  const dlg = $('#dlg-erase');
+  const yes = $('#erase-yes');
+  const go = $('#erase-go');
+  const agreed = () => yes.value.trim().toLowerCase() === 'yes';
+  $('#erase-inventory').addEventListener('click', () => {
+    if (!state.wines.length) { toast('Your inventory is already empty'); return; }
+    const n = state.wines.reduce((s, w) => s + Math.max(0, Number(w.quantity) || 0), 0);
+    $('#erase-what').textContent = `This removes every wine from your cellar: ${plural(state.wines.length, 'wine')}, ${plural(n, 'bottle')}, with their photos and notes.`;
+    yes.value = '';
+    go.disabled = true;
+    dlg.showModal();
+    yes.focus();
+  });
+  yes.addEventListener('input', () => { go.disabled = !agreed(); });
+  $('#erase-copy').addEventListener('click', saveCopy);
+  $('#erase-cancel').addEventListener('click', () => dlg.close());
+  $('#erase-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    if (!agreed() || go.disabled) return;
+    go.disabled = true;
+    try {
+      // A price check or lookup under way must not write a wine back afterwards.
+      cancelLookup();
+      priceRun?.ctrl.abort();
+      await priceRun?.done;
+      await db.clear('wines');
+    } catch (err) {
+      dbError(err, 'erase the inventory');
+      go.disabled = false;
+      return;
+    }
+    state.wines = [];
+    state.mapFind = null;
+    pickSkipped.clear();
+    dlg.close();
+    rerender();
+    toast('Inventory erased');
+  });
+}
 function setupCopyReminder() {
   $('#copy-save').addEventListener('click', saveCopy);
   $('#copy-later').addEventListener('click', async () => {
@@ -3736,6 +3777,7 @@ function setupSettings() {
   });
 
   $('#load-sample').addEventListener('click', loadSample);
+  setupEraseInventory();
   $('#clear-all').addEventListener('click', async () => {
     if (!confirm('Erase all Cellarbook data on this device?\n\nThis removes every wine, your history, storage map, settings and your Anthropic API key, and the on-device text-recognition data. Export a backup first if you might want it.\n\nAutomatic backups already on GitHub stay there. Photos already sent to Anthropic are kept by Anthropic under its own rules.')) return;
     try {
