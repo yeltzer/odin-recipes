@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { ABROAD, RATES_URL, SHOPS, WINERIES, WINERIES_ABROAD, wineryAbroad, wineryOf, shopPrice, sizeIn, wineTerms, searchText, titleProblem, priceFromListings } from '../js/shopprices.js';
+import { ABROAD, abroadFor, MORE_SHOPS, RATES_URL, SHOPS, WINERIES, WINERIES_ABROAD, wineryAbroad, wineryOf, shopPrice, sizeIn, wineTerms, searchText, titleProblem, priceFromListings } from '../js/shopprices.js';
 
 const W = (producer, name, vintage, appellation, region, type = 'Red', varietal = '', o = {}) => ({ producer, name, vintage, appellation, region, type, varietal, sizeMl: 750, ...o });
 const CS = 'Cabernet Sauvignon';
@@ -115,7 +115,7 @@ test('no shop reachable, a slow shop, a cancelled check', async () => {
 });
 test('the page may reach exactly these shops', () => {
   const csp = readFileSync(new URL('../index.html', import.meta.url), 'utf8').match(/connect-src ([^;]+)/)[1].split(' ');
-  assert.deepEqual(csp.filter((h) => !/^'self'$|anthropic|github|jsdelivr/.test(h)).sort(), [...Object.keys(SHOPS), ...Object.keys(WINERIES), ...Object.keys(ABROAD), ...Object.values(WINERIES_ABROAD).flatMap(Object.keys), new URL(RATES_URL).host].map((h) => `https://${h}`).sort());
+  assert.deepEqual(csp.filter((h) => !/^'self'$|anthropic|github|jsdelivr/.test(h)).sort(), [...Object.keys(SHOPS), ...Object.keys(MORE_SHOPS), ...Object.keys(WINERIES), ...Object.keys(ABROAD), ...Object.values(WINERIES_ABROAD).flatMap(Object.keys), new URL(RATES_URL).host].map((h) => `https://${h}`).sort());
 });
 
 test('no listing of this vintage: estimated from close ones, and labelled', () => {
@@ -246,7 +246,7 @@ test('two offers that disagree: other vintages settle it, if they can', () => {
 test('shops abroad: only if allowed, only when no US shop has it, in dollars', async () => {
   const wine = W('Passopisciaro', 'Contrada G', 2018, 'Terre Siciliane IGT', 'Sicily');
   const reply = (title, amount, currencyCode) => { const nodes = title ? [{ title, handle: 'x', variants: { nodes: [{ title: 'Default Title', availableForSale: true, price: { amount, currencyCode } }] } }] : []; return Response.json({ data: { exact: { nodes }, any: { nodes } } }); };
-  const run = async ({ us = '', rates = { EUR: 0.8, GBP: 0.5, AUD: 1.6 }, ...o }) => {
+  const run = async ({ us = '', rates = { EUR: 0.8, GBP: 0.5, AUD: 1.6, ZAR: 16 }, ...o }) => {
     const hosts = [];
     const fetch = async (url) => {
       const h = new URL(url).host;
@@ -267,7 +267,7 @@ test('shops abroad: only if allowed, only when no US shop has it, in dollars', a
   x = await run({ abroad: true, us: 'Passopisciaro Contrada G 2018' });
   assert.deepEqual([x.r.price, x.r.abroad, x.abroad], [45, undefined, 0]);
   x = await run({ abroad: true });
-  assert.deepEqual([x.r.price, x.r.currency, x.r.abroad, x.abroad], [55, 'USD', true, Object.keys(ABROAD).length]);
+  assert.deepEqual([x.r.price, x.r.currency, x.r.abroad, x.abroad], [55, 'USD', true, abroadFor(wine).length]);
   assert.deepEqual(x.r.sources.map((s) => [s.publisher, s.price]), [['Xtrawine (Italy)', 50], ['NY Wines (UK)', 60]]);
 });
 
@@ -339,4 +339,58 @@ test('without alcohol, a cheaper California line, and a house one letter away ar
   const ravine = W('Ravine Vineyard Estate Winery', 'Chardonnay', 2023, 'Niagara', 'Ontario', 'White', 'Chardonnay');
   assert.equal(titleProblem(wineTerms(ravine), '2023 Ravines Chardonnay'), 'producer');
   assert.equal(titleProblem(wineTerms(ravine), "2023 Ravine's Chardonnay"), '');
+});
+
+test('the other US shops: only when the main ones have no price; shops abroad: by the wine’s country', async () => {
+  const wine = { producer: 'Beyerskloof', name: 'Diesel Pinotage', varietal: 'Pinotage', vintage: 2021, region: 'Stellenbosch', country: 'South Africa', type: 'red' };
+  const run = async (at, w = wine) => {
+    const hosts = [];
+    const fetch = async (url) => {
+      const { host } = new URL(url);
+      if (url === RATES_URL) return Response.json({ rates: { EUR: 0.8, ZAR: 16, GBP: 0.8 } });
+      hosts.push(host);
+      const nodes = at[host] ? [{ title: 'Beyerskloof Diesel Pinotage 2021', handle: 'd', vendor: 'V', variants: { nodes: [{ title: 'Default Title', availableForSale: true, price: { amount: at[host][0], currencyCode: at[host][1] } }] } }] : [];
+      return Response.json({ data: { exact: { nodes }, any: { nodes: [] } } });
+    };
+    const r = await shopPrice(w, { fetch, abroad: true });
+    const n = (list) => hosts.filter((h) => Object.hasOwn(list, h)).length;
+    return [r.price, r.sources[0]?.publisher, n(SHOPS), n(MORE_SHOPS), n(ABROAD)];
+  };
+  const [main, more] = [Object.keys(SHOPS).length, Object.keys(MORE_SHOPS).length];
+  assert.deepEqual(await run({ 'www.zachys.com': ['90', 'USD'], 'woodencork.com': ['95', 'USD'] }), [90, 'Zachys', main, 0, 0]);
+  assert.deepEqual(await run({ 'woodencork.com': ['95', 'USD'] }), [95, 'Wooden Cork', main, more, 0]);
+  const far = abroadFor(wine).length;
+  assert.ok(far > 10 && far < Object.keys(ABROAD).length);
+  assert.deepEqual(await run({ 'perfectewijn.nl': ['72', 'EUR'], 'www.wineofthemonth.co.za': ['640', 'ZAR'] }), [90, 'Perfecte Wijn (the Netherlands)', main, more, far], 'prices at home, half as high, don’t count');
+  assert.deepEqual(await run({ 'www.wineofthemonth.co.za': ['640', 'ZAR'] }), [40, 'Wine of the Month (South Africa)', main, more, far], 'unless nobody else has it');
+  assert.ok(!abroadFor({ country: 'Italy' }).includes('www.wineofthemonth.co.za') && abroadFor({ country: 'United States' }).length > abroadFor({}).length);
+});
+
+test('ways shops shorten a wine that is still this one', () => {
+  const P = (o, title) => titleProblem(wineTerms({ vintage: 2021, type: 'red', varietal: '', region: '', country: 'France', ...o }), title);
+  const same = (o, ...titles) => { for (const x of titles) assert.equal(P(o, x), '', x); };
+  const other = (o, ...titles) => { for (const x of titles) assert.notEqual(P(o, x), '', x); };
+  // First names dropped or added, unless several houses share the surname.
+  same({ producer: 'Domaine Bernard Gripa', name: 'Saint-Péray', appellation: 'Saint-Péray', region: 'Rhône', type: 'white' }, 'Gripa Saint-Peray 2021', 'Gripa, Bernard Saint Peray 2021');
+  same({ producer: 'Hirtzberger', name: 'Riesling Smaragd Steinporz', region: 'Wachau', country: 'Austria', varietal: 'Riesling', type: 'white' }, '2021 Franz Hirtzberger Ried Steinporz Riesling Smaragd');
+  other({ producer: 'Domaine Bernard Moreau et Fils', name: 'Chassagne-Montrachet', appellation: 'Chassagne-Montrachet', region: 'Burgundy' }, 'Alex Moreau Chassagne Montrachet 2021', 'Moreau Chassagne Montrachet 2021');
+  other({ producer: 'Bouchard Père & Fils', name: 'Chablis', appellation: 'Chablis', region: 'Burgundy', type: 'white' }, 'Pascal Bouchard Chablis 2021');
+  // A Burgundy vineyard says its class; a village doesn't.
+  const b = { region: 'Burgundy' };
+  same({ ...b, producer: 'Domaine Dujac', name: 'Bonnes-Mares Grand Cru', appellation: 'Bonnes-Mares' }, '2021 Dujac Bonnes Mares 750mL');
+  same({ ...b, producer: 'Domaine François Raveneau', name: 'Chablis Grand Cru Blanchot', appellation: 'Chablis Grand Cru', type: 'white' }, 'Raveneau Chablis Blanchot 2021');
+  other({ ...b, producer: 'Louis Latour', name: 'Chablis 1er Cru', appellation: 'Chablis Premier Cru', type: 'white' }, 'Chablis Louis Latour 2021');
+  other({ ...b, producer: 'Domaine Dujac', name: 'Chambolle-Musigny 1er Cru', appellation: 'Chambolle-Musigny Premier Cru' }, 'Dujac Chambolle Musigny 2021');
+  other({ ...b, producer: 'Louis Jadot', name: 'Échezeaux Grand Cru', appellation: 'Échezeaux' }, 'Louis Jadot Grands Echezeaux 2021');
+  other({ ...b, producer: 'Louis Jadot', name: 'Montrachet Grand Cru', appellation: 'Montrachet', type: 'white' }, 'Louis Jadot Puligny Montrachet Folatieres 1er Cru 2021');
+  // German: GG written out, the village left to its vineyard.
+  const g = { country: 'Germany', varietal: 'Riesling', type: 'white' };
+  same({ ...g, producer: 'Schlossgut Diel', name: 'Dorsheimer Pittermännchen Riesling GG', region: 'Nahe' }, 'Schlossgut Diel Dorsheimer Pittermannchen Riesling Grosses Gewachs 2021', 'Schlossgut Diel Pittermannchen Riesling GG 2021');
+  other({ ...g, producer: 'Schätzel', name: 'Niersteiner Riesling Kabinett', region: 'Rheinhessen' }, 'Schatzel Riesling Kabinett 2021');
+  other({ ...g, producer: 'Schätzel', name: 'Niersteiner Hipping Riesling Kabinett', region: 'Rheinhessen' }, 'Schatzel Niersteiner Riesling Kabinett 2021');
+  // Port says so; a named Champagne may say how dry it is, a plain one may not.
+  same({ producer: 'Cockburn’s', name: 'Fine Ruby', appellation: 'Porto DOC', region: 'Douro', country: 'Portugal', type: 'fortified', vintage: '' }, 'NV Cockburn\'s Fine Ruby Port');
+  same({ producer: 'Vouette et Sorbée', name: 'Fidèle', appellation: 'Champagne', region: 'Champagne', type: 'sparkling' }, 'Vouette et Sorbee Fidele Brut Nature 2021');
+  other({ producer: 'Drappier', name: 'Brut', appellation: 'Champagne', region: 'Champagne', type: 'sparkling' }, 'Drappier Blanc de Blancs Brut 2021', 'Drappier Brut Nature 2021');
+  same({ producer: 'Stags’ Leap Winery', name: 'Petite Sirah', appellation: 'Napa Valley', region: 'Napa Valley', country: 'USA', varietal: 'Petite Sirah' }, 'Stags Leap Winery Petite Syrah 2021');
 });

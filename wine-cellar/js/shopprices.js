@@ -21,6 +21,18 @@ export const SHOPS = {
   'canawineco.com': 'Cana Wine Company', 'grandcruliquidassets.com': 'Grand Cru Liquid Assets', 'cultwine.com': 'CultWine', 'www.bighammerwines.com': 'Big Hammer Wines',
   'theliquorbarn.com': 'The Liquor Barn', 'sf.flatiron-wines.com': 'Flatiron Wines San Francisco',
 };
+// More US shops with fair prices, found by looking for the wines the ones above don't have, and asked
+// only when those have no price: most of what they sell is there already.
+export const MORE_SHOPS = {
+  'onlineliquor.com': 'OnlineLiquor', 'finding.wine': 'Finding.wine', 'woodencork.com': 'Wooden Cork', 'liquorbasket.com': 'Liquor Basket',
+  'waterfordwine.com': 'Waterford Wine & Spirits', 'pointwineandspirits.com': 'Point Wine & Spirits', 'cwspirits.com': 'Country Wine & Spirits',
+  'grapebottle.com': 'Grapebottle', 'goodpour.com': 'The Good Pour', 'www.winesolutions.com': 'Wine Solutions', 'www.walkerwineco.com': 'Walker Wine Co.',
+  'www.secwines.com': 'Sec Wines', 'donganhillsbottleshoppe.com': 'Dongan Hills Bottle Shoppe', 'www.pensacolaliquors.com': 'Pensacola Liquors',
+  'liquorcork.com': 'Liquor Cork', 'jerseywineandspirits.com': 'Jersey Wine and Spirits', 'www.remedyliquor.com': 'Remedy Liquor',
+  'www.grandislandwineandspirits.com': 'Grand Island Wine & Spirits', 'atlaswineshop.com': 'Atlas Wine', 'www.kingswineandspirits.com': 'Kings Wine & Spirits',
+  'thewineclub.com': 'The Wine Club', 'taylorswineshop.com': 'Taylor’s Wine Shop', 'louelladurham.com': 'LouElla', 'buonvinocellars.com': 'Buon Vino Cellars',
+  'brightonliquor.com': 'Brighton Liquor',
+};
 // Wineries with a store of their own on Shopify, each asked only about its own wines. They often leave
 // their name out of the title ("2021 Napa Valley Merlot"), so it is added before matching. A store that
 // sells several houses says which by `vendor`; anything else in it is passed over. Each was checked by
@@ -54,6 +66,41 @@ export const ABROAD = {
   'nywines.co.uk': ['NY Wines', 'UK'], 'hic.wine': ['Hic!', 'UK'], 'highburyvintners.co.uk': ['Highbury Vintners', 'UK'],
   'barrelandbatch.com.au': ['Barrel & Batch', 'Australia'], 'jimscellars.com.au': ['Jim’s Cellars', 'Australia'], 'www.boccaccio.com.au': ['Boccaccio Cellars', 'Australia'],
   'zyn.ca': ['Zyn', 'Canada'],
+  // Asked only about wines from the countries named, which they know best. true: its prices at home are
+  // about half those elsewhere, so it's used only when nobody else has the wine.
+  'www.wineandbeyond.ca': ['Wine and Beyond', 'Canada', 'Argentina, Australia, Canada, Chile, France, Georgia, Germany, Greece, Hungary, India, Israel, Italy, Lebanon, Luxembourg, New Zealand, Portugal, South Africa, Spain, USA'],
+  'bidvino.com': ['Bidvino', 'Hong Kong', 'Argentina, Australia'],
+  'wineonline.ie': ['WineOnline', 'Ireland', 'Argentina, Australia, Bulgaria, Chile, France, Italy, New Zealand, Portugal, South Africa, Spain, USA'],
+  'vinosamerica.com': ['Vinos América', 'Mexico', 'Argentina, Australia, France, Mexico, Spain, USA'],
+  'perfectewijn.nl': ['Perfecte Wijn', 'the Netherlands', 'Argentina, Australia, Chile, France, Germany, Hungary, Italy, Portugal, South Africa, Spain, United Kingdom'],
+  'worldwine.com.au': ['World Wine', 'Australia', 'Australia, Austria, Chile, France, Germany, Italy, New Zealand, Portugal, Spain, United Kingdom'],
+  'kingsburycellars.com.au': ['Kingsbury Cellars', 'Australia', 'Australia'],
+  'www.winecentral.co.nz': ['Wine Central', 'New Zealand', 'Australia, Chile, France, Germany, Italy, New Zealand, Portugal'],
+  'unitedcellars.com.au': ['United Cellars', 'Australia', 'Australia, France, Italy'],
+  'www.noteswine.com.au': ['Notes Wine', 'Australia', 'Australia'],
+  'lyndhurstwine.com': ['Lyndhurst Wine', 'Hong Kong', 'Australia, China, France, Germany, Italy, South Africa, Spain, USA'],
+  'marketwinestore.com.au': ['Market Wine Store', 'Australia', 'Australia, Austria, France, Georgia, Germany, Italy, Japan, New Zealand'],
+  'camperdowncellars.com.au': ['Camperdown Cellars', 'Australia', 'Australia'],
+  'www.vinoscout.de': ['Vinoscout', 'Germany', 'Chile, France, Germany, Israel, Italy, Portugal, South Africa, Spain, USA, United Kingdom'],
+  'www.directcave.fr': ['DirectCave', 'France', 'France'],
+  'finewines.dk': ['FineWines', 'Denmark', 'France, Italy, USA'],
+  'www.vindict.nl': ['Vindict', 'the Netherlands', 'France, Germany, Hungary, Italy, New Zealand, Portugal, South Africa'],
+  'www.cheerswinemerchants.co.uk': ['Cheers Wine Merchants', 'UK', 'France, New Zealand, Portugal'],
+  'www.whiskyandmore.co.nz': ['Whisky and More', 'New Zealand', 'France, New Zealand'],
+  'winevins.com': ['WineVins', 'Portugal', 'France, Germany, Portugal'],
+  'somersetwinecompany.com': ['The Somerset Wine Co.', 'UK', 'France, Italy'],
+  'buzzwines.com': ['Buzz Wines', 'Australia', 'France, Germany'],
+  'www.reservewines.co.uk': ['Reserve Wines', 'UK', 'France, Italy, New Zealand, Portugal, South Africa, Spain'],
+  'www.thecorkscrew.ie': ['The Corkscrew', 'Ireland', 'France, South Africa, Uruguay'],
+  'www.perfectcellar.com': ['Perfect Cellar', 'UK', 'France, New Zealand, South Africa'],
+  'secretbottleshop.co.uk': ['Secret Bottle Shop', 'UK', 'France, Portugal'],
+  'www.altcellars.com': ['Altcellars', 'France', 'Georgia, Spain, Turkey'],
+  'www.villagewines.co.nz': ['Village Wines', 'New Zealand', 'New Zealand'],
+  'garrafeiramundo.com': ['Garrafeira Mundo', 'Portugal', 'Portugal'],
+  'givino.co.uk': ['Givino', 'UK', 'Portugal, South Africa, Spain, United Kingdom'],
+  'www.wineofthemonth.co.za': ['Wine of the Month', 'South Africa', 'South Africa', true],
+  'stillwine.de': ['StillWine', 'Germany', 'South Africa'],
+  'www.encopadebalon.com': ['En Copa de Balón', 'Spain', 'Spain'],
 };
 // Wineries in other countries with a store of their own, each asked only about its own wines, only if
 // shops abroad are allowed and only when no shop has a price. What a winery asks at home is typically a
@@ -140,7 +187,7 @@ export const WINERIES_ABROAD = {
     'gauchezco.com': 'Gauchezco',
   },
 };
-export const RATES_URL = 'https://api.frankfurter.dev/v1/latest?base=USD&symbols=AUD,CAD,EUR,GBP,MXN,NZD,ZAR'; // the European Central Bank's, free, no key
+export const RATES_URL = 'https://api.frankfurter.dev/v1/latest?base=USD&symbols=AUD,CAD,DKK,EUR,GBP,HKD,MXN,NZD,ZAR'; // the European Central Bank's, free, no key
 const API_PATH = '/api/2026-04/graphql.json';
 // One request: this vintage, and the wine in any vintage (see `near` below).
 const FIELDS = 'nodes{title handle vendor variants(first:4){nodes{title availableForSale price{amount currencyCode}}}}';
@@ -157,14 +204,40 @@ const words = (s) => fold(String(s ?? '')).replace(/['’`]s\b/g, 's').replace(/
 
 // Parts of a house's name that shops add or leave out.
 const HOUSE = set(`chateau ch domaine domaines dom estate estates winery wineries vineyard vineyards cellar cellars wine wines cantina cantine tenuta
-  tenute bodega bodegas azienda agricola weingut maison casa cave caves champagne family fattoria podere poderi vina castello marchesi marchese vigneto vigneti co company fattorie beni barone`);
-const LITTLE = set('the and of de du des d la le les l il lo i gli di del della dei delle da y e et el los las a au aux in by von van zu no n s');
+  tenute bodega bodegas azienda agricola weingut maison casa cave caves champagne family fattoria podere poderi vina castello marchesi marchese vigneto vigneti co company fattorie beni barone fils pere freres figli famille dinastia vinhos weinlaubenhof`);
+// "Gripa Saint-Péray" is Domaine Bernard Gripa's: shops drop first names, or add one the label hasn't
+// ("Franz Hirtzberger"). Not for surnames that several houses share: Moreau may be Alex, Bernard or Benoît.
+const GIVEN = set(`agnes alain albert alberto aldo alessandro alexandre alfredo alois andre andreas angelo anne anthony antoine anton antonin antonio armand arnaud aurelio bartolo
+  benedicte benjamin benoit bernard bernhard bertrand bruno carlo cecile cedric cesar charles chris christian christine christoph christophe claude damien daniel david
+  denis didier dirk domenico dominique dorli edi edouard egly elena elio emilio emmanuel enrico eric ernst etienne eugene ezio fabio fabrice felix ferdinand fernand
+  florian francesco francis franco francois francoise frantz franz frederic friedrich fritz gaston georg georges gerard gernot ghislaine giacomo gianfranco gianni
+  gilles giovanni giuseppe guido gustave guy hannes hans heinrich helmut henri henry herve hippolyte hubert hugues isabelle ivan jacques jean jeanne jerome jm joao
+  jochen joel johann jonathan jorge jose josef joseph juan jules julian julien julius karl kilian klaus kurt laurent leon leonce lionel louis luca lucas lucien ludovic
+  ludwig luigi luis manuel marc marcel marco marie mario mark markus martin massimo mathieu matthias matthieu mauro max maxime michael michel miguel moritz nathalie
+  nicola nicolas nino noel norbert odette odilon olek olivier paolo pascal patrick paul pavel pedro peter philip philippe pierre pio rainer ramon raphael raul raymond
+  regis reinhold remi renato rene richard robert roberto rodolphe roger romain rudi sebastien sepp serge sergio silvano silvio simon stefan stefano stephane sybille
+  sylvain sylvie theo thibaud thibault thierry thomas tomas tristan txomin ulysse umberto uwe veronique victor vincent vittorio walter wilhelm willi winfried wolfgang
+  xavier yann yannick yves yvon`);
+const SHARED = set(`bouchard jaboulet alessandria amiot arroyo arthur bachelet becker bergaglio berlucchi bianco black boillot boisson bonneau bosca bouley breton bridge buisson burgaud cailbourdin
+  carillon cesari chandon chave chavy clair clerget clusserath coche colin collet confuron conterno corino cotat couly crochet defaix diebolt drouhin dugat duplessis
+  emile faurie felluga fevre foley fournier gagnard gallo garcia gassier germain gilbert girard girardin giraud gonet gros haart hall heidsieck henriot hidalgo hill
+  huber hudelot jadot jobard juillot keller krug kuhn lafarge lafon lafond lambert lamy landi lapierre lassalle latour lauer leccia leclerc leflaive legras leroux
+  leroy liger lignier lopez lorenzo lurton lynch magnien maillet maria marin martinez martini martray mascarello masson mellot meyer michel millot molino moncuit
+  mondavi moreau morey mosbacher moser muga mugneret mugnier muller negri noellat ogier paillard palacios paris pato perez pernot perrier perrin peters pichler pichon
+  pillot pinard pira pithon prieur principe prum quenard raimbault reverdy ricci riffault rinaldi rion rivera road robin rocca rock roederer roger rojo romero
+  rossignol rosso rouget rousseau sanchez scott shaw simcic sipp smith stone swan taylor tissot torres trapet usseglio vacheron vernay vietti villa voerzio weil weiss
+  white wood young`);
+function surname(own) {
+  const i = own.findIndex((w) => !GIVEN.has(w));
+  return i > 0 && own[i].length > 3 && !SHARED.has(own[i]) ? own.slice(i) : null;
+}
+const LITTLE = set('the and of de du des d la le les l il lo i gli di del della dei delle da y e et el los las a au aux in by von van zu no n s ried');
 // Can appear in any title without making it another wine.
 const PLAIN = set(`red white rouge blanc bianco rosso tinto vino vin blend proprietary proprietaire table bottle btl each standard default title label
   usa us united states america american california ca washington wa oregon or france french italy italian spain spanish portugal germany german australia australian
   austria argentina chile grown cv new zealand south africa ava aoc aop doc docg docga igt igp do doca dop
   pts pt points point rated rating wa ws we wine spectator advocate enthusiast vinous suckling dunnuck parker galloni decanter jeb james
-  new arrival sale special offer limited edition rare in stock nv non vintage ml net valley county bx`);
+  organic biodynamic vdp dac new arrival sale special offer limited edition rare in stock nv non vintage ml net valley county bx`);
 const BORDEAUX_PLAIN = set('bourgeois exceptionnel grand vin cru classe classes 1er premier 2eme deuxieme 3eme troisieme 4eme quatrieme 5eme cinquieme growth bordeaux left right bank');
 // Say how good, not which wine: never enough by themselves.
 const CLASS_WORDS = set('grand cru 1er premier gran reserva riserva reserve classico superiore brut rose rosato rouge rosso blanc bianco vieilles vignes old vine vines cuvee vintage port selection');
@@ -177,7 +250,10 @@ const GRAPES = { cabernet: 'cabernet', cab: 'cabernet', cabs: 'cabernet', merlot
   semillon: 'semillon', viognier: 'viognier', chenin: 'chenin', gewurztraminer: 'gewurztraminer', carignan: 'carignan', carignane: 'carignan', gamay: 'gamay', albarino: 'albarino', vermentino: 'vermentino',
   fiano: 'fiano', aglianico: 'aglianico', touriga: 'touriga', roussanne: 'roussanne', marsanne: 'marsanne', meunier: 'meunier', sauvignon: 'sauvignon', sauv: 'sauvignon', muscat: 'muscat', moscato: 'muscat', cs: 'cabernet', pn: 'pinot' };
 // More about a wine that is already named by a word of its own ("Right Bank, Oak Knoll District").
-const ABOUT = set('cuvee meritage gsm monopole monopol');
+const ABOUT = set('cuvee meritage gsm monopole monopol old vine vines vieilles vignes unfiltered');
+const DOSAGE = set('sparkling extra zero dry nature sec dosage grand premier cru methode traditionnelle traditionelle'); // of a sparkling wine with a name of its own
+/** Two ways of writing one thing, as one. */
+const alike = (s) => s.replace(/\bgrosses gewachs\b/g, 'gg').replace(/\bpetite? syrah\b/g, 'petite sirah');
 const NAPA_SONOMA = /\b(?:oak knoll|howell mountain|rutherford|oakville|yountville|(?:st|saint) helena|calistoga|atlas peak|(?:mt|mount) veeder|coombsville|stags leap|diamond mountain|spring mountain|dry creek|alexander|russian river|knights|chalk hill|sonoma mountain|moon mountain)(?: district| valley)?\b/g;
 // Famous enough that shops leave out the house, or the house out of the name.
 const ALONE = ['dom perignon', 'sassicaia', 'tignanello', 'solaia', 'ornellaia', 'masseto', 'cristal'];
@@ -220,12 +296,13 @@ const yearsIn = (s) => (s.match(/\b(?:1[89]|20)\d\d\b/g) || []).map(Number);
 /** What to look for, worked out once per wine; null if there is too little to be sure of a match. */
 export function wineTerms(wine) {
   const producer = words(wine.producer);
-  const name = words(wine.name);
+  const name = words(alike(fold(wine.name)));
   const place = new Set(words(`${wine.appellation || ''} ${wine.region || ''} ${wine.country || ''}`));
   let own = producer.filter((t) => !HOUSE.has(t) && !LITTLE.has(t));
   // "M. Chapoutier" is often just "Chapoutier"; "J Vineyards" is all there is.
   if (own.some((t) => t.length > 1)) own = own.filter((t) => t.length > 1);
   if (!own.length) return null;
+  const bare = surname(own);
   const grape = (t) => GRAPES[t];
   const cuvee = name.filter((t) => !grape(t) && !LITTLE.has(t) && !producer.includes(t) && !['red', 'white', 'wine', 'blend', 'proprietary', 'estate', 'nv', 'valley', 'county'].includes(t));
   // A broad region in the name ("Napa Valley Cabernet") may be left out of a title; a district may not.
@@ -242,7 +319,7 @@ export function wineTerms(wine) {
   if (must.some((w) => !/^vineyards?$/.test(w) && !CLASS_WORDS.has(w))) must = must.filter((w) => !/^vineyards?$/.test(w));
   const alone = ALONE.find((a) => ` ${name.join(' ')} `.includes(` ${a} `) || ` ${producer.join(' ')} `.includes(` ${a} `));
   return {
-    own, must, alone,
+    own, must, alone, bare,
     // "d'Arenberg", "l'Ecole": what comes before the apostrophe, by the word after it.
     owners: new Set([...fold(`${wine.producer || ''} ${wine.name || ''}`).matchAll(/([a-z]{2,})['’`]s\b/g)].map((m) => `${m[1]}s`)), // "Frog's" → frogs
     elided: new Map([...fold(`${wine.producer || ''} ${wine.name || ''}`).matchAll(/\b([a-z]{1,5})['’`]([a-z]{2,})/g)].map((m) => [m[2], m[1]])),
@@ -277,7 +354,7 @@ const query = (t, list) => [...new Set(list.filter(Boolean).flatMap((w) => Strin
 
 /** The search text for the shops: the words any title of this wine must have. */
 export function searchText(t, { vintage = true } = {}) {
-  const must = t.alone ? [t.alone] : [...t.own, ...t.must];
+  const must = t.alone ? [t.alone] : [...(t.bare || t.own), ...t.must];
   return query(t, [...must, ...(t.must.length || t.alone ? [] : [...t.grapes].slice(0, 1)), vintage && t.vintage]);
 }
 
@@ -302,7 +379,7 @@ export function wineryOf(wine) {
   return Object.keys(WINERIES).find((h) => housesOf(WINERIES[h]).some((x) => houseKey(x) === key)) || null;
 }
 
-const COUNTRY = { england: 'uk', 'united kingdom': 'uk', wales: 'uk' };
+const COUNTRY = { england: 'uk', 'united kingdom': 'uk', wales: 'uk', 'united states': 'usa', us: 'usa' };
 const countryKey = (s) => { const k = words(s).join(' '); return COUNTRY[k] || k; };
 const HOMES = new Map(Object.entries(WINERIES_ABROAD).flatMap(([place, list]) => Object.entries(list).map(([host, name]) => [`${countryKey(place)}|${houseKey(name)}`, { host, name }])));
 /** Its own store in another country, { host, name } or null. The country must match: names repeat. */
@@ -313,7 +390,7 @@ export function titleProblem(t, title, variant = '') {
   const variantText = plainText(optionText(variant));
   title = plainText(title);
   const raw = `${title} ${variantText}`;
-  const s = ` ${fold(raw).replace(/['’`]s\b/g, 's').replace(/['’`]/g, ' ')} `;
+  const s = ` ${alike(fold(raw)).replace(/['’`]s\b/g, 's').replace(/['’`]/g, ' ')} `;
   const packy = s.replace(/\b\d+(?:[.,]\d+)?\s*(?:ml|cl|l)\b/g, ' ').replace(/\b(?:1[89]|20)\d\d\b(?=\s*(?:bottle|btl))/g, ' '); // "2025 Bottle" is a year
   if (PACK_COUNT.test(packy)) return 'pack';
   if (PACK.test(packy) && !/\b1\s*(?:bottle|btl|pack)\b/.test(packy)) return 'pack';
@@ -328,23 +405,33 @@ export function titleProblem(t, title, variant = '') {
 
   const has = new Set(words(s.replace(SIZE_WORDS, ' ')));
   const lacks = (list) => list.filter((w) => !has.has(w) && !(w.length > 3 && has.has(`${w}s`)));
-  if (t.alone ? lacks(t.alone.split(' ')).length : lacks(t.own).length) return 'producer';
+  if (t.alone ? lacks(t.alone.split(' ')).length : lacks(t.bare || t.own).length) return 'producer';
   // Ravines isn't Ravine, though "Duckhorn's Merlot" is Duckhorn.
-  if (!t.alone && t.own.length === 1 && !has.has(t.own[0]) && !fold(raw).replace(/[’`]/g, "'").includes(`${t.own[0]}'s`)) return 'producer';
-  if (t.placeName && !new RegExp(`\\b${t.producer.map((p) => (p === 'chateau' ? '(?:chateau|ch)' : p)).join('\\W+')}\\b`).test(s)) return 'only the place';
+  const main = t.bare || t.own;
+  if (!t.alone && main.length === 1 && !has.has(main[0]) && !fold(raw).replace(/[’`]/g, "'").includes(`${main[0]}'s`)) return 'producer';
+  const telling = t.must.some((w) => !CLASS_WORDS.has(w) && !t.place.has(w)); // a cuvée or vineyard, which says it as well
+  if (t.placeName && !telling && !new RegExp(`\\b${t.producer.map((p) => (p === 'chateau' ? '(?:chateau|ch)' : p)).join('\\W+')}\\b`).test(s)) return 'only the place';
   // Houses that share a name: Domaine and Maison Leroy, Stag's Leap Wine Cellars and Stags' Leap Winery.
   const said = (w) => t.producer.includes(w);
   const kinds = ['domaine', 'maison', 'chateau'];
-  if (kinds.some((k) => has.has(k) && !said(k)) && kinds.some(said) && !kinds.some((k) => has.has(k) && said(k))) return 'another house';
+  // Chanson and Valette call themselves both.
+  const other = ['chanson', 'valette'].includes(t.own[0]) ? ['chateau'] : kinds;
+  if (other.some((k) => has.has(k) && !said(k) && !t.place.has(k)) && kinds.some(said) && !kinds.some((k) => has.has(k) && said(k))) return 'another house';
   if (t.own.join(' ') === 'stags leap' && has.has('winery') !== said('winery')) return 'another house';
-  const missing = t.alone ? lacks(t.must.filter((w) => !t.alone.split(' ').includes(w))) : lacks(t.must);
+  if (/\bgrands? echezeaux\b/.test(s) && !t.said.has('grands')) return 'another grand cru';
+  const itsOwn = t.must.includes('grand') && !t.place.has('chablis') && !t.place.has('alsace'); // the vineyard is the appellation
+  const spared = (w) => ((telling || itsOwn) && (t.place.has('burgundy') || t.place.has('alsace')) && /^(?:grand|cru|1er|premier)$/.test(w) && !(t.must.includes('grand') && (has.has('1er') || has.has('premier')))) // Corton Renardes can only be Grand Cru
+    // "Bockstein Kabinett" is the Ockfener Bockstein: the vineyard says the village.
+    || (t.place.has('germany') && w === t.name[0] && /^.{4,}er$/.test(w) && t.must.some((x) => x !== w && x.length > 4 && !CLASS_WORDS.has(x) && !/^(?:kabinett|spatlese|auslese|trocken|feinherb|eiswein|beerenauslese|trockenbeerenauslese|erste|lagen?|alte|reben)$/.test(x)))
+    || (w === 'blanc' && t.grapes.has('sauvignon') && !t.grapes.has('cabernet') && has.has('sauvignon') && !has.has('cabernet'));
+  const missing = (t.alone ? lacks(t.must.filter((w) => !t.alone.split(' ').includes(w))) : lacks(t.must)).filter((w) => !spared(w));
   if (missing.length) return `without ${missing.join(' ')}`;
   // Second wines are "X du Château Y".
   if (/\b(?:du|de|of) (?:chateau|ch|domaine)\b/.test(s) && !/\b(?:du|de|of) (?:chateau|domaine)\b/.test(` ${t.producer.join(' ')} ${t.name.join(' ')} `)) return 'second wine';
 
   // ... or "Echo de Lynch-Bages", "St-Estèphe de Calon-Ségur".
   const of = new RegExp(`\\bd(?:e|es|u)?\\W+(?:l[ae]s?\\W+)?${t.own[0]}\\b`);
-  if (t.bordeaux && of.test(s) && !of.test([...t.producer, ...t.name].join(' '))) return 'second wine';
+  if (t.bordeaux && of.test(s.replace(/\b(?:chateau|ch) d(?:es?|u)?\W+/g, ' chateau ')) && !of.test([...t.producer, ...t.name].join(' '))) return 'second wine';
 
   // A sweet-wine château's "Bordeaux" is its dry white or its red.
   if (t.bordeaux && t.type === 'dessert' && has.has('bordeaux') && lacks(t.district).length) return 'plain Bordeaux';
@@ -359,8 +446,10 @@ export function titleProblem(t, title, variant = '') {
   for (const g of grapes) if (!t.allGrapes.has(g) && !t.said.has(g) && !(g === 'sauvignon' && t.allGrapes.has('cabernet'))) return `grape ${g}`;
 
   const colour = { rose: 'ros', rosato: 'ros', rosado: 'ros', blanc: 'white', bianco: 'white', blanco: 'white', branco: 'white', white: 'white', rouge: 'red', rosso: 'red', red: 'red', tinto: 'red' };
+  const bubbly = t.type.startsWith('spark');
+  const hue = bubbly && telling ? new Set(words(s.replace(/\bblanc de (?:blancs?|noirs?)\b/g, ' '))) : has; // more about it, not another wine
   for (const [w, c] of Object.entries(colour)) {
-    if (has.has(w) && !t.said.has(w) && !t.type.startsWith(c)) return `colour ${w}`;
+    if (hue.has(w) && !t.said.has(w) && !t.type.startsWith(c)) return `colour ${w}`;
   }
   // A plain varietal from a district ("Howell Mountain") isn't the house's regional bottling.
   const region = [...has].some((w) => REGIONS.has(w) && w !== 'valley');
@@ -373,12 +462,15 @@ export function titleProblem(t, title, variant = '') {
   if (t.named && t.wideNapa) told = told.replace(NAPA_SONOMA, ' ');
   if (t.place.has('burgundy')) told = told.replace(/\bcotes? de (?:nuits|beaune)\b(?!\W+vill)/g, ' ');
   for (const [own, also] of ALSO) if (t.own.includes(own)) told = told.replace(also, ' ');
+  if (t.type.startsWith('fort')) told = told.replace(/\b(?:porto?|sherry|madeira|jerez)\b/g, ' ');
+  if (bubbly) told = told.replace(telling ? /\b(?:blanc de (?:blancs?|noirs?)|sparkling)\b/g : /\bsparkling\b/g, ' ');
+  if (!SHARED.has(main[0])) told = told.replace(new RegExp(`((?:\\b[a-z]+\\W+){0,2})\\b${main[0]}\\b(?:,\\W*([a-z]+)\\b)?`, 'g'), (m, a, b) => `${words(a).filter((w) => !GIVEN.has(w)).join(' ')} ${main[0]} ${b && !GIVEN.has(b) ? b : ''} `);
   if (t.must.includes('kalon')) told = told.replace(/\bbeckstoffer\b/g, ' ');
   // Dry, as a named single-vineyard Riesling without a sweetness level is.
   if (t.named && !/\b(?:kabinett|spatlese|auslese|beerenauslese|trockenbeerenauslese|eiswein|feinherb)\b/.test(t.name.join(' '))) told = told.replace(/\btrocken\b/g, ' ');
   const rest = words(told.replace(/\b1\s*(?:\/|(?=bottle|btl))/g, ' ').replace(SIZE_WORDS, ' ').replace(SCORES, ' ')).filter((w) => !t.said.has(w) && !t.place.has(w) && !LITTLE.has(w) && !HOUSE.has(w) && !PLAIN.has(w) && !t.grapeWords.has(w)
     && !GRAPES[w] && !colour[w] && !(w.length > 4 && w.endsWith('s') && t.said.has(w.slice(0, -1))) && !(t.named && ABOUT.has(w)) && Number(w) !== t.vintage && !(w.length === 2 && Number(w) === t.vintage % 100)
-    && !(t.bordeaux && BORDEAUX_PLAIN.has(w)) && !(w === 'brut' && t.type.startsWith('spark')) && !(!t.place.size && REGIONS.has(w)) && !(t.alone && ['moet', 'chandon', 'antinori', 'guido', 'san', 'roederer', 'louis', 'bolgheri', 'brut'].includes(w)));
+    && !(t.bordeaux && BORDEAUX_PLAIN.has(w)) && !(w === 'brut' && bubbly) && !(bubbly && telling && DOSAGE.has(w)) && !(!t.place.size && REGIONS.has(w)) && !(t.alone && ['moet', 'chandon', 'antinori', 'guido', 'san', 'roederer', 'louis', 'bolgheri', 'brut'].includes(w)));
   if (/^\s*(?:\d+\s*)?y d/.test(s) && !t.said.has('y')) return 'also says y'; // "Y" is Yquem's dry wine
   return rest.length ? `also says ${rest.join(' ')}` : '';
 }
@@ -492,7 +584,7 @@ export function priceFromListings(wine, listings, { thisYear = new Date().getFul
   if (!offers.length) return none;
   const prices = offers.map((o) => o.price);
   return { price: near ? near.price : median(prices), low: prices[0], high: prices.at(-1), currency: 'USD', soldOut: !offers.some((o) => o.inStock), vintages: near?.vintages[0] ? near.vintages : null, undated: near?.vintages[0] === 0,
-    sources: offers.slice(0, 10).map((o) => ({ title: o.title, url: o.url, publisher: o.house ? `${o.house}${AT_WINERY}` : SHOPS[o.shop] || (Object.hasOwn(ABROAD, o.shop) ? `${ABROAD[o.shop][0]} (${ABROAD[o.shop][1]})` : o.shop), price: o.price })) };
+    sources: offers.slice(0, 10).map((o) => ({ title: o.title, url: o.url, publisher: o.house ? `${o.house}${AT_WINERY}` : SHOPS[o.shop] || MORE_SHOPS[o.shop] || (Object.hasOwn(ABROAD, o.shop) ? `${ABROAD[o.shop][0]} (${ABROAD[o.shop][1]})` : o.shop), price: o.price })) };
 }
 
 // ---------- Asking the shops ----------
@@ -549,23 +641,29 @@ async function dollarRates({ fetch: fetchFn, signal, timeoutMs }) {
   }
 }
 
+/** The shops abroad to ask about a wine: the general ones, and those that know its country's wines. */
+export const abroadFor = (wine) => Object.keys(ABROAD).filter((h) => !ABROAD[h][2] || ABROAD[h][2].split(', ').some((c) => countryKey(c) === countryKey(wine.country)));
+
 /** What shops abroad ask, else its winery abroad, in dollars: priceFromListings' result with `abroad`, or null. */
 async function abroadPrice(wine, t, variables, opts) {
-  const [of, ...replies] = await Promise.all([dollarRates(opts), ...Object.keys(ABROAD).map((s) => askShop(s, variables, opts))]);
+  const [of, ...replies] = await Promise.all([dollarRates(opts), ...abroadFor(wine).map((s) => askShop(s, variables, opts))]);
   if (!of) return null;
   const inDollars = (listings) => (listings || []).filter((l) => l.currency === 'USD' || Object.hasOwn(of, l.currency))
     .map((l) => ({ ...l, price: Math.round((l.price / (l.currency === 'USD' ? 1 : of[l.currency])) * 100) / 100, currency: 'USD' }));
-  let r = priceFromListings(wine, inDollars(replies.filter(Boolean).flat()));
+  const all = inDollars(replies.filter(Boolean).flat());
+  const last = (l) => ABROAD[l.shop][3];
+  let r = priceFromListings(wine, all.filter((l) => !last(l)));
+  if (r.price == null && all.some(last)) r = priceFromListings(wine, all);
   const home = r.price == null ? wineryAbroad(wine) : null;
   if (home) r = priceFromListings(wine, inDollars(await askShop(home.host, ownVariables(t), opts, home.name)));
   return r.price == null ? null : { ...r, abroad: true };
 }
 
 /**
- * Ask every shop for a wine, and its winery if that has a store. With `abroad`, shops in other countries too if none of them has it. Sends its name, vintage and nothing else.
+ * Ask the main shops for a wine, and its winery if that has a store; if none has it, the other US shops. With `abroad`, shops in other countries too if none of them has it. Sends its name, vintage and nothing else.
  * Resolves priceFromListings' result plus { asked, answered, checkedAt? }; throws { code: 'aborted' | 'offline' }.
  */
-export async function shopPrice(wine, { fetch: fetchFn = (...a) => fetch(...a), signal, timeoutMs = TIMEOUT_MS, shops = Object.keys(SHOPS), abroad = false } = {}) {
+export async function shopPrice(wine, { fetch: fetchFn = (...a) => fetch(...a), signal, timeoutMs = TIMEOUT_MS, shops = Object.keys(SHOPS), more = Object.keys(MORE_SHOPS), abroad = false } = {}) {
   const t = wineTerms(wine);
   if (!t) return { ...priceFromListings(wine, []), asked: 0, answered: 0 };
   const opts = { fetch: fetchFn, signal, timeoutMs };
@@ -573,11 +671,15 @@ export async function shopPrice(wine, { fetch: fetchFn = (...a) => fetch(...a), 
   const winery = wineryOf(wine);
   const asks = shops.map((s) => askShop(s, variables, opts));
   if (winery) asks.push(askShop(winery, ownVariables(t), opts));
-  const replies = await Promise.all(asks);
+  const answered = (await Promise.all(asks)).filter(Boolean);
   if (signal?.aborted) throw Object.assign(new Error('Price check cancelled'), { code: 'aborted' });
-  const answered = replies.filter(Boolean);
   if (!answered.length) throw Object.assign(new Error('None of the wine shops could be reached. Check your connection and try again'), { code: 'offline' });
-  const r = priceFromListings(wine, answered.flat());
+  let r = priceFromListings(wine, answered.flat());
+  if (r.price == null && more.length) {
+    asks.push(...more.map((s) => askShop(s, variables, opts)));
+    answered.push(...(await Promise.all(asks.slice(-more.length))).filter(Boolean));
+    r = priceFromListings(wine, answered.flat());
+  }
   const far = abroad && r.price == null ? await abroadPrice(wine, t, variables, opts) : null;
   if (signal?.aborted) throw Object.assign(new Error('Price check cancelled'), { code: 'aborted' });
   return { ...(far || r), asked: asks.length, answered: answered.length };
