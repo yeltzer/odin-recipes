@@ -118,7 +118,7 @@ test('first scan: asks once, then fills the shops’ price; the next scan needs 
     await h.nav(page, 'add');
     assert.match(await scan(page), /Market price: typically .*US\$[\d,]+/);
     await ask(page).waitFor();
-    assert.match(await ask(page).innerText(), /35 US wine shops[\s\S]*free[\s\S]*name and vintage[\s\S]*IP address/);
+    assert.match(await ask(page).innerText(), /41 US wine shops[\s\S]*free[\s\S]*name and vintage[\s\S]*IP address/);
     assert.equal(calls.shops.length, 0, 'nothing sent before the answer');
     await ask(page).getByRole('button', { name: 'Check shop prices' }).click();
     await note(page).filter({ hasText: 'Middle of 3 shop prices, $400 to $440. Checked today' }).waitFor();
@@ -288,7 +288,7 @@ test('no shop has it: Claude’s web search is offered with its cost and runs on
     const panel = dlg.locator('#price-panel-detail');
     await dlg.getByRole('button', { name: 'Update market price' }).click();
     await panel.locator('.lookup-window').filter({ hasText: 'No current price found' }).waitFor();
-    assert.match(await panel.innerText(), /None of the 35 shops[\s\S]*about \$0\.\d\d–\$0\.\d\d, billed to your Anthropic account/);
+    assert.match(await panel.innerText(), /None of the 41 shops[\s\S]*about \$0\.\d\d–\$0\.\d\d, billed to your Anthropic account/);
     assert.equal(calls.claude.length, 0);
     await panel.getByRole('button', { name: 'Search with Claude' }).click();
     await panel.locator('.lookup-window').filter({ hasText: '$90 → $110 a bottle' }).waitFor();
@@ -486,5 +486,20 @@ test('a winery abroad: asked last, about its own wine, and named as whose price 
     const w = await stored(page, 't');
     assert.deepEqual([w.value, w.valueAbroad, w.valueSources[0].publisher], [50, true, 'Torbreck (the winery)']);
     assert.deepEqual([...new Set(calls.homes)], ['torbreck.com']);
+  });
+});
+test('a price from vintages far away says it is only a rough guide', async () => {
+  const calls = {};
+  const shop = (q) => (/lewis/.test(q) ? [['Lewis Cellars The Big Blend 2022', 73]] : []);
+  await h.withApp({ ...T, mocks: mocks(calls, { shop }) }, async ({ page }) => {
+    const w = { producer: 'Lewis Cellars', name: 'The Big Blend', region: 'Napa Valley', country: 'USA', type: 'red' };
+    await start(page, [{ ...w, id: 'far', vintage: 2012 }, { ...w, id: 'near', vintage: 2018 }], { shopPrices: 'on' });
+    for (const [id, rough] of [['far', true], ['near', false]]) {
+      const dlg = await open(page, id);
+      await dlg.getByRole('button', { name: 'Update market price' }).click();
+      await dlg.getByText('Estimated from the 2022 vintage').first().waitFor();
+      assert.equal(/only a rough guide/.test(await dlg.innerText()), rough);
+      await page.keyboard.press('Escape');
+    }
   });
 });

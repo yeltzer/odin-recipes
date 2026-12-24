@@ -18,6 +18,8 @@ export const SHOPS = {
   'www.pogoswine.com': 'Pogo’s Wine', 'bassins.com': 'MacArthur Beverages', 'www.grandwinecellar.com': 'Grand Wine Cellar',
   'www.gordonswine.com': 'Gordon’s Fine Wines', 'buywinesonline.com': 'BuyWinesOnline', 'vinodivino.com': 'Vino Divino', 'columbuscirclewine.com': 'Columbus Circle Wine',
   'wallywine.com': 'Wally’s', 'www.wineandcheeseplace.com': 'The Wine & Cheese Place', 'topwine.com': 'TopWine', 'www.grapesthewineco.com': 'Grapes The Wine Company',
+  'canawineco.com': 'Cana Wine Company', 'grandcruliquidassets.com': 'Grand Cru Liquid Assets', 'cultwine.com': 'CultWine', 'www.bighammerwines.com': 'Big Hammer Wines',
+  'theliquorbarn.com': 'The Liquor Barn', 'sf.flatiron-wines.com': 'Flatiron Wines San Francisco',
 };
 // Wineries with a store of their own on Shopify, each asked only about its own wines. They often leave
 // their name out of the title ("2021 Napa Valley Merlot"), so it is added before matching. A store that
@@ -134,15 +136,15 @@ const words = (s) => fold(String(s ?? '')).replace(/['’`]s\b/g, 's').replace(/
 
 // Parts of a house's name that shops add or leave out.
 const HOUSE = set(`chateau ch domaine domaines dom estate estates winery wineries vineyard vineyards cellar cellars wine wines cantina cantine tenuta
-  tenute bodega bodegas azienda agricola weingut maison casa cave caves champagne family fattoria castello marchesi marchese vigneto vigneti co company fattorie beni barone`);
+  tenute bodega bodegas azienda agricola weingut maison casa cave caves champagne family fattoria podere poderi vina castello marchesi marchese vigneto vigneti co company fattorie beni barone`);
 const LITTLE = set('the and of de du des d la le les l il lo i gli di del della dei delle da y e et el los las a au aux in by von van zu no n s');
 // Can appear in any title without making it another wine.
 const PLAIN = set(`red white rouge blanc bianco rosso tinto vino vin blend proprietary proprietaire table bottle btl each standard default title
   usa us united states america american california ca washington wa oregon or france french italy italian spain spanish portugal germany german australia australian
   austria argentina chile grown cv new zealand south africa ava aoc aop doc docg docga igt igp do doca dop
   pts pt points point rated rating wa ws we wine spectator advocate enthusiast vinous suckling dunnuck parker galloni decanter jeb james
-  new arrival sale special offer limited rare in stock nv non vintage ml net valley county bx`);
-const BORDEAUX_PLAIN = set('grand vin cru classe classes 1er premier 2eme deuxieme 3eme troisieme 4eme quatrieme 5eme cinquieme growth bordeaux left right bank');
+  new arrival sale special offer limited edition rare in stock nv non vintage ml net valley county bx`);
+const BORDEAUX_PLAIN = set('bourgeois exceptionnel grand vin cru classe classes 1er premier 2eme deuxieme 3eme troisieme 4eme quatrieme 5eme cinquieme growth bordeaux left right bank');
 // Say how good, not which wine: never enough by themselves.
 const CLASS_WORDS = set('grand cru 1er premier gran reserva riserva reserve classico superiore brut rose rosato rouge rosso blanc bianco vieilles vignes old vine vines cuvee vintage port selection');
 // Wider places: fine if the wine is from there, or if nobody said where it is from.
@@ -158,6 +160,9 @@ const ABOUT = set('cuvee meritage gsm monopole monopol');
 const NAPA_SONOMA = /\b(?:oak knoll|howell mountain|rutherford|oakville|yountville|(?:st|saint) helena|calistoga|atlas peak|(?:mt|mount) veeder|coombsville|stags leap|diamond mountain|spring mountain|dry creek|alexander|russian river|knights|chalk hill|sonoma mountain|moon mountain)(?: district| valley)?\b/g;
 // Famous enough that shops leave out the house, or the house out of the name.
 const ALONE = ['dom perignon', 'sassicaia', 'tignanello', 'solaia', 'ornellaia', 'masseto', 'cristal'];
+
+// What shops add to a house's name or to all its wines: Hartford Family's label says Hartford Court.
+const ALSO = [['hess', /\bhess collection\b/g], ['hartford', /\bhartford court\b/g], ['lustau', /\bemilio\b/g], ['blankiet', /\bparadise hills(?=.*\b(?:rive droite|prince of hearts)\b)/g]];
 
 // Bottles in the pack as a variant of its own: "750ml / 12 / 2021".
 const PACK_COUNT = /\/\s*(?!0?1\s*\/)\d{1,2}\s*\//;
@@ -223,6 +228,7 @@ export function wineTerms(wine) {
     place,
     grapes: new Set(name.map(grape).filter(Boolean)),
     allGrapes: new Set([...name, ...words(wine.varietal)].map(grape).filter(Boolean)),
+    grapeWords: new Set(String(wine.varietal || '').split(',').length < 3 ? words(wine.varietal) : []), // those GRAPES doesn't know: Vranec, Plavec; one of a blend's many is another wine
     district: words(wine.appellation).filter((t) => !REGIONS.has(t) && !LITTLE.has(t)),
     bordeaux,
     type: String(wine.type || '').toLowerCase(),
@@ -332,10 +338,11 @@ export function titleProblem(t, title, variant = '') {
   let told = s.replace(/\bbordeaux(?:[ -]style)? blend\b/g, ' ');
   if (t.named && t.wideNapa) told = told.replace(NAPA_SONOMA, ' ');
   if (t.place.has('burgundy')) told = told.replace(/\bcotes? de (?:nuits|beaune)\b(?!\W+vill)/g, ' ');
-  if (t.own.includes('hess')) told = told.replace(/\bhess collection\b/g, ' ');
+  for (const [own, also] of ALSO) if (t.own.includes(own)) told = told.replace(also, ' ');
+  if (t.must.includes('kalon')) told = told.replace(/\bbeckstoffer\b/g, ' ');
   // Dry, as a named single-vineyard Riesling without a sweetness level is.
   if (t.named && !/\b(?:kabinett|spatlese|auslese|beerenauslese|trockenbeerenauslese|eiswein|feinherb)\b/.test(t.name.join(' '))) told = told.replace(/\btrocken\b/g, ' ');
-  const rest = words(told.replace(/\b1\s*(?:\/|(?=bottle|btl))/g, ' ').replace(SIZE_WORDS, ' ').replace(SCORES, ' ')).filter((w) => !t.said.has(w) && !t.place.has(w) && !LITTLE.has(w) && !HOUSE.has(w) && !PLAIN.has(w)
+  const rest = words(told.replace(/\b1\s*(?:\/|(?=bottle|btl))/g, ' ').replace(SIZE_WORDS, ' ').replace(SCORES, ' ')).filter((w) => !t.said.has(w) && !t.place.has(w) && !LITTLE.has(w) && !HOUSE.has(w) && !PLAIN.has(w) && !t.grapeWords.has(w)
     && !GRAPES[w] && !colour[w] && !(w.length > 4 && w.endsWith('s') && t.said.has(w.slice(0, -1))) && !(t.named && ABOUT.has(w)) && Number(w) !== t.vintage && !(w.length === 2 && Number(w) === t.vintage % 100)
     && !(t.bordeaux && BORDEAUX_PLAIN.has(w)) && !(w === 'brut' && t.type.startsWith('spark')) && !(!t.place.size && REGIONS.has(w)) && !(t.alone && ['moet', 'chandon', 'antinori', 'guido', 'san', 'roederer', 'louis', 'bolgheri', 'brut'].includes(w)));
   if (/^\s*(?:\d+\s*)?y d/.test(s) && !t.said.has('y')) return 'also says y'; // "Y" is Yquem's dry wine
@@ -364,14 +371,18 @@ function houseProblem(t, title) {
 const problem = (t, l) => (l.house ? houseProblem(t, l.title) || titleProblem(t, `${l.house} ${l.title}`, l.variant) : titleProblem(t, l.title, l.variant));
 
 // No shop has this vintage: the very same wine in others, or sold without saying which, tells roughly
-// what it costs. Checked by hiding known prices of 220 wines and estimating them from the rest: vintages
-// up to 3 years away were typically 13% out; up to 6 years away, and listings without a vintage, are as
-// good for a wine under $100 (within 25% for about 3 in 4) but not above it; for those, 7 to 9 years proved
-// no worse than 4 to 6, and beyond that they are no guide. Before 2000 age and rarity
-// set the price, so nothing else says what it is.
+// what it costs. Checked by hiding known prices and estimating them from the rest, for 220 wines and then
+// 159 more. Vintages up to 3 years away were typically 13% out, and up to 6 years away 16 to 18% for a
+// wine under $250. Rough, but as good as prices abroad: 7 to 9 years under $250 (22%) and 10 to 14 under
+// $100 (23%); about half of those are within 25%. A dearer wine's other vintages, or older ones still,
+// were 35 to 100% out. A listing without a vintage is a guide only for a recent wine under $100. Before
+// 2000 age and rarity set the price, so nothing else says what it is.
 const NEAR_FROM = 2000;
 const NEAR_SPREAD = 2; // dearest to cheapest: more, and they say nothing about this one
 const CHEAP = 100;
+const DEAR = 250;
+/** Vintages this many years away give only a rough guide, and the app says so. */
+export const ROUGH_YEARS = 6;
 const UNDATED_YEARS = 11; // a listing without a vintage is of a recent one
 
 /** Offers for the same wine in other vintages, or undated ones: { offers, vintages, price } or null. */
@@ -382,15 +393,15 @@ function nearOffers(wine, t, listings, thisYear) {
   for (const l of listings) {
     if (!sane(l)) continue;
     const [y = 0, ...more] = [...new Set(yearsIn(`${l.title} ${l.variant}`))].filter((x) => !t.said.has(String(x)));
-    if (more.length || y === t.vintage || (y && (y < NEAR_FROM || Math.abs(y - t.vintage) > 9))) continue;
+    if (more.length || y === t.vintage || (y && (y < NEAR_FROM || Math.abs(y - t.vintage) > 14))) continue;
     if (!terms.has(y)) terms.set(y, wineTerms({ ...wine, vintage: y || '' }));
     if (!problem(terms.get(y), l)) found.push({ ...l, vintage: y });
   }
   const within = (years) => found.filter((l) => l.vintage && Math.abs(l.vintage - t.vintage) <= years);
-  return estimate(within(3)) || estimate(within(6), CHEAP)
+  return estimate(within(3)) || estimate(within(6), DEAR)
     // Not when dated listings disagree or are dearer: one that doesn't say its vintage can't settle that.
     || (!within(6).length && t.vintage >= thisYear - UNDATED_YEARS ? estimate(found.filter((l) => !l.vintage), CHEAP) : null)
-    || (!within(6).length ? estimate(within(9), CHEAP) : null);
+    || (!within(6).length ? estimate(within(9), DEAR) : null) || (!within(9).length ? estimate(within(14), CHEAP) : null);
 }
 /** The middle of each vintage's middle price; null if there is none, they disagree or it's over `max`. */
 function estimate(listings, max = Infinity) {

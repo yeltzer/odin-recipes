@@ -128,7 +128,7 @@ test('no listing of this vintage: estimated from close ones, and labelled', () =
   const own = priceFromListings(OPUS, [at('a', 2019, 400), at('b', 2018, 300)]);
   assert.deepEqual([own.price, own.vintages], [400, null]);
   // Too far away, too different from each other, too old, or without a vintage: nothing.
-  for (const l of [[at('a', 2015, 300)], [at('a', 2009, 60)], [at('a', 2018, 100), at('b', 2020, 300)], [at('a', '', 300)], [at('a', '2018 2020', 300)]]) assert.equal(priceFromListings(OPUS, l).price, null);
+  for (const l of [[at('a', 2015, 300)], [at('a', 2004, 60)], [at('a', 2018, 100), at('b', 2020, 300)], [at('a', '', 300)], [at('a', '2018 2020', 300)]]) assert.equal(priceFromListings(OPUS, l).price, null);
   assert.equal(priceFromListings({ ...OPUS, vintage: 1985 }, [at('a', 1986, 300)]).price, null);
   assert.equal(priceFromListings({ ...OPUS, vintage: '' }, [at('a', 2018, 300)]).price, null);
 });
@@ -164,7 +164,7 @@ test('wineries: the house’s other wines are not this one', async () => {
   await none('www.closduval.com', W('Clos du Val', 'Estate Sauvignon Blanc', 2023, 'Yountville', 'Napa Valley', 'White'), '2023 Sauvignon Blanc, Napa Valley');
 });
 
-test('under $100: vintages up to six years away, then listings without a vintage', () => {
+test('under $250: vintages up to six years away, then under $100 listings without a vintage', () => {
   const wine = W('Ridge', 'Three Valleys Zinfandel', 2019, 'Sonoma County', 'Sonoma');
   const at = (shop, y, price) => L(shop, price, { title: `Ridge Three Valleys Zinfandel ${y}`.trim() });
   const get = (list, w = wine) => { const r = priceFromListings(w, list, { thisYear: 2026 }); return [r.price, r.vintages, r.undated]; };
@@ -172,7 +172,8 @@ test('under $100: vintages up to six years away, then listings without a vintage
   assert.deepEqual(get([at('a', 2021, 28), at('b', 2024, 34)]), [28, [2021], false], 'closest first');
   assert.deepEqual(get([at('a', '', 28), at('b', '', 32)]), [30, null, true]);
   assert.deepEqual(get([at('a', 2019, 35), at('b', '', 28)]), [35, null, false], 'its own vintage wins');
-  assert.equal(get([at('a', 2024, 130)])[0], null, 'dearer wines move too much');
+  assert.equal(get([at('a', 2024, 130)])[0], 130);
+  assert.equal(get([at('a', 2024, 260)])[0], null, 'dearer wines move too much');
   assert.equal(get([at('a', '', 130)])[0], null);
   assert.equal(get([at('a', '', 20), at('b', '', 60)])[0], null, 'they disagree');
   assert.equal(get([at('a', '', 28)], { ...wine, vintage: 2010 })[0], null, 'an old bottle isn’t the one on the shelf');
@@ -221,12 +222,15 @@ test('estimates: one far-off listing is left out, and an undated one never overr
   assert.equal(priceFromListings(w, [dated[0], at('2020 Calera Mt Harlan Chardonnay', 420, 'd'), undated], { thisYear: 2026 }).price, null);
 });
 
-test('under $100: seven to nine years away if nothing closer', () => {
+test('seven to nine years away under $250, ten to fourteen under $100, if nothing closer', () => {
   const w = W('Lewis Cellars', 'The Big Blend', 2015, 'Napa Valley', 'Napa Valley');
   const at = (y, price) => ({ shop: String(y), title: `Lewis Cellars The Big Blend ${y}`, variant: '', inStock: true, price, currency: 'USD', url: '' });
   assert.deepEqual(priceFromListings(w, [at(2022, 73)], { thisYear: 2026 }).vintages, [2022]);
-  assert.equal(priceFromListings(w, [at(2022, 173)], { thisYear: 2026 }).price, null);
-  assert.equal(priceFromListings(w, [at(2025, 73)], { thisYear: 2026 }).price, null);
+  assert.equal(priceFromListings(w, [at(2022, 173)], { thisYear: 2026 }).price, 173);
+  assert.equal(priceFromListings(w, [at(2022, 273)], { thisYear: 2026 }).price, null);
+  assert.deepEqual(priceFromListings(w, [at(2025, 73)], { thisYear: 2026 }).vintages, [2025]);
+  assert.equal(priceFromListings(w, [at(2025, 173)], { thisYear: 2026 }).price, null);
+  assert.equal(priceFromListings({ ...w, vintage: 2010 }, [at(2025, 73)], { thisYear: 2026 }).price, null);
   assert.deepEqual(priceFromListings(w, [at(2022, 73), at(2018, 60)], { thisYear: 2026 }).vintages, [2018]);
 });
 
@@ -298,4 +302,16 @@ test('a winery abroad: last, only for its own wines, only where its country matc
   assert.deepEqual([abroad, publisher, asked], [true, 'Torbreck (the winery)', ['torbreck.com']]);
   assert.deepEqual((await run(true)).slice(2), ['Hic! (UK)', []]);
   assert.deepEqual(await run(false, false), [null, undefined, undefined, []]);
+});
+
+test('names shops write differently, and grapes only the wine names', () => {
+  const ok = (wine, title) => titleProblem(wineTerms(wine), title);
+  const hartford = W('Hartford Family Winery', 'Fog Dance Pinot Noir', 2015, 'Green Valley of Russian River Valley', 'Sonoma', 'Red', 'Pinot Noir');
+  assert.equal(ok(hartford, '2015 Hartford Court Pinot Noir Fog Dance 750mL'), '');
+  const blankiet = W('Blankiet Estate', 'Rive Droite', 2019, 'Napa Valley', 'Napa Valley');
+  assert.equal(ok(blankiet, 'Blankiet Estate Paradise Hills Vineyard Rive Droite - 2019 (750ml)'), '');
+  assert.notEqual(ok(blankiet, '2019 Blankiet Estate Paradise Hills Vineyard Proprietary Red'), '');
+  assert.equal(ok(W('Luigi Einaudi', 'Vigna Tecc Dogliani Superiore', 2021, 'Dogliani DOCG', 'Piedmont', 'Red', 'Dolcetto'), '2021 Poderi Luigi Einaudi Vigna Tecc Dogliani Superiore'), '');
+  assert.equal(ok(W('Tikveš', 'Bela Voda Red', 2019, '', '', 'Red', 'Vranec, Plavec'), '2019 Tikves Winery - Bela Voda Vranec-Plavec'), '');
+  assert.notEqual(ok(W('Muxagat', '', 2019, 'Douro DOC', 'Douro', 'Red', 'Touriga Nacional, Touriga Franca, Tinta Barroca'), 'Muxagat Douro Tinto Barroca 2019'), '');
 });

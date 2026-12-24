@@ -16,7 +16,7 @@ import {
   lookupPrice, estimatePriceCost, currencyCode, priceToWineFields, withoutPriceSource, priceKey, isOwnPrice, priceable,
   duePrices, PRICE_FIELDS,
 } from './pricelookup.js';
-import { ABROAD, AT_WINERY, SHOPS, WINERIES_ABROAD, shopPrice, wineryNames, wineTerms } from './shopprices.js';
+import { ABROAD, AT_WINERY, ROUGH_YEARS, SHOPS, WINERIES_ABROAD, shopPrice, wineryNames, wineTerms } from './shopprices.js';
 import { resizeImage, resizeImageSet, ocrLabel, claudeReadLabel, terminateOcr, BOTTLE_SIZES } from './label.js';
 import { barChart, proportionBars, dataTable, lineChart } from './charts.js';
 import { toCSV, parseCSV, rowsToWines, readTextFile, HISTORY_EXPORT_COLUMNS } from './csv.js';
@@ -1401,11 +1401,11 @@ function priceSourcesHTML(sources, cur, { open = false } = {}) {
   return items.length ? `<details class="win-sources" ${open ? 'open' : ''}><summary>${esc(plural(items.length, 'listing'))}</summary><ul>${items.join('')}</ul></details>` : '';
 }
 /** "Middle of 3 shops’ prices, $100 to $120": how a price found was arrived at. */
-function priceBasis({ sources = [], currency, soldOut, vintages, undated, abroad }) {
+function priceBasis({ sources = [], currency, soldOut, vintages, undated, abroad }, vintage) {
   const prices = sources.map((s) => Number(s.price)).filter((p) => p > 0);
   const [low, high] = [Math.min(...prices), Math.max(...prices)].map((p) => inCurrency(p, currency));
   const what = prices.length > 1 ? `Middle of ${prices.length} shop prices${low === high ? '' : `, ${low} to ${high}`}` : String(sources[0]?.publisher).endsWith(AT_WINERY) ? 'The winery’s own price' : 'One shop’s price';
-  const near = vintages?.length ? `Estimated from ${vintages.length > 1 ? `the ${vintages.slice(0, -1).join(', ')} and ${vintages.at(-1)} vintages` : `the ${vintages[0]} vintage`}, as no shop lists this one. ` : undated ? 'A rough estimate: these listings don’t say which vintage they sell. ' : '';
+  const near = vintages?.length ? `Estimated from ${vintages.length > 1 ? `the ${vintages.slice(0, -1).join(', ')} and ${vintages.at(-1)} vintages` : `the ${vintages[0]} vintage`}, as no shop lists this one. ${vintage && Math.min(...vintages.map((y) => Math.abs(y - vintage))) > ROUGH_YEARS ? 'Those are far apart, so it’s only a rough guide. ' : ''}` : undated ? 'A rough estimate: these listings don’t say which vintage they sell. ' : '';
   const home = abroad && String(sources[0]?.publisher).endsWith(AT_WINERY);
   return `${home ? 'No shop we check lists it, so this is what the winery asks in its own country, converted to dollars. It usually costs more in the US. '
     : abroad ? 'No US shop we check lists it, so this is what shops abroad ask, converted to dollars. ' : ''}${near}${what}${soldOut ? '. Sold out everywhere we checked, so this is the last asking price' : ''}`;
@@ -1422,7 +1422,7 @@ function priceNowHTML(w) {
   const found = ['web', 'shops'].includes(w.valueSource);
   const note = found
     ? w.valueCheckedAt
-      ? `${priceBasis({ sources: w.valueSources, currency: w.valueCurrency, soldOut: w.valueSoldOut, vintages: w.valueVintages, undated: w.valueUndated, abroad: w.valueAbroad })}. Checked ${fmtDate(w.valueCheckedAt)}, ${beforeWhat(w.valueAbroad)}.`
+      ? `${priceBasis({ sources: w.valueSources, currency: w.valueCurrency, soldOut: w.valueSoldOut, vintages: w.valueVintages, undated: w.valueUndated, abroad: w.valueAbroad }, w.vintage)}. Checked ${fmtDate(w.valueCheckedAt)}, ${beforeWhat(w.valueAbroad)}.`
       : 'Found before this wine’s details were changed: update it for a current price.'
     : { claude: 'Claude’s estimate from the label, not a checked price.', reference: 'A rough figure for this kind of wine, not a checked price.' }[w.valueSource]
       || 'No source recorded, so automatic updates leave it alone.';
@@ -1528,7 +1528,7 @@ async function startPriceLookup({ wine, panel, trigger, onUse, claude = false })
       ${cost}${offerClaude ? `<p class="small">Claude can search the wider web instead. It costs about ${esc(formatCost(estimatePriceCost(1, state.settings.model)))}, billed to your Anthropic account, and sends the wine’s name, vintage and region to Anthropic.</p>` : ''}
       <div class="lookup-actions">${offerAbroad ? '<button class="btn btn-primary btn-sm" type="button" data-price-abroad>Ask shops abroad</button>' : ''}${offerClaude ? '<button class="btn btn-sm" type="button" data-price-claude>Search with Claude</button>' : ''}<button class="btn btn-sm" type="button" data-price-keep>Close</button></div>`
     : `<p class="lookup-window" tabindex="-1">${old && usable ? `${esc(money(old))} → ` : ''}${esc(inCurrency(r.price, r.currency))} a bottle</p>
-      <p class="small">${esc(priceBasis(r))}. Asking prices, ${beforeWhat(r.abroad)}.</p>
+      <p class="small">${esc(priceBasis(r, w.vintage))}. Asking prices, ${beforeWhat(r.abroad)}.</p>
       ${usable ? '' : `<p class="small">This is in ${esc(r.currency)}, not your currency (${esc(state.settings.currency || 'none set')}), so it can’t be saved as the price.</p>`}
       ${priceSourcesHTML(r.sources, r.currency, { open: true })}${cost}
       <div class="lookup-actions">${usable ? `<button class="btn btn-primary btn-sm" type="button" data-price-use>${isOwnPrice(w) ? 'Replace your price with this' : 'Use this price'}</button>` : ''}
@@ -2736,7 +2736,7 @@ function wineForm(w, message, onSavedCb, onCancel = null) {
     touched.delete('value');
     scanned.add('value');
     form.querySelector('.value-note').textContent = 'An estimate, not an appraisal.';
-    shopNote.innerHTML = `${esc(priceBasis(r))}. Checked today, ${beforeWhat(r.abroad)}. ${priceSourcesHTML(r.sources, r.currency)}`;
+    shopNote.innerHTML = `${esc(priceBasis(r, looked.vintage))}. Checked today, ${beforeWhat(r.abroad)}. ${priceSourcesHTML(r.sources, r.currency)}`;
     showTypicalPrice();
     sumUp();
   };
@@ -2778,9 +2778,9 @@ function wineForm(w, message, onSavedCb, onCancel = null) {
       return;
     }
     if (r.currency !== priceCurrency()) {
-      shopNote.innerHTML = `${esc(`${!r.abroad ? 'US shops ask' : String(r.sources[0]?.publisher).endsWith(AT_WINERY) ? 'The winery asks' : 'Shops abroad ask'} about ${inCurrency(r.price, r.currency)}. ${priceBasis(r)}`)}. Not converted to your currency. ${priceSourcesHTML(r.sources, r.currency)}`;
+      shopNote.innerHTML = `${esc(`${!r.abroad ? 'US shops ask' : String(r.sources[0]?.publisher).endsWith(AT_WINERY) ? 'The winery asks' : 'Shops abroad ask'} about ${inCurrency(r.price, r.currency)}. ${priceBasis(r, data.vintage)}`)}. Not converted to your currency. ${priceSourcesHTML(r.sources, r.currency)}`;
     } else if (ownFigure()) {
-      shopNote.innerHTML = `${esc(`Shops ask about ${money(r.price)}. ${priceBasis(r)}`)}. <button type="button" class="btn-text" data-use-shop>Use ${esc(money(r.price))}</button> ${priceSourcesHTML(r.sources, r.currency)}`;
+      shopNote.innerHTML = `${esc(`Shops ask about ${money(r.price)}. ${priceBasis(r, data.vintage)}`)}. <button type="button" class="btn-text" data-use-shop>Use ${esc(money(r.price))}</button> ${priceSourcesHTML(r.sources, r.currency)}`;
       shopNote.querySelector('[data-use-shop]').addEventListener('click', () => { fillPrice(r, data); touched.add('value'); valueField.focus(); });
     } else fillPrice(r, data);
   };
