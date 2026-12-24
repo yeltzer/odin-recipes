@@ -3,7 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { CARRIED, CARRIERS } from '../js/carriers.js';
-import { ABROAD, abroadFor, carriersOf, houseKey, MORE_SHOPS, RATES_URL, SHOPS, WINERIES, WINERIES_ABROAD, wineryAbroad, wineryOf, shopPrice, sizeIn, wineTerms, searchText, titleProblem, priceFromListings } from '../js/shopprices.js';
+import { ABROAD, abroadFor, carriersOf, FEEDS_HOST, feedOf, houseKey, MORE_SHOPS, RATES_URL, SHOPS, WINERIES, WINERIES_ABROAD, wineryAbroad, wineryOf, shopPrice, sizeIn, wineTerms, searchText, titleProblem, priceFromListings } from '../js/shopprices.js';
 
 const W = (producer, name, vintage, appellation, region, type = 'Red', varietal = '', o = {}) => ({ producer, name, vintage, appellation, region, type, varietal, sizeMl: 750, ...o });
 const CS = 'Cabernet Sauvignon';
@@ -118,7 +118,7 @@ test('no shop reachable, a slow shop, a cancelled check', async () => {
 });
 test('the page may reach exactly these shops', () => {
   const csp = readFileSync(new URL('../index.html', import.meta.url), 'utf8').match(/connect-src ([^;]+)/)[1].split(' ');
-  assert.deepEqual(csp.filter((h) => !/^'self'$|anthropic|github|jsdelivr/.test(h)).sort(), [...Object.keys(SHOPS), ...Object.keys(MORE_SHOPS), ...Object.keys(WINERIES), ...Object.keys(ABROAD), ...Object.values(CARRIERS).flatMap(Object.keys), ...Object.values(WINERIES_ABROAD).flatMap(Object.keys), new URL(RATES_URL).host].map((h) => `https://${h}`).sort());
+  assert.deepEqual(csp.filter((h) => !/^'self'$|anthropic|github|jsdelivr/.test(h)).sort(), [...Object.keys(SHOPS), ...Object.keys(MORE_SHOPS), ...Object.keys(WINERIES), ...Object.keys(ABROAD), ...Object.values(CARRIERS).flatMap(Object.keys), ...Object.values(WINERIES_ABROAD).flatMap(Object.keys), new URL(RATES_URL).host, FEEDS_HOST].map((h) => `https://${h}`).sort());
 });
 
 test('no listing of this vintage: estimated from close ones, and labelled', () => {
@@ -473,4 +473,44 @@ test('a sweet or fortified wine sold only by the half litre is priced, and says 
   r = await all('fortified', 'Testhouse Old Bual 500ml'); assert.deepEqual([r.price, r.bottle], [40, 500]);
   r = await all('fortified', 'Testhouse Old Bual 750ml'); assert.deepEqual([r.price, r.bottle], [40, undefined]);
   r = await all('red', 'Testhouse Old Bual 500ml'); assert.equal(r.price, null);
+});
+
+test('a winery’s own feed: asked only when no US shop has the wine, and only for its own', async () => {
+  assert.equal(feedOf({ producer: 'Gary Farrell Winery', country: 'USA' }), '5563');
+  assert.equal(feedOf({ producer: 'Gary Farrell Winery', country: 'France' }), null);
+  assert.equal(feedOf({ producer: 'Opus One', country: 'USA' }), null);
+  const product = (name, o = {}, meta = {}) => ({ name, price: 75, inventory: 5, pack: false, memberOnly: false, productCategory: 'Wine', url: 'https://vinoshipper.com/shop/x/y', alcoholMeta: { vintage: '2021', varietal: 'Pinot Noir', bottleSize: { ml: 750 }, ...meta }, ...o });
+  const run = async (products, title = 'Something Else') => {
+    const hosts = [];
+    const r = await shopPrice({ producer: 'Gary Farrell Winery', name: 'Durell Vineyard Pinot Noir', varietal: 'Pinot Noir', type: 'red', country: 'USA', region: 'Sonoma County', vintage: 2021 }, {
+      carriers: async () => [], shops: ['a.example'], more: ['b.example'], fetch: async (u, o) => {
+        const { host } = new URL(u); hosts.push(host);
+        if (host === FEEDS_HOST) { assert.equal(o.credentials, 'omit'); return Response.json({ products }); }
+        return Response.json({ data: { exact: { nodes: [] }, any: { nodes: [{ title, handle: 'x', vendor: '', variants: { nodes: [{ title: 'Default Title', availableForSale: true, price: { amount: '70', currencyCode: 'USD' } }] } }] } } });
+      } });
+    return { ...r, feed: hosts.includes(FEEDS_HOST) };
+  };
+  let r = await run([product('Durell Vineyard'), product('Durell Vineyard Pinot Noir', { price: 160 }, { bottleSize: { ml: 1500 } }), product('Durell Vineyard Pinot Noir', { price: 400, pack: true }), product('Durell Vineyard Pinot Noir', { price: 40, memberOnly: true })]);
+  assert.deepEqual([r.price, r.feed, r.sources[0].publisher, r.sources[0].url], [75, true, 'Gary Farrell Winery (the winery)', 'https://vinoshipper.com/shop/x/y']);
+  r = await run([product('Durell Vineyard', { url: 'https://evil.example/' })]);
+  assert.equal(r.sources[0].url, 'https://vinoshipper.com/');
+  r = await run([product('Gap&#39;s Crown Vineyard')]); assert.equal(r.price, null);
+  r = await run(null); assert.equal(r.price, null, 'a feed that answers oddly is left out');
+  r = await run([], 'Gary Farrell Durell Vineyard Pinot Noir 2021'); assert.deepEqual([r.price, r.feed], [70, false]);
+});
+
+test('brands sold by the box or jug take that price, and say its size', async () => {
+  const run = (producer, name, titles) => shopPrice({ producer, name, varietal: name, type: 'red', country: 'USA', region: 'California', vintage: '' }, { carriers: async () => [], more: ['b.example'], shops: ['a.example'], fetch: async (u) => Response.json({ data: { exact: { nodes: [] }, any: { nodes: (new URL(u).host === 'a.example' ? titles : []).map(([title, amount], i) => ({ title, handle: `h${i}`, vendor: '', variants: { nodes: [{ title: 'Default Title', availableForSale: true, price: { amount, currencyCode: 'USD' } }] } })) } } }) });
+  let r = await run('Franzia', 'Merlot', [['Franzia Merlot 5L', '20'], ['Franzia Merlot 3L', '15']]);
+  assert.deepEqual([r.price, r.bottle], [20, 5000]);
+  r = await run('Franzia', 'Merlot', [['Franzia Merlot 5L', '20'], ['Franzia Merlot 750ml', '6']]);
+  assert.deepEqual([r.price, r.bottle], [6, undefined]);
+  r = await run('Bolla', 'Merlot', [['Bolla Merlot 1.5L', '16']]);
+  assert.equal(r.price, null, 'other wines’ magnums are not their bottles');
+});
+
+test('a word that usually means no wine is fine in a wine’s own name', () => {
+  const t = wineTerms({ producer: 'Huston Vineyards', name: 'Chicken Dinner Red', type: 'red', country: 'USA' });
+  assert.equal(titleProblem(t, 'Huston Vineyards Chicken Dinner Red'), '');
+  assert.notEqual(titleProblem(t, 'Huston Vineyards Chicken Dinner Red Tasting'), '');
 });

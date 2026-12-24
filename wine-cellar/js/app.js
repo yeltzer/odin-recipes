@@ -1408,7 +1408,7 @@ function priceBasis({ sources = [], currency, soldOut, vintages, undated, abroad
   const near = vintages?.length ? `Estimated from ${vintages.length > 1 ? `the ${vintages.slice(0, -1).join(', ')} and ${vintages.at(-1)} vintages` : `the ${vintages[0]} vintage`}, as no shop lists this one. ${vintage && Math.min(...vintages.map((y) => Math.abs(y - vintage))) > ROUGH_YEARS ? 'Those are far apart, so it’s only a rough guide. ' : ''}` : undated ? 'A rough estimate: these listings don’t say which vintage they sell. ' : '';
   const home = abroad && String(sources[0]?.publisher).endsWith(AT_WINERY);
   return `${home ? 'No shop we check lists it, so this is what the winery asks in its own country, converted to dollars. It usually costs more in the US. '
-    : abroad ? 'No US shop we check lists it, so this is what shops abroad ask, converted to dollars. ' : ''}${bottle ? 'For a 50 cl bottle, the only size we found it in. ' : ''}${near}${what}${soldOut ? '. Sold out everywhere we checked, so this is the last asking price' : ''}`;
+    : abroad ? 'No US shop we check lists it, so this is what shops abroad ask, converted to dollars. ' : ''}${bottle ? `For a ${bottle < 1000 ? `${bottle / 10} cl bottle` : `${bottle / 1000}-litre ${bottle > 1500 ? 'box or jug' : 'bottle'}`}, the only size we found it in. ` : ''}${near}${what}${soldOut ? '. Sold out everywhere we checked, so this is the last asking price' : ''}`;
 }
 /** Prices abroad include sales tax. */
 const beforeWhat = (abroad) => (abroad ? 'before shipping' : 'before tax and shipping');

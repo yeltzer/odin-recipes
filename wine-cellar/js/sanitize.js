@@ -261,7 +261,7 @@ export function cleanWineFields(src, { dateDayFirst = false } = {}) {
     if (src.valueSource === 'web' || src.valueSource === 'shops') {
       if (src.valueSoldOut === true) w.valueSoldOut = true;
       if (src.valueUndated === true) w.valueUndated = true;
-      if (src.valueBottle === 500) w.valueBottle = 500;
+      if ([500, 1000, 1500, 3000, 4000, 5000].includes(src.valueBottle)) w.valueBottle = src.valueBottle;
       if (src.valueAbroad === true) w.valueAbroad = true;
       if (Array.isArray(src.valueVintages)) {
         const ys = src.valueVintages.filter((y) => Number.isInteger(y) && y >= 1900 && y <= 2100).slice(0, 10);
