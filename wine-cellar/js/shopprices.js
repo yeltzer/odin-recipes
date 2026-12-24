@@ -153,7 +153,7 @@ export const WINERIES_ABROAD = {
     'chateaubeauchene.com': 'Château Beauchêne', 'www.jeanfaure.com': 'Château Jean Faure', 'shop.lepinbeausoleil.com': 'Château Le Pin Beausoleil',
     'www.domainecady.fr': 'Domaine Cady', 'www.charlesjoguet.com': 'Domaine Charles Joguet', 'domainedupelican.fr': 'Domaine du Pélican',
     'lesalexandrins.com': 'Domaine Les Alexandrins', 'fr.familleperrin.com': 'Famille Perrin', 'hechtbannier.com': 'Hecht & Bannier', 'lanson.com': 'Lanson',
-    'maisonmirabeau.com': 'Maison Mirabeau', 'masdelecriture.com': 'Mas de l’Écriture',
+    'maisonmirabeau.com': 'Maison Mirabeau', 'masdelecriture.com': 'Mas de l’Écriture', 'boutique-albert-bichot.com': 'Albert Bichot',
   },
   Canada: {
     'benjaminbridge.com': 'Benjamin Bridge', 'www.clossonchase.com': 'Closson Chase', 'store.henryofpelham.com': 'Henry of Pelham',
@@ -195,7 +195,7 @@ export const WINERIES_ABROAD = {
   },
   Chile: { 'tienda.antiyal.com': 'Antiyal', 'tienda.viumanent.cl': 'Viu Manent' },
 };
-export const RATES_URL = 'https://api.frankfurter.dev/v2/rates?base=USD&quotes=AED,ARS,AUD,BRL,CAD,CHF,CLP,COP,DKK,EUR,GBP,HKD,INR,JOD,JPY,MXN,NGN,NZD,PEN,PHP,SEK,SGD,THB,TWD,ZAR'; // central banks' own, free, no key
+export const RATES_URL = 'https://api.frankfurter.dev/v2/rates?base=USD&quotes=AED,ARS,AUD,BRL,CAD,CHF,CLP,COP,DKK,EUR,GBP,GTQ,HKD,HNL,INR,JOD,JPY,MXN,MYR,NGN,NZD,PEN,PHP,SEK,SGD,THB,TWD,ZAR'; // central banks' own, free, no key
 const API_PATH = '/api/2026-04/graphql.json';
 // One request: this vintage, and the wine in any vintage (see `near` below).
 const FIELDS = 'nodes{title handle vendor variants(first:4){nodes{title availableForSale price{amount currencyCode}}}}';
@@ -245,7 +245,8 @@ const PLAIN = set(`red white rouge blanc bianco rosso tinto vino vin blend propr
   usa us united states america american california ca washington wa oregon or france french italy italian spain spanish portugal germany german australia australian
   austria argentina chile grown cv new zealand south africa ava aoc aop doc docg docga igt igp do doca dop
   pts pt points point rated rating wa ws we wine spectator advocate enthusiast vinous suckling dunnuck parker galloni decanter jeb james
-  organic biodynamic vdp dac new arrival sale special offer limited edition rare in stock nv non vintage ml net valley county bx inc vyds 1otw otw qba confezione vinho weiss wein weisswein rotwein`);
+  organic biodynamic vdp dac new arrival sale special offer limited edition rare in stock nv non vintage ml net valley county bx inc vyds 1otw otw qba confezione vinho weiss wein weisswein rotwein
+  available regular ea botella annee bio delivery vqa rrv weinguter`);
 const BORDEAUX_PLAIN = set('bourgeois exceptionnel grand vin cru classe classes 1er premier 2eme deuxieme 3eme troisieme 4eme quatrieme 5eme cinquieme growth bordeaux left right bank');
 // Say how good, not which wine: never enough by themselves.
 const CLASS_WORDS = set('grand cru 1er premier gran reserva riserva reserve classico superiore brut rose rosato rouge rosso blanc bianco vieilles vignes old vine vines cuvee vintage port selection');
@@ -443,6 +444,8 @@ export function titleProblem(t, title, variant = '') {
   // Chanson and Valette call themselves both.
   const other = ['chanson', 'valette'].includes(t.own[0]) ? ['chateau'] : kinds;
   if (other.some((k) => has.has(k) && !said(k) && !t.place.has(k)) && kinds.some(said) && !kinds.some((k) => has.has(k) && said(k))) return 'another house';
+  if (t.own.join(' ') === 'alamos' && /\blos alamos\b/.test(s)) return 'another house'; // a valley in Santa Barbara
+  if (/\bextra (?:trocken|dry)\b/.test(s) && !t.said.has('extra') && ['trocken', 'dry'].some((w) => t.said.has(w))) return 'also says extra';
   if (t.own.join(' ') === 'stags leap' && has.has('winery') !== said('winery')) return 'another house';
   if (/\bgrands? echezeaux\b/.test(s) && !t.said.has('grands')) return 'another grand cru';
   const itsOwn = t.must.includes('grand') && !t.place.has('chablis') && !t.place.has('alsace'); // the vineyard is the appellation
@@ -495,7 +498,7 @@ export function titleProblem(t, title, variant = '') {
   // Dry, as a named single-vineyard Riesling without a sweetness level is.
   if (t.named && !/\b(?:kabinett|spatlese|auslese|beerenauslese|trockenbeerenauslese|eiswein|feinherb)\b/.test(t.name.join(' '))) told = told.replace(/\b(?:trocken|dry)\b/g, ' ');
   if (t.must.includes('trocken')) told = told.replace(/\bdry\b/g, ' ');
-  const rest = words(told.replace(/\b1\s*(?:\/|(?=bottle|btl))/g, ' ').replace(SIZE_WORDS, ' ').replace(SCORES, ' ')).filter((w) => !t.said.has(w) && !t.place.has(w) && !LITTLE.has(w) && !HOUSE.has(w) && !PLAIN.has(w) && !t.grapeWords.has(w)
+  const rest = words(told.replace(/\b1\s*(?:\/|(?=bottle|btl)|x\s*\d+(?:[.,]\d+)?\s*[cm]?l\b)/g, ' ').replace(SIZE_WORDS, ' ').replace(SCORES, ' ')).filter((w) => !t.said.has(w) && !t.place.has(w) && !LITTLE.has(w) && !HOUSE.has(w) && !PLAIN.has(w) && !t.grapeWords.has(w)
     && !GRAPES[w] && !colour[w] && !(w.length > 4 && w.endsWith('s') && t.said.has(w.slice(0, -1))) && !(t.named && ABOUT.has(w)) && Number(w) !== t.vintage && !(w.length === 2 && Number(w) === t.vintage % 100)
     && !(t.bordeaux && BORDEAUX_PLAIN.has(w)) && !(w === 'brut' && bubbly) && !(bubbly && telling && DOSAGE.has(w)) && !(!t.place.size && REGIONS.has(w)) && !(t.alone && ['moet', 'chandon', 'antinori', 'guido', 'san', 'roederer', 'louis', 'bolgheri', 'brut'].includes(w)));
   if (/^\s*(?:\d+\s*)?y d/.test(s) && !t.said.has('y')) return 'also says y'; // "Y" is Yquem's dry wine

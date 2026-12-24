@@ -433,3 +433,18 @@ test('shops known to carry a producer are asked about its wines, and no others',
   assert.deepEqual(await run({ 'far.example': eur }, { abroad: true }), [20, 'Fern (Germany)', true, true]);
   assert.deepEqual(await run({ 'far.example': { amount: '18000', currencyCode: 'CLP' } }, { abroad: true }), [18, 'Fern (Germany)', true, true]);
 });
+
+test('a shop’s own words about a listing are not the wine’s', () => {
+  const P = (title) => titleProblem(wineTerms({ producer: 'Château Rousset', name: '', vintage: 1986, appellation: 'Côtes de Bourg', region: 'Bordeaux', country: 'France', type: 'red', varietal: '' }), title);
+  for (const x of ['Vin Année 1986 Château Rousset', 'Chateau Rousset 1986 (1x75cl)', 'Château Rousset 1986 Available', 'Botella Chateau Rousset 1986']) assert.equal(P(x), '', x);
+  for (const x of ['Château Rousset 1986 6x75cl', 'Château Rousset Cuvée Prestige Bio 1986']) assert.notEqual(P(x), '', x);
+});
+
+test('Los Alamos is a place, and extra trocken is another sweetness', () => {
+  const W2 = (producer, name, type, varietal, country) => wineTerms({ producer, name, vintage: 2021, type, varietal, country });
+  assert.equal(titleProblem(W2('Alamos', 'Pinot Noir', 'red', 'Pinot Noir', 'Argentina'), '2021 Los Alamos Vineyard Pinot Noir'), 'another house');
+  assert.equal(titleProblem(W2('Alamos', 'Pinot Noir', 'red', 'Pinot Noir', 'Argentina'), 'Alamos Pinot Noir 2021'), '');
+  const sekt = W2('Fürst von Metternich', 'Riesling Sekt Trocken', 'sparkling', 'Riesling', 'Germany');
+  assert.equal(titleProblem(sekt, 'Fürst von Metternich Riesling Sekt trocken 2021'), '');
+  assert.notEqual(titleProblem(sekt, 'Fürst von Metternich Riesling Sekt extra trocken 2021'), '');
+});
