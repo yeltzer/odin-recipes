@@ -77,3 +77,8 @@
 .price-box { margin: 1.25rem 0; }
 .price-box h3 { margin: 0 0 0.35rem; }
 .price-box p { margin: 0 0 0.25rem; }
+/* A guess must never look like a price: boxed, dashed and named before the figures. */
+.price-guess { border: 2px dashed var(--text-2); border-radius: 8px; padding: 0.75rem 0.9rem; margin: 0.25rem 0 0.75rem; }
+.price-guess .price-guess-flag { font-weight: 700; font-size: 1.0625rem; }
+.price-guess .price-guess-range { font-style: italic; margin-bottom: 0.5rem; }
+.price-guess p:last-child { margin-bottom: 0; }

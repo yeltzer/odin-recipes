@@ -756,9 +756,12 @@ function anyBottle(wine, listings) {
 }
 
 /** What shops abroad ask, else its winery abroad, in dollars: priceFromListings' result with `abroad`, or null. */
-async function abroadPrice(wine, t, variables, opts, carriers) {
+async function abroadPrice(wine, t, variables, opts, carriers, unlisted) {
   const [of, ...replies] = await Promise.all([dollarRates(opts), ...abroadFor(wine).map((s) => askShop(s, variables, opts)), ...carriers.map((c) => askShop(c.host, variables, opts, null, `${c.name} (${c.place})`))]);
-  if (!of) return null;
+  if (!of) { unlisted.sure = false; return null; }
+  const enough = replies.slice(0, replies.length - carriers.length); // the general shops; those known to stock it must all have answered
+  if (!mostly(enough) || replies.slice(enough.length).some((x) => !x)) unlisted.sure = false;
+  unlisted.see(replies.filter(Boolean).flat());
   const inDollars = (listings) => (listings || []).filter((l) => l.currency === 'USD' || Object.hasOwn(of, l.currency))
     .map((l) => ({ ...l, price: Math.round((l.price / (l.currency === 'USD' ? 1 : of[l.currency])) * 100) / 100, currency: 'USD' }));
   const all = inDollars(replies.filter(Boolean).flat());
@@ -766,7 +769,11 @@ async function abroadPrice(wine, t, variables, opts, carriers) {
   let r = anyBottle(wine, all.filter((l) => !last(l)));
   if (r.price == null && all.some(last)) r = anyBottle(wine, all);
   const home = r.price == null ? wineryAbroad(wine) : null;
-  if (home) r = priceFromListings(wine, inDollars(await askShop(home.host, ownVariables(t), opts, home.name)));
+  if (home) {
+    const own = await askShop(home.host, ownVariables(t), opts, home.name);
+    if (own) unlisted.see(own); else unlisted.sure = false;
+    r = priceFromListings(wine, inDollars(own));
+  }
   return r.price == null ? null : { ...r, abroad: true };
 }
 
@@ -781,9 +788,26 @@ export async function carriersOf(wine) {
   }
   return (carried.of.get(houseKey(wine.producer)) || '').split(' ').filter(Boolean).map((n) => carried.shops[parseInt(n, 36)]).filter(Boolean);
 }
+const mostly = (replies) => replies.filter(Boolean).length >= replies.length * 0.9;
+/** Is any of these listings this wine, whatever its vintage or bottle size? */
+export function listsWine(wine, listings) {
+  const terms = new Map();
+  return listings.some((l) => {
+    for (const vintage of new Set(['', ...yearsIn(`${l.title} ${l.variant}`)])) {
+      for (const sizeMl of [750, 375, ...OTHER_SIZES]) {
+        const key = `${vintage} ${sizeMl}`;
+        if (!terms.has(key)) terms.set(key, wineTerms({ ...wine, vintage, sizeMl }));
+        const t = terms.get(key);
+        if (t && !problem(t, l)) return true;
+      }
+    }
+    return false;
+  });
+}
 /**
  * Ask the main shops for a wine, and its winery if that has a store; if none has it, the other US shops, with those known to carry its producer. With `abroad`, shops in other countries too if none of them has it. Sends its name, vintage and nothing else.
- * Resolves priceFromListings' result plus { asked, answered, checkedAt? }; throws { code: 'aborted' | 'offline' }.
+ * `unlisted` is true only if everyone was asked, abroad too, nearly all answered, and none lists this wine in any vintage or size.
+ * Resolves priceFromListings' result plus { asked, answered, unlisted, checkedAt? }; throws { code: 'aborted' | 'offline' }.
  */
 export async function shopPrice(wine, { fetch: fetchFn = (...a) => fetch(...a), signal, timeoutMs = TIMEOUT_MS, shops = Object.keys(SHOPS), more = Object.keys(MORE_SHOPS), carriers = carriersOf, abroad = false } = {}) {
   const t = wineTerms(wine);
@@ -793,7 +817,10 @@ export async function shopPrice(wine, { fetch: fetchFn = (...a) => fetch(...a), 
   const winery = wineryOf(wine);
   const asks = shops.map((s) => askShop(s, variables, opts));
   if (winery) asks.push(askShop(winery, ownVariables(t), opts));
-  const answered = (await Promise.all(asks)).filter(Boolean);
+  const first = await Promise.all(asks);
+  const answered = first.filter(Boolean);
+  const seen = [...answered];
+  const unlisted = { sure: abroad && mostly(first) && !(winery && !first.at(-1)), see: (listings) => { seen.push(listings); } };
   if (signal?.aborted) throw Object.assign(new Error('Price check cancelled'), { code: 'aborted' });
   if (!answered.length) throw Object.assign(new Error('None of the wine shops could be reached. Check your connection and try again'), { code: 'offline' });
   let r = priceFromListings(wine, answered.flat());
@@ -802,10 +829,17 @@ export async function shopPrice(wine, { fetch: fetchFn = (...a) => fetch(...a), 
   const next = r.price == null ? [...(feed ? [askFeed(feed, opts)] : []), ...more.map((s) => askShop(s, variables, opts)), ...known.filter((c) => !c.place).map((c) => askShop(c.host, variables, opts, null, c.name))] : [];
   if (next.length) {
     asks.push(...next);
-    answered.push(...(await Promise.all(next)).filter(Boolean));
+    const replies = await Promise.all(next);
+    if (!mostly(replies.filter((_, i) => i >= (feed ? 1 : 0) && i < (feed ? 1 : 0) + more.length)) || replies.some((x, i) => !x && ((feed && !i) || i >= (feed ? 1 : 0) + more.length))) unlisted.sure = false;
+    answered.push(...replies.filter(Boolean));
+    seen.push(...replies.filter(Boolean));
     r = anyBottle(wine, answered.flat());
   }
-  const far = abroad && r.price == null ? await abroadPrice(wine, t, variables, opts, known.filter((c) => c.place)) : null;
+  const far = abroad && r.price == null ? await abroadPrice(wine, t, variables, opts, known.filter((c) => c.place), unlisted) : null;
   if (signal?.aborted) throw Object.assign(new Error('Price check cancelled'), { code: 'aborted' });
-  return { ...(far || r), asked: asks.length, answered: answered.length };
+  // The list of who stocks what couldn't be loaded: then someone wasn't asked.
+  if (carriers === carriersOf && !carried) unlisted.sure = false;
+  const result = far || r;
+  const listed = result.price != null || listsWine(wine, seen.flat());
+  return { ...result, asked: asks.length, answered: answered.length, listed, unlisted: unlisted.sure && !listed };
 }

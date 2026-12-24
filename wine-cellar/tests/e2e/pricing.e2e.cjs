@@ -333,6 +333,79 @@ test('the sheet’s range appears once the reference table has loaded', async ()
   });
 });
 
+// A wine in the table of estimates, as it would be in the cellar, and the shops' searches that find it.
+const RARE = { id: 'r', producer: 'Woodward Canyon', name: 'Nelms Road Merlot', refId: 'usx-woodward-canyon-nelms-road-merlot', refConf: 'high', refFrom: 2024, refTo: 2030, refPeak: 2026, vintage: 2022, value: '' };
+const ALL = { shopPrices: 'on', shopsAbroad: 'on' };
+const guess = (dlg) => dlg.locator('.price-guess');
+
+test('no shop lists it: a boxed estimate, named as one, saved nowhere and counted in no total', async () => {
+  await h.withApp({ ...T, mocks: mocks({}) }, async ({ page }) => {
+    await start(page, [RARE], ALL);
+    const dlg = await open(page, 'r');
+    assert.equal(await guess(dlg).count(), 0); // not before a check
+    await dlg.getByRole('button', { name: 'Update market price' }).click();
+    await guess(dlg).waitFor();
+    const text = await guess(dlg).innerText();
+    assert.match(text, /^Estimate, not a price\s+Perhaps \$15 to \$35 a bottle/);
+    assert.match(text, /No shop we asked on [\s\S]*our own guess[\s\S]*isn’t saved/);
+    const w = await stored(page, 'r');
+    assert.equal(w.value, '');
+    assert.ok(w.valueUnlistedAt);
+    assert.ok(!/"(?:15|35|25)"|:(?:15|35|25)[,}]/.test(JSON.stringify(w)), 'no figure of the estimate is on the wine');
+    await page.reload();
+    await h.waitBooted(page);
+    await guess(await open(page, 'r')).waitFor();
+    await page.locator('#dlg-wine [data-close]').click();
+    assert.doesNotMatch(await page.locator('#wine-list').innerText(), /\$|stimate, not/);
+    await h.nav(page, 'dashboard');
+    assert.match(await page.locator('#view-dashboard').innerText(), /no prices yet/);
+  });
+});
+
+test('a real price, found, typed or paid, always takes the estimate’s place', async () => {
+  let listed = [];
+  await h.withApp({ ...T, mocks: mocks({}, { shop: () => listed }) }, async ({ page }) => {
+    const today = new Date().toISOString().slice(0, 10);
+    const seen = { valueTriedAt: today, valueUnlistedAt: today };
+    await start(page, [{ ...RARE, ...seen }, { ...RARE, ...seen, id: 'typed', value: 28 }, { ...RARE, ...seen, id: 'paid', purchasePrice: 21 }, { ...RARE, id: 'unasked' }], { ...ALL, shopPrices: 'off' });
+    await guess(await open(page, 'r')).waitFor(); // the table is loaded from here on
+    await page.locator('#dlg-wine [data-close]').click();
+    for (const id of ['typed', 'paid', 'unasked']) {
+      const dlg = await open(page, id);
+      await dlg.locator('[data-price-now]').waitFor();
+      await page.waitForTimeout(300);
+      assert.equal(await guess(dlg).count(), 0, id);
+      await dlg.locator('[data-close]').click();
+    }
+    await setting(page, 'shopPrices', 'on');
+    listed = [['Woodward Canyon Nelms Road Merlot 2022', 27]];
+    await page.reload();
+    await h.waitBooted(page);
+    const dlg = await open(page, 'r');
+    await guess(dlg).waitFor();
+    await dlg.getByRole('button', { name: 'Update market price' }).click();
+    await dlg.locator('[data-price-now] strong').filter({ hasText: '$27' }).waitFor();
+    assert.equal(await guess(dlg).count(), 0);
+    const w = await stored(page, 'r');
+    assert.deepEqual([w.value, w.valueSource, w.valueUnlistedAt], [27, 'shops', undefined]);
+  });
+});
+
+test('listed only in a vintage too far off, or shops down: no estimate', async () => {
+  let answer = [['Woodward Canyon Nelms Road Merlot 1994', 120]];
+  await h.withApp({ ...T, mocks: mocks({}, { shop: () => answer }), allowConsoleErrors: [/ERR_FAILED/] }, async ({ page }) => {
+    await start(page, [RARE], ALL);
+    const dlg = await open(page, 'r');
+    for (const next of [answer, 'down']) {
+      answer = next;
+      await dlg.getByRole('button', { name: 'Update market price' }).click();
+      await dlg.locator('#price-panel-detail').filter({ hasText: /No current price found|could be reached/ }).waitFor();
+      assert.equal(await guess(dlg).count(), 0);
+      assert.equal((await stored(page, 'r')).valueUnlistedAt, undefined);
+    }
+  });
+});
+
 const FOUR = [
   { id: 'old', producer: 'Alpha', name: 'One', value: 50, valueSource: 'shops', valueCheckedAt: '2020-01-01' },
   { id: 'none', producer: 'Beta', name: 'Two', value: '' },

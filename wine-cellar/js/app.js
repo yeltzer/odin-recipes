@@ -13,7 +13,7 @@ import { FOODS, pickTonight, pickReason, servingTip } from './picks.js';
 import { createBackup, parseRepo, tokenProblem } from './backup.js';
 import { lookupWindow, lookupToWineFields, estimateLookupCost, formatCost } from './lookup.js';
 import {
-  lookupPrice, estimatePriceCost, currencyCode, priceToWineFields, withoutPriceSource, priceKey, isOwnPrice, priceable,
+  lookupPrice, estimatePriceCost, currencyCode, priceToWineFields, withoutListing, withoutPriceSource, priceKey, isOwnPrice, priceable,
   duePrices, PRICE_FIELDS,
 } from './pricelookup.js';
 import { ABROAD, AT_WINERY, MORE_SHOPS, ROUGH_YEARS, SHOPS, WINERIES_ABROAD, shopPrice, wineryNames, wineTerms } from './shopprices.js';
@@ -1412,9 +1412,18 @@ function priceBasis({ sources = [], currency, soldOut, vintages, undated, abroad
 }
 /** Prices abroad include sales tax. */
 const beforeWhat = (abroad) => (abroad ? 'before shipping' : 'before tax and shipping');
+/** A rough range for a wine nobody lists (js/estimates.js), or null: never once it has a price of any kind, one paid included. */
+const estimateOf = (w) => (estimates && priceCurrency() === 'USD' && !(Number(w.value) > 0) ? estimates.estimateFor(w, refEntry(w.refId)) : null);
+const estimateHTML = (w, { low, high, from }) => `<div class="price-guess" role="group" aria-label="Estimate, not a price">
+    <p class="price-guess-flag">Estimate, not a price</p>
+    <p class="price-guess-range">Perhaps ${esc(money(low))} to ${esc(money(high))} a bottle</p>
+    <p class="small">No shop we asked on ${esc(fmtDate(w.valueUnlistedAt))} lists this wine. This is our own guess, worked out in ${esc(estimates.ESTIMATES_MADE)} from what shops ask for ${from} other ${esc(w.producer)} wines and for similar wines. For about 1 wine in 5 the real price is outside a range like this.</p>
+    <p class="small">It isn’t saved as this wine’s price or counted in your cellar’s value. If a shop lists the wine, its real price replaces this.</p></div>`;
 /** The market price in the wine sheet: the figure, where it came from and its listings. */
 function priceNowHTML(w) {
   if (!(Number(w.value) > 0)) {
+    const guess = estimateOf(w);
+    if (guess) return estimateHTML(w, guess);
     const range = marketRange(refEntry(w.refId), w.sizeMl);
     const none = w.valueTriedAt ? `No shop listing found on ${fmtDate(w.valueTriedAt)}. ` : '';
     return `<p>${esc(none)}${range ? `${esc(range[0].toUpperCase() + range.slice(1))}: a broad range for this kind of wine, not a current price.` : none ? '' : 'Not known yet.'}</p>`;
@@ -1426,7 +1435,7 @@ function priceNowHTML(w) {
       : 'Found before this wine’s details were changed: update it for a current price.'
     : { claude: 'Claude’s estimate from the label, not a checked price.', reference: 'A rough figure for this kind of wine, not a checked price.' }[w.valueSource]
       || 'No source recorded, so automatic updates leave it alone.';
-  return `<p><strong>${esc(money(w.value))}</strong> a bottle <span class="muted small">(an estimate, not an appraisal)</span></p>
+  return `<p><strong>${esc(money(w.value))}</strong> a bottle <span class="muted small">(a guide, not an appraisal)</span></p>
     <p class="muted small">${esc(note)}</p>${found ? priceSourcesHTML(w.valueSources, w.valueCurrency) : ''}`;
 }
 
@@ -1480,7 +1489,7 @@ const webLookup = async (w, signal) => ({
  * Look up a price into `panel`. The person's own price is only replaced from the panel's button;
  * any other is handed to onUse(result, wine) at once when it comes from the shops.
  */
-async function startPriceLookup({ wine, panel, trigger, onUse, claude = false }) {
+async function startPriceLookup({ wine, panel, trigger, onUse, onNone = () => {}, claude = false }) {
   cancelLookup();
   panel.hidden = false;
   const close = () => { panel.hidden = true; panel.innerHTML = ''; trigger.focus(); };
@@ -1505,6 +1514,7 @@ async function startPriceLookup({ wine, panel, trigger, onUse, claude = false })
   trigger.disabled = false;
   if (!panel.isConnected || panel.hidden) return;
   const usable = r?.price != null && r.currency === priceCurrency();
+  if (r && !claude && !usable) onNone(r, w);
   if (usable && !claude && !isOwnPrice(w)) { panel.hidden = true; panel.innerHTML = ''; onUse(r, w); return; }
   if (error) {
     const cancelled = error.code === 'aborted';
@@ -1536,9 +1546,9 @@ async function startPriceLookup({ wine, panel, trigger, onUse, claude = false })
   panel.querySelector('.lookup-window').focus();
   panel.querySelector('[data-price-keep]').addEventListener('click', close);
   panel.querySelector('[data-price-abroad]')?.addEventListener('click', async () => {
-    if (await setShopsAbroad('on')) startPriceLookup({ wine, panel, trigger, onUse });
+    if (await setShopsAbroad('on')) startPriceLookup({ wine, panel, trigger, onUse, onNone });
   });
-  panel.querySelector('[data-price-claude]')?.addEventListener('click', () => startPriceLookup({ wine, panel, trigger, onUse, claude: true }));
+  panel.querySelector('[data-price-claude]')?.addEventListener('click', () => startPriceLookup({ wine, panel, trigger, onUse, onNone, claude: true }));
   panel.querySelector('[data-price-use]')?.addEventListener('click', (e) => { e.currentTarget.disabled = true; onUse(r, w); });
 }
 /** The price fields of a lookup's result, its links checked. */
@@ -1576,7 +1586,7 @@ async function runPrices(pick, { own = false, auto = false, onStep = () => {} } 
       if (!cur || priceKey(cur) !== priceKey(w) || String(cur.value ?? '') !== String(w.value ?? '') || isOwnPrice(cur) !== isOwnPrice(w)) continue;
       // updatedAt stays: the person didn't edit the wine.
       const found = r.price != null && r.currency === priceCurrency();
-      const next = found ? withPrice(cur, r) : { ...cur, valueTriedAt: isoDay() };
+      const next = found ? withPrice(cur, r) : withoutListing(cur, r, isoDay());
       try { await rawDb.put('wines', next); } catch (err) { out.error = err; return out; }
       announce({ slowMs: 5 * 60_000 }); // one backup for many prices, so they don't crowd out older versions
       setWine(next);
@@ -1700,6 +1710,8 @@ function setupPrices() {
 // start-up: the cellar list uses the window cached on each wine at match time.
 
 let refDb = null;
+let estimates = null; // js/estimates.js, loaded for the first wine that no shop lists
+const getEstimates = async () => { estimates ??= await import('./estimates.js').catch(() => null); return estimates; };
 let refIdx = null;
 /** The reference table, or null if it can't be loaded (offline on first use…): then the rules apply. */
 async function getRefDb() {
@@ -1838,6 +1850,16 @@ function openWine(id, focusAct = null, { slot = null } = {}) {
     wine: () => state.wines.find((x) => x.id === id) || w,
     panel: body.querySelector('#price-panel-detail'),
     trigger: e.currentTarget,
+    onNone: async (r, asked) => {
+      const cur = await freshWine(id);
+      if (!cur || Number(cur.value) > 0 || priceKey(cur) !== priceKey(asked)) return;
+      const next = withoutListing(cur, r, isoDay());
+      try { await rawDb.put('wines', next); } catch { return; } // only a note of the check: the next one tries again
+      setWine(next);
+      if (next.valueUnlistedAt) await Promise.all([getRefDb(), getEstimates()]);
+      const box = body.querySelector('[data-price-now]');
+      if (dlg.open && body.dataset.wine === id && box) box.innerHTML = priceNowHTML(state.wines.find((x) => x.id === id) || next);
+    },
     onUse: async (r) => {
       const cur = (await freshWine(id)) || w;
       const next = { ...withPrice(cur, r), updatedAt: new Date().toISOString() };
@@ -1878,8 +1900,9 @@ function openWine(id, focusAct = null, { slot = null } = {}) {
   });
   setupRefActions(id, body);
   // A matched wine: once the table is loaded, show its live window and vintage note.
-  if (w.refId && !refDb) {
-    getRefDb().then((tbl) => {
+  const guessable = !!w.refId && !!w.valueUnlistedAt && !(Number(w.value) > 0);
+  if (w.refId && (!refDb || (guessable && !estimates))) {
+    Promise.all([getRefDb(), guessable ? getEstimates() : null]).then(([tbl]) => {
       if (!tbl || !dlg.open || body.dataset.wine !== id || !body.querySelector('.detail-head + .winbar')) return;
       const cur = state.wines.find((x) => x.id === id);
       if (!cur) return;
@@ -2570,7 +2593,7 @@ function wineForm(w, message, onSavedCb, onCancel = null) {
       <label>Price paid (per bottle) <input name="purchasePrice" type="number" min="0" step="0.01" value="${v('purchasePrice')}" /></label>
       <div class="value-field span-2">
         <label>Market price (per bottle) <input name="value" type="number" min="0" step="0.01" value="${v('value')}" aria-describedby="${valueNoteId} ${valueNoteId}-ref" /></label>
-        <small class="muted value-note" id="${valueNoteId}">An estimate, not an appraisal.</small>
+        <small class="muted value-note" id="${valueNoteId}">A guide, not an appraisal.</small>
         <small class="value-ref" hidden><span id="${valueNoteId}-ref"></span> <button type="button" class="btn-text" hidden></button></small>
         <small class="shop-note" role="status"></small>
       </div>
@@ -2742,7 +2765,7 @@ function wineForm(w, message, onSavedCb, onCancel = null) {
     valueField.value = String(f.value);
     touched.delete('value');
     scanned.add('value');
-    form.querySelector('.value-note').textContent = 'An estimate, not an appraisal.';
+    form.querySelector('.value-note').textContent = 'A guide, not an appraisal.';
     shopNote.innerHTML = `${esc(priceBasis(r, looked.vintage))}. Checked today, ${beforeWhat(r.abroad)}. ${priceSourcesHTML(r.sources, r.currency)}`;
     showTypicalPrice();
     sumUp();
@@ -3095,7 +3118,7 @@ function wineForm(w, message, onSavedCb, onCancel = null) {
     shopCtrl?.abort();
     shopKey = '';
     shopNote.textContent = '';
-    form.querySelector('.value-note').textContent = 'An estimate, not an appraisal.';
+    form.querySelector('.value-note').textContent = 'A guide, not an appraisal.';
     w = { ...w, drinkFrom: '', drinkBy: '', windowNote: '', windowSource: '', confidence: '' };
     for (const k of ['windowSources', 'windowCheckedAt', 'windowImportedFrom']) delete w[k];
     lookupPanel.hidden = true;
@@ -3257,6 +3280,7 @@ function wineForm(w, message, onSavedCb, onCancel = null) {
     Object.assign(saved, priceSource(saved, w.id ? w : null));
     if (saved.valueCheckedAt) saved.valueTriedAt = saved.valueCheckedAt;
     else if (w.id && priceKey(w) !== priceKey(saved)) delete saved.valueTriedAt;
+    else if (w.id && w.valueUnlistedAt && !(Number(saved.value) > 0)) saved.valueUnlistedAt = w.valueUnlistedAt; // still the same wine, still unlisted
     // Reference match: the form's, its window worked out for the saved vintage and size.
     for (const k of REF_FIELDS) delete saved[k];
     if (ref) {

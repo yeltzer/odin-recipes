@@ -178,7 +178,7 @@ export async function lookupPrice(wine, { currency = '', today = new Date(), ...
 
 // ---------- On the wine ----------
 
-export const PRICE_FIELDS = ['valueSource', 'valueCheckedAt', 'valueCurrency', 'valueSources', 'valueSoldOut', 'valueVintages', 'valueUndated', 'valueAbroad', 'valueBottle'];
+export const PRICE_FIELDS = ['valueSource', 'valueCheckedAt', 'valueCurrency', 'valueSources', 'valueSoldOut', 'valueVintages', 'valueUndated', 'valueAbroad', 'valueBottle', 'valueUnlistedAt'];
 /** A wine without the record of where its price came from: the figure is the person's own. */
 export function withoutPriceSource(w) {
   const o = { ...w };
@@ -196,6 +196,17 @@ export const priceToWineFields = (r, source = 'web') => ({
 });
 /** What a price belongs to: a change to any of these makes it another bottle's price. */
 export const priceKey = (w) => JSON.stringify([w.producer, w.name, w.vintage, Number(w.sizeMl) || 750].map((v) => String(v ?? '').trim().toLowerCase()));
+
+/**
+ * The wine after a check that found no price to save. `valueUnlistedAt` is what an estimate needs (js/estimates.js):
+ * that everyone was asked and nobody lists it. A check that found it anywhere, in any vintage or currency, takes that back;
+ * one that couldn't reach everyone proves nothing either way.
+ */
+export function withoutListing(w, r, today) {
+  const { valueUnlistedAt, ...rest } = w;
+  const keep = r.unlisted ? today : r.price == null && !r.listed ? valueUnlistedAt : null;
+  return { ...rest, ...(r.price == null ? { valueTriedAt: today } : {}), ...(keep && !hasValue(w) ? { valueUnlistedAt: keep } : {}) };
+}
 
 const hasValue = (w) => Number(w.value) > 0;
 /** The person typed or imported this price: never replaced without asking. */

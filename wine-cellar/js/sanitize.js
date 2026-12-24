@@ -174,7 +174,7 @@ const WINE_TEXT = ['producer', 'name', 'varietal', 'appellation', 'region', 'cou
 const WINE_KNOWN = new Set([...WINE_TEXT, 'id', 'vintage', 'type', 'sizeMl', 'quantity', 'purchaseDate', 'purchasePrice',
   'value', 'drinkFrom', 'drinkBy', 'peak', 'score', 'notes', 'photo', 'windowNote', 'windowSource', 'createdAt', 'updatedAt',
   'confidence', 'slots', 'windowImportedFrom', 'windowSources', 'windowCheckedAt',
-  'valueSource', 'valueCheckedAt', 'valueTriedAt', 'valueCurrency', 'valueSources', 'valueSoldOut', 'valueVintages', 'valueUndated', 'valueBottle', 'valueAbroad',
+  'valueSource', 'valueCheckedAt', 'valueTriedAt', 'valueCurrency', 'valueSources', 'valueSoldOut', 'valueVintages', 'valueUndated', 'valueBottle', 'valueAbroad', 'valueUnlistedAt',
   'refId', 'refConf', 'refFrom', 'refTo', 'refPeak', 'refNv', 'refLabel']);
 
 /** http(s) URL of at most 500 characters, else ''. */
@@ -256,6 +256,9 @@ export function cleanWineFields(src, { dateDayFirst = false } = {}) {
   if (w.refId === '') for (const k of ['refConf', 'refFrom', 'refTo', 'refPeak', 'refNv', 'refLabel']) delete w[k];
   // Where `value` came from (js/pricelookup.js). Only one of these may be updated automatically,
   // so anything unknown counts as the person's own figure.
+  delete w.valueUnlistedAt;
+  const unlisted = normalizeDate(typeof src.valueUnlistedAt === 'string' ? src.valueUnlistedAt.slice(0, 10) : '');
+  if (unlisted && !(Number(w.value) > 0)) w.valueUnlistedAt = unlisted; // no shop lists it: only then may an estimate be shown
   if (VALUE_SOURCES.includes(src.valueSource) && Number(w.value) > 0) {
     w.valueSource = src.valueSource;
     if (src.valueSource === 'web' || src.valueSource === 'shops') {
