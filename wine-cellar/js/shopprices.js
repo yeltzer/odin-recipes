@@ -262,7 +262,8 @@ const GRAPES = { cabernet: 'cabernet', cab: 'cabernet', cabs: 'cabernet', merlot
 const ABOUT = set('cuvee meritage gsm monopole monopol old vine vines vieilles vignes unfiltered');
 const DOSAGE = set('sparkling extra zero dry nature sec dosage grand premier cru methode traditionnelle traditionelle'); // of a sparkling wine with a name of its own
 /** Two ways of writing one thing, as one. */
-const alike = (s) => s.replace(/\bgrosses gewachs\b/g, 'gg').replace(/\bpetite? syrah\b/g, 'petite sirah');
+const alike = (s) => s.replace(/\bc\.?v\.?n\.?e\b\.?|\bcune\b/g, 'cvne').replace(/\bv\.?\s?o\.?\s?r\.?\s?s\b\.?/g, 'vors').replace(/\bv\.\s?o\.\s?s\b\.?/g, 'vos')
+  .replace(/\b(\d\d)\s*-?\s*(?:years?|yrs?|y\.?o|anos|anni|jahre)\b\.?(?:[\s-]*old\b)?/g, '$1 year old').replace(/\bgrosses gewachs\b/g, 'gg').replace(/\bpetite? syrah\b/g, 'petite sirah');
 /** Whether two words are one letter apart: one changed, or one more. A last vowel (Marchese, Marchesa) is another word. */
 function nearly(a, b) {
   if (a[0] !== b[0] || Math.abs(a.length - b.length) > 1 || a === b) return false;
@@ -283,10 +284,20 @@ function respell(t, s) {
 }
 const NAPA_SONOMA = /\b(?:oak knoll|howell mountain|rutherford|oakville|yountville|(?:st|saint) helena|calistoga|atlas peak|(?:mt|mount) veeder|coombsville|stags leap|diamond mountain|spring mountain|dry creek|alexander|russian river|knights|chalk hill|sonoma mountain|moon mountain)(?: district| valley)?\b/g;
 // Famous enough that shops leave out the house, or the house out of the name.
-const ALONE = ['dom perignon', 'sassicaia', 'tignanello', 'solaia', 'ornellaia', 'masseto', 'cristal'];
+const ALONE = `dom perignon|sassicaia|tignanello|solaia|ornellaia|masseto|cristal|casillero del diablo|marques de casa concha|gato negro|castillo de molina|root 1|saint felicien
+  |porta da ravessa|marques de marialva|condado de haza|condado de oriza|thomas barton|vina pomal|vina zaco|castillo de monseran|monasterio de las vinas|baltasar gracian|porcupine ridge|wolftrap
+  |rocca sveva|casal mendes|frei joao|indian wells|conde de vimioso|il pumo|cartuxa|pera manca|foral de evora|scala coeli|la guita|don simon seleccion|pata negra|lancers|loios|jose de sousa
+  |pasmados|periquita|nine hats|angeline|finca valpiedra|vina bujanda|mateus|quinta dos carvalhais|silk spice|silk and spice|altano|scaia|nozzole|contino|villa doluca|moss roxx|vina albali|mucho mas
+  |clos du marquis|vina real|castillo ygay|pillar box|tres bagos|royal oporto|porca de murca|dom martinho|monte velho|grao vasco|ponte das canas|heredad ugarte|lorinon|lady langoa
+  |varanda do conde|treana|terras do po|donna marzia`.split(/\s*\|/);
 
 // What shops add to a house's name or to all its wines: Hartford Family's label says Hartford Court.
-const ALSO = [['hess', /\bhess collection\b/g], ['hartford', /\bhartford court\b/g], ['lustau', /\bemilio\b/g], ['blankiet', /\bparadise hills(?=.*\b(?:rive droite|prince of hearts)\b)/g]];
+const ALSO = [['hess', /\bhess collection\b/g], ['hartford', /\bhartford court\b/g], ['lustau', /\bemilio\b/g], ['blankiet', /\bparadise hills(?=.*\b(?:rive droite|prince of hearts)\b)/g],
+  // One wine, whose label says more than its name here; the third is what else must be in the title.
+  ['lumina', /\bruffino\b/g], ['cakebread', /\btwo creeks\b/g, 'anderson'], ['kistler', /\bnatalie\b/g, 'silver'], ['dumol', /\bisobel\b/g, 'heintz'], ['ecole', /\bseven hills\b/g, 'perigee'],
+  ['antinori', /\bbraccesca\b/g, 'bramasole'], ['gagliardo', /\bfallegro\b/g], ['pojer', /\bpalai\b/g], ['cour', /\b(?:jean louis )?dutraive\b/g], ['latour', /\bchameroy\b/g], ['nyetimber', /\bdemi\b/g, 'cherie'],
+  ['garzon', /\breserva\b/g, 'albarino'], ['girlan', /\briserva\b/g, 'flora'], ['duseigneur', /\bantares\b/g], ['ganuza', /\breserva\b/g, 'fincas'], ['fantino', /\b(?:vigna )?pressenda\b/g], ['mikulski', /\bmilieu\b/g],
+  ['lallier', /\br\W?0?\d\d\b/g]];
 
 // Bottles in the pack as a variant of its own: "750ml / 12 / 2021".
 const PACK_COUNT = /\/\s*(?!0?1\s*\/)\d{1,2}\s*\//;
@@ -370,19 +381,21 @@ export function wineTerms(wine) {
 
 // Shops' searches take words as they are written, so ask for every way of writing one: "saint" finds no
 // "St.", and "arenberg" no "d'Arenberg".
-const SPELLED = new Map(Object.entries({ saint: ['st'], sainte: ['ste'], mount: ['mt'], premier: ['1er'], '1er': ['premier'], syrah: ['shiraz'], grenache: ['garnacha'], gris: ['grigio'], mourvedre: ['monastrell'], muscat: ['moscato'], carignan: ['carignane'] }));
+const SPELLED = new Map(Object.entries({ saint: ['st'], sainte: ['ste'], mount: ['mt'], premier: ['1er'], '1er': ['premier'], syrah: ['shiraz'], grenache: ['garnacha'], gris: ['grigio'], mourvedre: ['monastrell'], muscat: ['moscato'], carignan: ['carignane'], cvne: ['cune'], year: ['years', 'anos', 'anni', 'yr', 'yo'], vors: ['30'], vos: ['20'] }));
 function anySpelling(t, word) {
   const ways = [word, ...(SPELLED.get(word) || [])];
   if (t.elided.has(word)) ways.push(`${t.elided.get(word)}'${word}`);
   if (t.owners.has(word)) ways.push(`${word.slice(0, -1)}'s`);
   return ways.length > 1 ? `(${ways.join(' OR ')})` : word;
 }
-const query = (t, list) => [...new Set(list.filter(Boolean).flatMap((w) => String(w).split(' ')))].map((w) => anySpelling(t, w)).join(' ');
+const query = (t, list) => [...new Set(list.filter(Boolean).flatMap((w) => String(w).split(' ')))].filter((w, _, all) => !(w === 'old' && all.includes('year'))).map((w) => anySpelling(t, w)).join(' ');
+
+const brandWords = (s) => s.split(' ').filter((w) => !LITTLE.has(w));
 
 /** The search text for the shops: the words any title of this wine must have. */
 export function searchText(t, { vintage = true } = {}) {
-  const must = t.alone ? [t.alone] : [...(t.bare || t.own), ...t.must];
-  return query(t, [...must, ...(t.must.length || t.alone ? [] : [...t.grapes].slice(0, 1)), vintage && t.vintage]);
+  const must = t.alone ? [...brandWords(t.alone), ...t.must] : [...(t.bare || t.own), ...t.must];
+  return query(t, [...must, ...(t.must.length && !t.alone ? [] : [...t.grapes].slice(0, 1)), vintage && t.vintage]);
 }
 
 /** Its own store's search: without the winery's name, which most of its titles don't have. */
@@ -424,7 +437,9 @@ export function titleProblem(t, title, variant = '') {
   if (NOT_WINE.test(s)) return 'not a bottle of wine';
   if (NO_ALCOHOL.test(s) && !t.said.has('alcohol') && !t.said.has('0')) return 'without alcohol';
   if (FLAWED.test(s)) return 'flawed or signed bottle';
-  const sizes = new Set([sizeIn(variantText), sizeIn(title)].filter(Boolean));
+  // Moët Impérial and CVNE Imperial are wines, not the six-litre bottle.
+  const big = (x) => sizeIn(t.said.has('imperial') ? fold(x).replace(/\bimperial\b/g, ' ') : x);
+  const sizes = new Set([big(variantText), big(title)].filter(Boolean));
   const size = sizes.size > 1 ? -1 : [...sizes][0] || 750;
   if (size !== t.sizeMl) return `size ${size}`;
   const years = [...new Set(yearsIn(s))].filter((y) => y === t.vintage || !t.said.has(String(y)));
@@ -432,7 +447,7 @@ export function titleProblem(t, title, variant = '') {
 
   const has = new Set(words(s.replace(SIZE_WORDS, ' ')));
   const lacks = (list) => list.filter((w) => !has.has(w) && !(w.length > 3 && has.has(`${w}s`)));
-  if (t.alone ? lacks(t.alone.split(' ')).length : lacks(t.bare || t.own).length) return 'producer';
+  if (t.alone ? lacks(brandWords(t.alone)).length : lacks(t.bare || t.own).length) return 'producer';
   // Ravines isn't Ravine, though "Duckhorn's Merlot" is Duckhorn.
   const main = t.bare || t.own;
   if (!t.alone && main.length === 1 && !has.has(main[0]) && !fold(raw).replace(/[’`]/g, "'").includes(`${main[0]}'s`)) return 'producer';
@@ -449,7 +464,7 @@ export function titleProblem(t, title, variant = '') {
   if (t.own.join(' ') === 'stags leap' && has.has('winery') !== said('winery')) return 'another house';
   if (/\bgrands? echezeaux\b/.test(s) && !t.said.has('grands')) return 'another grand cru';
   const itsOwn = t.must.includes('grand') && !t.place.has('chablis') && !t.place.has('alsace'); // the vineyard is the appellation
-  const spared = (w) => ((telling || itsOwn) && (t.place.has('burgundy') || t.place.has('alsace')) && /^(?:grand|cru|1er|premier)$/.test(w) && !(t.must.includes('grand') && (has.has('1er') || has.has('premier')))) // Corton Renardes can only be Grand Cru
+  const spared = (w) => (w === 'vors' && /\b30 year old\b/.test(s)) || (w === 'vos' && /\b20 year old\b/.test(s)) || (w === 'superiore' && has.has('cartizze')) || (w === 'frasqueira' && !!t.vintage) || (w === 'rutherglen' && t.must.length > 1) || ((telling || itsOwn) && (t.place.has('burgundy') || t.place.has('alsace')) && /^(?:grand|cru|1er|premier)$/.test(w) && !(t.must.includes('grand') && (has.has('1er') || has.has('premier')))) // Corton Renardes can only be Grand Cru
     // "Bockstein Kabinett" is the Ockfener Bockstein: the vineyard says the village.
     || (t.place.has('germany') && w === t.name[0] && /^.{4,}er$/.test(w) && t.must.some((x) => x !== w && x.length > 4 && !CLASS_WORDS.has(x) && !/^(?:kabinett|spatlese|auslese|trocken|feinherb|eiswein|beerenauslese|trockenbeerenauslese|erste|lagen?|alte|reben)$/.test(x)))
     || (w === 'blanc' && t.grapes.has('sauvignon') && !t.grapes.has('cabernet') && has.has('sauvignon') && !has.has('cabernet'));
@@ -490,7 +505,7 @@ export function titleProblem(t, title, variant = '') {
   let told = s.replace(/\bbordeaux(?:[ -]style)? blend\b/g, ' ');
   if (t.named && t.wideNapa) told = told.replace(NAPA_SONOMA, ' ');
   if (t.place.has('burgundy')) told = told.replace(/\bcotes? de (?:nuits|beaune)\b(?!\W+vill)/g, ' ');
-  for (const [own, also] of ALSO) if (t.own.includes(own)) told = told.replace(also, ' ');
+  for (const [own, also, along] of ALSO) if (t.own.includes(own) && (!along || has.has(along))) told = told.replace(also, ' ');
   if (t.type.startsWith('fort')) told = told.replace(/\b(?:porto?|sherry|madeira|jerez)\b/g, ' ');
   if (bubbly) told = told.replace(telling ? /\b(?:blanc de (?:blancs?|noirs?)|sparkling)\b/g : /\bsparkling\b/g, ' ');
   if (!SHARED.has(main[0])) told = told.replace(new RegExp(`((?:\\b[a-z]+\\W+){0,2})\\b${main[0]}\\b(?:,\\W*([a-z]+)\\b)?`, 'g'), (m, a, b) => `${words(a).filter((w) => !GIVEN.has(w)).join(' ')} ${main[0]} ${b && !GIVEN.has(b) ? b : ''} `);
@@ -498,6 +513,10 @@ export function titleProblem(t, title, variant = '') {
   // Dry, as a named single-vineyard Riesling without a sweetness level is.
   if (t.named && !/\b(?:kabinett|spatlese|auslese|beerenauslese|trockenbeerenauslese|eiswein|feinherb)\b/.test(t.name.join(' '))) told = told.replace(/\b(?:trocken|dry)\b/g, ' ');
   if (t.must.includes('trocken')) told = told.replace(/\bdry\b/g, ' ');
+  // "Otima 10" is a ten-year-old tawny.
+  if (t.type === 'fortified') told = told.replace(/\b(\d\d) year old\b(?: tawny\b)?/g, (m, n) => (t.said.has(n) ? ' ' : m));
+  if (t.must.includes('vors')) told = told.replace(/\b30 year old\b/g, ' ');
+  if (t.must.includes('vos')) told = told.replace(/\b20 year old\b/g, ' ');
   const rest = words(told.replace(/\b1\s*(?:\/|(?=bottle|btl)|x\s*\d+(?:[.,]\d+)?\s*[cm]?l\b)/g, ' ').replace(SIZE_WORDS, ' ').replace(SCORES, ' ')).filter((w) => !t.said.has(w) && !t.place.has(w) && !LITTLE.has(w) && !HOUSE.has(w) && !PLAIN.has(w) && !t.grapeWords.has(w)
     && !GRAPES[w] && !colour[w] && !(w.length > 4 && w.endsWith('s') && t.said.has(w.slice(0, -1))) && !(t.named && ABOUT.has(w)) && Number(w) !== t.vintage && !(w.length === 2 && Number(w) === t.vintage % 100)
     && !(t.bordeaux && BORDEAUX_PLAIN.has(w)) && !(w === 'brut' && bubbly) && !(bubbly && telling && DOSAGE.has(w)) && !(!t.place.size && REGIONS.has(w)) && !(t.alone && ['moet', 'chandon', 'antinori', 'guido', 'san', 'roederer', 'louis', 'bolgheri', 'brut'].includes(w)));
@@ -675,6 +694,14 @@ async function dollarRates({ fetch: fetchFn, signal, timeoutMs }) {
 export const abroadFor = (wine) => Object.keys(ABROAD).filter((h) => !ABROAD[h][2] || ABROAD[h][2].split(', ').some((c) => countryKey(c) === countryKey(wine.country)));
 
 /** What shops abroad ask, else its winery abroad, in dollars: priceFromListings' result with `abroad`, or null. */
+/** Sherries, Tokajis and other sweet wines are often sold only by the half litre: `bottle` is then 500. */
+function anyBottle(wine, listings) {
+  const r = priceFromListings(wine, listings);
+  if (r.price != null || (Number(wine.sizeMl) || 750) !== 750 || !/^(?:fortified|dessert)$/i.test(wine.type || '')) return r;
+  const half = priceFromListings({ ...wine, sizeMl: 500 }, listings);
+  return half.price == null ? r : { ...half, bottle: 500 };
+}
+
 async function abroadPrice(wine, t, variables, opts, carriers) {
   const [of, ...replies] = await Promise.all([dollarRates(opts), ...abroadFor(wine).map((s) => askShop(s, variables, opts)), ...carriers.map((c) => askShop(c.host, variables, opts, null, `${c.name} (${c.place})`))]);
   if (!of) return null;
@@ -682,8 +709,8 @@ async function abroadPrice(wine, t, variables, opts, carriers) {
     .map((l) => ({ ...l, price: Math.round((l.price / (l.currency === 'USD' ? 1 : of[l.currency])) * 100) / 100, currency: 'USD' }));
   const all = inDollars(replies.filter(Boolean).flat());
   const last = (l) => ABROAD[l.shop]?.[3];
-  let r = priceFromListings(wine, all.filter((l) => !last(l)));
-  if (r.price == null && all.some(last)) r = priceFromListings(wine, all);
+  let r = anyBottle(wine, all.filter((l) => !last(l)));
+  if (r.price == null && all.some(last)) r = anyBottle(wine, all);
   const home = r.price == null ? wineryAbroad(wine) : null;
   if (home) r = priceFromListings(wine, inDollars(await askShop(home.host, ownVariables(t), opts, home.name)));
   return r.price == null ? null : { ...r, abroad: true };
@@ -721,7 +748,7 @@ export async function shopPrice(wine, { fetch: fetchFn = (...a) => fetch(...a), 
   if (next.length) {
     asks.push(...next);
     answered.push(...(await Promise.all(next)).filter(Boolean));
-    r = priceFromListings(wine, answered.flat());
+    r = anyBottle(wine, answered.flat());
   }
   const far = abroad && r.price == null ? await abroadPrice(wine, t, variables, opts, known.filter((c) => c.place)) : null;
   if (signal?.aborted) throw Object.assign(new Error('Price check cancelled'), { code: 'aborted' });

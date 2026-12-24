@@ -178,7 +178,7 @@ export async function lookupPrice(wine, { currency = '', today = new Date(), ...
 
 // ---------- On the wine ----------
 
-export const PRICE_FIELDS = ['valueSource', 'valueCheckedAt', 'valueCurrency', 'valueSources', 'valueSoldOut', 'valueVintages', 'valueUndated', 'valueAbroad'];
+export const PRICE_FIELDS = ['valueSource', 'valueCheckedAt', 'valueCurrency', 'valueSources', 'valueSoldOut', 'valueVintages', 'valueUndated', 'valueAbroad', 'valueBottle'];
 /** A wine without the record of where its price came from: the figure is the person's own. */
 export function withoutPriceSource(w) {
   const o = { ...w };
@@ -190,6 +190,7 @@ export const priceToWineFields = (r, source = 'web') => ({
   value: r.price, valueSource: source, valueCheckedAt: r.checkedAt, valueTriedAt: r.checkedAt, valueCurrency: r.currency, valueSources: r.sources,
   ...(r.soldOut ? { valueSoldOut: true } : {}),
   ...(r.abroad ? { valueAbroad: true } : {}), // from shops in other countries, converted
+  ...(r.bottle ? { valueBottle: r.bottle } : {}), // the size sold, when it isn't this bottle's
   ...(r.undated ? { valueUndated: true } : {}), // from listings that don't say their vintage
   ...(r.vintages?.length ? { valueVintages: r.vintages } : {}), // estimated from these, not this vintage's own price
 });

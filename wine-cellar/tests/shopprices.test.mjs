@@ -448,3 +448,29 @@ test('Los Alamos is a place, and extra trocken is another sweetness', () => {
   assert.equal(titleProblem(sekt, 'Fürst von Metternich Riesling Sekt trocken 2021'), '');
   assert.notEqual(titleProblem(sekt, 'Fürst von Metternich Riesling Sekt extra trocken 2021'), '');
 });
+
+test('brands sold under their own name; Imperial is not always a size; years and VORS', () => {
+  const P = (producer, name, type, country, title, x = {}) => titleProblem(wineTerms({ producer, name, type, country, vintage: '', ...x }), title);
+  for (const [p, n, t, c, title] of [
+    ['Moët & Chandon', 'Impérial Brut', 'sparkling', 'France', 'Moet & Chandon Imperial Brut 750ml'], ['CVNE', 'Imperial Reserva', 'red', 'Spain', 'Cune Imperial Reserva'],
+    ['CVNE', 'Imperial Reserva', 'red', 'Spain', 'C.V.N.E. Imperial Reserva'], ['Concha y Toro', 'Casillero del Diablo Merlot', 'red', 'Chile', 'Casillero del Diablo Merlot'],
+    ['Sogrape', 'Mateus Rosé', 'rose', 'Portugal', 'Mateus Rose 750ml'], ['Fundação Eugénio de Almeida', 'Pêra-Manca', 'red', 'Portugal', 'Pera-Manca Tinto'],
+    ['Cossart Gordon', '15 Year Old Bual', 'fortified', 'Portugal', 'Cossart Gordon 15 Years Bual'], ['Lustau', 'Amontillado VORS', 'fortified', 'Spain', 'Lustau Amontillado V.O.R.S. 30 Years'],
+    ['Warre\'s', 'Otima 10', 'fortified', 'Portugal', 'Warres Otima 10 anos Tawny Porto'], ['Lumina', 'Pinot Grigio', 'white', 'Italy', 'Ruffino Lumina Pinot Grigio 750ml'],
+    ['DuMOL', 'Charles Heintz Vineyard Chardonnay', 'white', 'USA', 'DuMOL Isobel Charles Heintz Chardonnay'],
+  ]) assert.equal(P(p, n, t, c, title), '', title);
+  for (const [p, n, t, c, title] of [
+    ['Moët & Chandon', 'Impérial Brut', 'sparkling', 'France', 'Moet & Chandon Imperial Brut 600cl'], ['Ruinart', 'Blanc de Blancs', 'sparkling', 'France', 'Ruinart Blanc de Blancs Imperial'],
+    ['Concha y Toro', 'Casillero del Diablo Merlot', 'red', 'Chile', 'Casillero del Diablo Malbec'], ['Cossart Gordon', '15 Year Old Bual', 'fortified', 'Portugal', 'Cossart Gordon 5 Years Bual'],
+  ]) assert.notEqual(P(p, n, t, c, title), '', title);
+});
+
+test('a sweet or fortified wine sold only by the half litre is priced, and says so; a table wine is not', async () => {
+  const run = (type, title) => shopPrice({ producer: 'Testhouse', name: 'Old Bual', type, country: 'Portugal', vintage: '' }, { carriers: async () => [], more: [], shops: ['a.example'], fetch: async () => Response.json({ data: { exact: { nodes: [] }, any: { nodes: [{ title, handle: 'x', vendor: '', variants: { nodes: [{ title: 'Default Title', availableForSale: true, price: { amount: '40', currencyCode: 'USD' } }] } }] } } }) });
+  let r = await run('fortified', 'Testhouse Old Bual 500ml');
+  assert.deepEqual([r.price, r.bottle], [null, undefined], 'only once every US shop was asked');
+  const all = (type, title) => shopPrice({ producer: 'Testhouse', name: 'Old Bual', type, country: 'Portugal', vintage: '' }, { carriers: async () => [], more: ['b.example'], shops: ['a.example'], fetch: async () => Response.json({ data: { exact: { nodes: [] }, any: { nodes: [{ title, handle: 'x', vendor: '', variants: { nodes: [{ title: 'Default Title', availableForSale: true, price: { amount: '40', currencyCode: 'USD' } }] } }] } } }) });
+  r = await all('fortified', 'Testhouse Old Bual 500ml'); assert.deepEqual([r.price, r.bottle], [40, 500]);
+  r = await all('fortified', 'Testhouse Old Bual 750ml'); assert.deepEqual([r.price, r.bottle], [40, undefined]);
+  r = await all('red', 'Testhouse Old Bual 500ml'); assert.equal(r.price, null);
+});

@@ -1401,14 +1401,14 @@ function priceSourcesHTML(sources, cur, { open = false } = {}) {
   return items.length ? `<details class="win-sources" ${open ? 'open' : ''}><summary>${esc(plural(items.length, 'listing'))}</summary><ul>${items.join('')}</ul></details>` : '';
 }
 /** "Middle of 3 shops’ prices, $100 to $120": how a price found was arrived at. */
-function priceBasis({ sources = [], currency, soldOut, vintages, undated, abroad }, vintage) {
+function priceBasis({ sources = [], currency, soldOut, vintages, undated, abroad, bottle }, vintage) {
   const prices = sources.map((s) => Number(s.price)).filter((p) => p > 0);
   const [low, high] = [Math.min(...prices), Math.max(...prices)].map((p) => inCurrency(p, currency));
   const what = prices.length > 1 ? `Middle of ${prices.length} shop prices${low === high ? '' : `, ${low} to ${high}`}` : String(sources[0]?.publisher).endsWith(AT_WINERY) ? 'The winery’s own price' : 'One shop’s price';
   const near = vintages?.length ? `Estimated from ${vintages.length > 1 ? `the ${vintages.slice(0, -1).join(', ')} and ${vintages.at(-1)} vintages` : `the ${vintages[0]} vintage`}, as no shop lists this one. ${vintage && Math.min(...vintages.map((y) => Math.abs(y - vintage))) > ROUGH_YEARS ? 'Those are far apart, so it’s only a rough guide. ' : ''}` : undated ? 'A rough estimate: these listings don’t say which vintage they sell. ' : '';
   const home = abroad && String(sources[0]?.publisher).endsWith(AT_WINERY);
   return `${home ? 'No shop we check lists it, so this is what the winery asks in its own country, converted to dollars. It usually costs more in the US. '
-    : abroad ? 'No US shop we check lists it, so this is what shops abroad ask, converted to dollars. ' : ''}${near}${what}${soldOut ? '. Sold out everywhere we checked, so this is the last asking price' : ''}`;
+    : abroad ? 'No US shop we check lists it, so this is what shops abroad ask, converted to dollars. ' : ''}${bottle ? 'For a 50 cl bottle, the only size we found it in. ' : ''}${near}${what}${soldOut ? '. Sold out everywhere we checked, so this is the last asking price' : ''}`;
 }
 /** Prices abroad include sales tax. */
 const beforeWhat = (abroad) => (abroad ? 'before shipping' : 'before tax and shipping');
@@ -1422,7 +1422,7 @@ function priceNowHTML(w) {
   const found = ['web', 'shops'].includes(w.valueSource);
   const note = found
     ? w.valueCheckedAt
-      ? `${priceBasis({ sources: w.valueSources, currency: w.valueCurrency, soldOut: w.valueSoldOut, vintages: w.valueVintages, undated: w.valueUndated, abroad: w.valueAbroad }, w.vintage)}. Checked ${fmtDate(w.valueCheckedAt)}, ${beforeWhat(w.valueAbroad)}.`
+      ? `${priceBasis({ sources: w.valueSources, currency: w.valueCurrency, soldOut: w.valueSoldOut, vintages: w.valueVintages, undated: w.valueUndated, abroad: w.valueAbroad, bottle: w.valueBottle }, w.vintage)}. Checked ${fmtDate(w.valueCheckedAt)}, ${beforeWhat(w.valueAbroad)}.`
       : 'Found before this wine’s details were changed: update it for a current price.'
     : { claude: 'Claude’s estimate from the label, not a checked price.', reference: 'A rough figure for this kind of wine, not a checked price.' }[w.valueSource]
       || 'No source recorded, so automatic updates leave it alone.';
