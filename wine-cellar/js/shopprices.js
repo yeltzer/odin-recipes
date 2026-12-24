@@ -28,6 +28,7 @@ export const SHOPS = {
 export const WINERIES = {
   '4vydj0-8b.myshopify.com': { 'Duckhorn Vineyards': 'Duckhorn', Decoy: 'Decoy', Goldeneye: 'Goldeneye', Paraduxx: 'Paraduxx', Migration: 'Migration', Canvasback: 'Canvasback', Calera: 'Calera', Greenwing: 'Greenwing' },
   'shop.farniente.com': { 'Far Niente': 'Far Niente', 'Nickel & Nickel': 'Nickel & Nickel', 'Bella Union': 'Bella Union', 'Post & Beam': 'Post & Beam', EnRoute: 'EnRoute', Dolce: 'Dolce' },
+  'louislatourwine.com': { 'Louis Latour': 'Louis Latour', 'Simonnet-Febvre': 'Simonnet-Febvre' }, // the house's own US store
   'www.treasurywineshop.com': { BVI: 'Beaulieu Vineyard', FFV: 'Frank Family', DAO: 'Daou', DAOU: 'Daou', PEW: 'Penfolds', PEWCA: 'Penfolds' },
   'silveroak.com': { 'Silver Oak': 'Silver Oak', Twomey: 'Twomey' },
   'hallwines.com': { 'Hall Wines': 'Hall', 'Walt Wines': 'Walt', 'Baca Wines': 'Baca' },
@@ -42,7 +43,7 @@ export const WINERIES = {
   'linguafranca.wine': 'Lingua Franca', 'www.halterranch.com': 'Halter Ranch', 'langetwins.com': 'LangeTwins', 'efeste.com': 'Efeste', 'seasmoke.com': 'Sea Smoke',
   'shop.unionwinecompany.com': 'Union Wine', 'bookerwines.com': 'Booker', 'www.lieuditwinery.com': 'Lieu Dit', 'sandhiwines.com': 'Sandhi',
   'www.stsupery.com': 'St. Supéry', 'www.retrocellars.com': 'Retro Cellars', 'club.springmountainvineyard.com': 'Spring Mountain Vineyard',
-  '19crimes.com': '19 Crimes', 'duplinwinery.com': 'Duplin',
+  '19crimes.com': '19 Crimes', 'duplinwinery.com': 'Duplin', 'shop.biltmore.com': 'Biltmore',
   'www.toothandnailwine.com': 'Tooth & Nail', 'wolffer.com': 'Wölffer', 'rednewt.com': 'Red Newt', 'store.joshcellars.com': 'Josh',
 };
 // Asked only if the person allows it, and only for a wine nobody above has a price for: these stock the
@@ -60,39 +61,53 @@ export const ABROAD = {
 // its wines in the database; stores that price by the case or list a namesake's wines are left out.
 export const WINERIES_ABROAD = {
   Australia: {
-    'www.ashtonhills.com.au': 'Ashton Hills', 'baileysofglenrowan.com': 'Baileys of Glenrowan', 'bayoffireswines.com.au': 'Bay of Fires',
-    'www.brandslaira.com': 'Brand’s Laira', 'brooklandvalley.com.au': 'Brookland Valley', 'www.campbellswines.com.au': 'Campbells',
-    'chateautanunda.com': 'Chateau Tanunda', 'clonakilla.com.au': 'Clonakilla', 'www.coriole.com': 'Coriole', 'cullenwines.com.au': 'Cullen',
-    'domainenaturaliste.com.au': 'Domaine Naturaliste', 'dominiqueportet.com': 'Dominique Portet', 'eldertonwines.com.au': 'Elderton', 'foxcreekwines.com': 'Fox Creek',
-    'franklandestate.com.au': 'Frankland Estate', 'grantburgewines.com.au': 'Grant Burge', 'greenockcreekwines.com.au': 'Greenock Creek',
-    'hahndorfhill.com.au': 'Hahndorf Hill', 'hardyswines.com': 'Hardys', 'hayshedhill.com.au': 'Hay Shed Hill', 'www.henschke.com.au': 'Henschke',
-    'kalleske.com': 'Kalleske', 'katnookestate.com.au': 'Katnook', 'kilikanoon.com.au': 'Kilikanoon', 'knappstein.com.au': 'Knappstein',
-    'www.lakebreeze.com.au': 'Lake Breeze', 'www.mitchelton.com.au': 'Mitchelton', 'penley.com.au': 'Penley Estate', 'petaluma.com.au': 'Petaluma',
-    'www.peterlehmannwines.com': 'Peter Lehmann', 'pikeswines.com.au': 'Pikes', 'www.pizzini.com.au': 'Pizzini', 'primoestate.com.au': 'Primo Estate',
+    'www.ashtonhills.com.au': 'Ashton Hills', 'baileysofglenrowan.com': 'Baileys of Glenrowan', 'bannockburnvineyards.com': 'Bannockburn',
+    'barwangwines.com.au': 'Barwang', 'bayoffireswines.com.au': 'Bay of Fires', 'shop.birdinhand.com.au': 'Bird in Hand', 'www.brandslaira.com': 'Brand’s Laira',
+    'brooklandvalley.com.au': 'Brookland Valley', 'www.campbellswines.com.au': 'Campbells', 'chateautanunda.com': 'Chateau Tanunda',
+    'clonakilla.com.au': 'Clonakilla', 'www.coriole.com': 'Coriole', 'cullenwines.com.au': 'Cullen', 'domainenaturaliste.com.au': 'Domaine Naturaliste',
+    'dominiqueportet.com': 'Dominique Portet', 'eldertonwines.com.au': 'Elderton', 'foxcreekwines.com': 'Fox Creek', 'franklandestate.com.au': 'Frankland Estate',
+    'freycinetvineyard.com.au': 'Freycinet', 'www.frogmorecreek.com.au': 'Frogmore Creek', 'gemtreewines.com': 'Gemtree', 'grantburgewines.com.au': 'Grant Burge',
+    'greenockcreekwines.com.au': 'Greenock Creek', 'hahndorfhill.com.au': 'Hahndorf Hill', 'hardyswines.com': 'Hardys', 'hayshedhill.com.au': 'Hay Shed Hill',
+    'www.henschke.com.au': 'Henschke', 'www.hoddlescreekestate.com.au': 'Hoddles Creek Estate', 'kalleske.com': 'Kalleske',
+    'katnookestate.com.au': 'Katnook', 'kilikanoon.com.au': 'Kilikanoon', 'knappstein.com.au': 'Knappstein', 'www.lakebreeze.com.au': 'Lake Breeze',
+    'www.langmeilwinery.com.au': 'Langmeil', 'www.mitchelton.com.au': 'Mitchelton', 'www.olearywalkerwines.com': 'O’Leary Walker',
+    'www.paulettwines.com.au': 'Paulett', 'penley.com.au': 'Penley Estate', 'petaluma.com.au': 'Petaluma', 'www.peterlehmannwines.com': 'Peter Lehmann',
+    'pikeswines.com.au': 'Pikes', 'www.pizzini.com.au': 'Pizzini', 'plantagenetwines.com': 'Plantagenet', 'primoestate.com.au': 'Primo Estate',
     'seppeltsfield.com.au': 'Seppeltsfield', 'sidewood.com.au': 'Sidewood', 'sthallett.com.au': 'St Hallett', 'www.stantonandkilleen.com.au': 'Stanton & Killeen',
-    'taltarni.com.au': 'Taltarni', 'teusner.com.au': 'Teusner', 'www.thomaswines.com.au': 'Thomas Wines', 'timadamswines.com.au': 'Tim Adams',
-    'torbreck.com': 'Torbreck', 'turkeyflat.com.au': 'Turkey Flat', 'twohandswines.com': 'Two Hands', 'wirrawirra.com': 'Wirra Wirra',
-    'www.woodlandswines.com': 'Woodlands', 'www.yangarra.com': 'Yangarra Estate Vineyard',
+    'taltarni.com.au': 'Taltarni', 'www.taylorswines.com.au': 'Taylors', 'teusner.com.au': 'Teusner', 'www.thomaswines.com.au': 'Thomas Wines',
+    'timadamswines.com.au': 'Tim Adams', 'torbreck.com': 'Torbreck', 'turkeyflat.com.au': 'Turkey Flat', 'twohandswines.com': 'Two Hands',
+    'www.voyagerestate.com.au': 'Voyager Estate', 'wirrawirra.com': 'Wirra Wirra', 'www.woodlandswines.com': 'Woodlands',
+    'www.yangarra.com': 'Yangarra Estate Vineyard',
   },
   'New Zealand': {
-    'allanscott.com': 'Allan Scott', 'amisfield.co.nz': 'Amisfield', 'blackestate.co.nz': 'Black Estate', 'church-road.com': 'Church Road',
-    'closhenri.com': 'Clos Henri', 'craggyrange.com': 'Craggy Range', 'elephanthill.co.nz': 'Elephant Hill', 'escarpment.co.nz': 'Escarpment',
-    'framingham.co.nz': 'Framingham', 'www.jacksonestate.co.nz': 'Jackson Estate', 'kumeuriver.co.nz': 'Kumeu River', 'www.manowar.co.nz': 'Man O’ War',
-    'www.missionestate.co.nz': 'Mission Estate', 'neudorf.co.nz': 'Neudorf', 'www.quartzreef.co.nz': 'Quartz Reef', 'rippon.co.nz': 'Rippon',
-    'seifried.co.nz': 'Seifried', 'stonyridge.com': 'Stonyridge', 'whitehaven.co.nz': 'Whitehaven',
+    'allanscott.com': 'Allan Scott', 'amisfield.co.nz': 'Amisfield', 'bilancia.co.nz': 'Bilancia', 'blackestate.co.nz': 'Black Estate',
+    'www.brookfieldsvineyards.co.nz': 'Brookfields', 'burncottage.com': 'Burn Cottage', 'church-road.com': 'Church Road', 'churtonwines.co.nz': 'Churton',
+    'www.clearviewestate.co.nz': 'Clearview Estate', 'closhenri.com': 'Clos Henri', 'craggyrange.com': 'Craggy Range', 'elephanthill.co.nz': 'Elephant Hill',
+    'escarpment.co.nz': 'Escarpment', 'framingham.co.nz': 'Framingham', 'frommwinery.co.nz': 'Fromm', 'www.giesenwines.com': 'Giesen', 'hunters.co.nz': 'Hunter’s',
+    'www.jacksonestate.co.nz': 'Jackson Estate', 'kumeuriver.co.nz': 'Kumeu River', 'www.manowar.co.nz': 'Man O’ War', 'www.missionestate.co.nz': 'Mission Estate',
+    'neudorf.co.nz': 'Neudorf', 'www.no1familyestate.co.nz': 'No. 1 Family Estate', 'www.pegasusbay.com': 'Pegasus Bay', 'www.quartzreef.co.nz': 'Quartz Reef',
+    'rippon.co.nz': 'Rippon', 'saintclair.co.nz': 'Saint Clair', 'seifried.co.nz': 'Seifried', 'soljans.co.nz': 'Soljans', 'spyvalleywine.co.nz': 'Spy Valley',
+    'stonecroft.co.nz': 'Stonecroft', 'stonyridge.com': 'Stonyridge', 'whitehaven.co.nz': 'Whitehaven', 'witherhills.co.nz': 'Wither Hills',
   },
   Italy: {
-    'shop.antonellisanmarco.it': 'Antonelli San Marco', 'shop.brancaia.it': 'Brancaia', 'shop.coldorcia.it': 'Col d’Orcia', 'mazzei.it': 'Mazzei',
-    'www.michelechiarlo.it': 'Michele Chiarlo', 'siddura.com': 'Siddùra', 'shop.tascadalmerita.it': 'Tasca d’Almerita', 'it.valdo.com': 'Valdo',
+    'shop.antonellisanmarco.it': 'Antonelli San Marco', 'bastianich.com': 'Bastianich', 'shop.bersano.it': 'Bersano', 'shop.brancaia.it': 'Brancaia',
+    'shop.coldorcia.it': 'Col d’Orcia', 'store.masciarelli.it': 'Masciarelli', 'mazzei.it': 'Mazzei', 'www.michelechiarlo.it': 'Michele Chiarlo',
+    'www.montelvini.it': 'Montelvini', 'siddura.com': 'Siddùra', 'shop.tascadalmerita.it': 'Tasca d’Almerita', 'it.valdo.com': 'Valdo',
   },
   'South Africa': {
-    'aabadenhorst.com': 'AA Badenhorst Family Wines', 'flagstonewines.com': 'Flagstone', 'raats.co.za': 'Raats', 'shop.vergelegen.co.za': 'Vergelegen',
+    'aabadenhorst.com': 'AA Badenhorst Family Wines', 'allesverloren.co.za': 'Allesverloren', 'degrendel.co.za': 'De Grendel', 'ernieelswines.com': 'Ernie Els',
+    'flagstonewines.com': 'Flagstone', 'raats.co.za': 'Raats', 'shop.vergelegen.co.za': 'Vergelegen', 'shop.waterfordestate.co.za': 'Waterford Estate',
   },
   France: {
-    'www.charlesjoguet.com': 'Domaine Charles Joguet', 'fr.familleperrin.com': 'Famille Perrin', 'hechtbannier.com': 'Hecht & Bannier',
+    'chateaubeauchene.com': 'Château Beauchêne', 'www.jeanfaure.com': 'Château Jean Faure', 'shop.lepinbeausoleil.com': 'Château Le Pin Beausoleil',
+    'www.domainecady.fr': 'Domaine Cady', 'www.charlesjoguet.com': 'Domaine Charles Joguet', 'domainedupelican.fr': 'Domaine du Pélican',
+    'lesalexandrins.com': 'Domaine Les Alexandrins', 'fr.familleperrin.com': 'Famille Perrin', 'hechtbannier.com': 'Hecht & Bannier', 'lanson.com': 'Lanson',
+    'maisonmirabeau.com': 'Maison Mirabeau', 'masdelecriture.com': 'Mas de l’Écriture',
   },
   Canada: {
-    'www.clossonchase.com': 'Closson Chase', 'normanhardie.com': 'Norman Hardie', 'tantalus.ca': 'Tantalus Vineyards',
+    'benjaminbridge.com': 'Benjamin Bridge', 'www.clossonchase.com': 'Closson Chase', 'store.henryofpelham.com': 'Henry of Pelham',
+    'malivoire.com': 'Malivoire Wine', 'normanhardie.com': 'Norman Hardie', 'ravinevineyard.com': 'Ravine Vineyard Estate Winery',
+    'tantalus.ca': 'Tantalus Vineyards',
   },
   Mexico: {
     'madero.com': 'Casa Madero', 'shop.montexanic.com': 'Monte Xanic',
@@ -101,22 +116,28 @@ export const WINERIES_ABROAD = {
     'www.domainedestourelles.com': 'Domaine des Tourelles', 'shop.ixsir.com': 'Ixsir',
   },
   UK: {
-    'www.denbies.co.uk': 'Denbies', 'hattingleyvalley.com': 'Hattingley Valley',
+    'biddendenvineyards.com': 'Biddenden', 'blackchalkwine.co.uk': 'Black Chalk', 'www.denbies.co.uk': 'Denbies',
+    'hambledonvineyard.co.uk': 'Hambledon', 'hattingleyvalley.com': 'Hattingley Valley', 'shop.herberthall.co.uk': 'Herbert Hall', 'simpsonswine.com': 'Simpsons',
+    'www.sugruesouthdowns.com': 'Sugrue South Downs', 'www.westwellwines.com': 'Westwell',
   },
   Spain: {
-    'cortijolosaguilares.com': 'Bodega Cortijo Los Aguilares', 'marquesdemurrieta.com': 'Marqués de Murrieta',
+    'cortijolosaguilares.com': 'Bodega Cortijo Los Aguilares', 'bodegasbaron.es': 'Bodegas Barón', 'tienda.bodegasborsao.com': 'Bodegas Borsao',
+    'vallegarcia.com': 'Bodegas Vallegarcía', 'marquesdemurrieta.com': 'Marqués de Murrieta', 'toroalbala.com': 'Toro Albalá', 'vinazorzalwines.com': 'Viña Zorzal',
   },
   Austria: {
     'www.gutoggau.com': 'Gut Oggau', 'pittnauer.com': 'Pittnauer',
   },
   Germany: {
-    'drloosen.de': 'Dr. Loosen',
+    'castell.de': 'Castell', 'drloosen.de': 'Dr. Loosen',
   },
   Portugal: {
-    'drinkchurchills.com': 'Churchill’s',
+    'drinkchurchills.com': 'Churchill’s', 'www.lavradoresdefeitoria.pt': 'Lavradores de Feitoria',
   },
   Israel: {
     'closdegat.com': 'Clos de Gat',
+  },
+  Argentina: {
+    'gauchezco.com': 'Gauchezco',
   },
 };
 export const RATES_URL = 'https://api.frankfurter.dev/v1/latest?base=USD&symbols=AUD,CAD,EUR,GBP,MXN,NZD,ZAR'; // the European Central Bank's, free, no key
@@ -139,7 +160,7 @@ const HOUSE = set(`chateau ch domaine domaines dom estate estates winery winerie
   tenute bodega bodegas azienda agricola weingut maison casa cave caves champagne family fattoria podere poderi vina castello marchesi marchese vigneto vigneti co company fattorie beni barone`);
 const LITTLE = set('the and of de du des d la le les l il lo i gli di del della dei delle da y e et el los las a au aux in by von van zu no n s');
 // Can appear in any title without making it another wine.
-const PLAIN = set(`red white rouge blanc bianco rosso tinto vino vin blend proprietary proprietaire table bottle btl each standard default title
+const PLAIN = set(`red white rouge blanc bianco rosso tinto vino vin blend proprietary proprietaire table bottle btl each standard default title label
   usa us united states america american california ca washington wa oregon or france french italy italian spain spanish portugal germany german australia australian
   austria argentina chile grown cv new zealand south africa ava aoc aop doc docg docga igt igp do doca dop
   pts pt points point rated rating wa ws we wine spectator advocate enthusiast vinous suckling dunnuck parker galloni decanter jeb james
@@ -166,8 +187,14 @@ const ALSO = [['hess', /\bhess collection\b/g], ['hartford', /\bhartford court\b
 
 // Bottles in the pack as a variant of its own: "750ml / 12 / 2021".
 const PACK_COUNT = /\/\s*(?!0?1\s*\/)\d{1,2}\s*\//;
-const PACK = /\b(?:(?!1\b)\d{1,2}\s*\/|\d+\s*-?\s*(?:pack|pk|packs|bottles|btls|btl|bottle)\b|\d+\s*x\s*\d*|x\s*\d+\b|case|cases|vertical|horizontal|gift|set|sets|bundle|assortment|assorted|mixed|sampler|trio|duo|library collection|lot of|pack)\b/;
+const PACK = /\b(?:(?!1\b)\d{1,2}\s*\/|\d+\s*-?\s*(?:pack|pk|packs|bottles|btls|btl|bottle)\b|\d+\s*x\s*\d*|x\s*\d+\b|case|cases|vertical|horizontal|gift|set|sets|bundle|assortment|assorted|mixed|dozen|cajas?|cartone|karton|caisse|probierpaket|sampler|trio|duo|library collection|lot of|pack)\b/;
 const NOT_WINE = /\b(?:glass|glasses|decanters?|corkscrew|candle|shirt|hat|book|poster|tasting|ticket|event|dinner|card|empty|futures?|en primeur|whiske?y|bourbon|scotch|cognac|vodka|gin|rum|tequila|beer|cigars?|membership|club|preorder|deposit)\b/;
+const NO_ALCOHOL = /(?:^|\s)0(?:[.,]0)?\s?%|\b(?:alcohol[\s-]*(?:free|removed)|(?:non|zero)[\s-]*alcohol(?:ic)?|de-?alcoholi[sz]ed|alkoholfrei)\b/;
+// A shop's option for one ordinary bottle, in its words: "Bottle", "Single Bottle", "BOTT", "Botella 750ml", "RRP".
+const ONE_BOTTLE = /^(?:(?:1|one|single|standard|individual|per|by(?: the)?)\s*(?:x\s*)?)*(?:bottles?(?:\s*\(s\))?|bott|btl|bouteille|botella|bottiglia|flasche|garrafa|unit|rrp|single|standard|each)?[\s,(-]*(0?[.,]75\d?\s*l|75\s*cl|750\s*ml)?\s*\)?$/i;
+const optionText = (variant) => (/^default title$/i.test(variant) ? '' : String(variant).split(/\s+\/\s+/).map((x) => { const one = x.trim().match(ONE_BOTTLE); return one ? one[1] || '' : x; }).filter(Boolean).join(' / '));
+/** Mark-up out, and "lt. 0.75", "D.O.C.G." and "N.V." as others write them. */
+const plainText = (x) => String(x).replace(/<[^>]*>/g, ' ').replace(/\blt?\.?\s*(\d[.,]\d+)(?!\d|\s*[cm]?l)/gi, ' $1 l ').replace(/\bd\.\s?o\.\s?c\.(?:\s?g\.)?/gi, ' docg ').replace(/\bn\.v\./gi, 'nv');
 const FLAWED = /\b(?:damaged?|stained?|torn|soiled|scuffed|nicked|signed|autographed|etched|engraved|low fill|low shoulder|mid shoulder|bin soiled|missing label|no label)\b/;
 
 /** Bottle size in ml named in some text: 0 if none, -1 if it names several. */
@@ -283,13 +310,15 @@ export const wineryAbroad = (wine) => HOMES.get(`${countryKey(wine.country)}|${h
 
 /** Is this title this wine? '' if so, else why not (for tests and tuning). */
 export function titleProblem(t, title, variant = '') {
-  const variantText = /^default title$/i.test(variant) ? '' : variant;
+  const variantText = plainText(optionText(variant));
+  title = plainText(title);
   const raw = `${title} ${variantText}`;
   const s = ` ${fold(raw).replace(/['’`]s\b/g, 's').replace(/['’`]/g, ' ')} `;
-  const packy = s.replace(/\b\d+(?:[.,]\d+)?\s*(?:ml|cl|l)\b/g, ' ');
+  const packy = s.replace(/\b\d+(?:[.,]\d+)?\s*(?:ml|cl|l)\b/g, ' ').replace(/\b(?:1[89]|20)\d\d\b(?=\s*(?:bottle|btl))/g, ' '); // "2025 Bottle" is a year
   if (PACK_COUNT.test(packy)) return 'pack';
   if (PACK.test(packy) && !/\b1\s*(?:bottle|btl|pack)\b/.test(packy)) return 'pack';
   if (NOT_WINE.test(s)) return 'not a bottle of wine';
+  if (NO_ALCOHOL.test(s) && !t.said.has('alcohol') && !t.said.has('0')) return 'without alcohol';
   if (FLAWED.test(s)) return 'flawed or signed bottle';
   const sizes = new Set([sizeIn(variantText), sizeIn(title)].filter(Boolean));
   const size = sizes.size > 1 ? -1 : [...sizes][0] || 750;
@@ -300,6 +329,8 @@ export function titleProblem(t, title, variant = '') {
   const has = new Set(words(s.replace(SIZE_WORDS, ' ')));
   const lacks = (list) => list.filter((w) => !has.has(w) && !(w.length > 3 && has.has(`${w}s`)));
   if (t.alone ? lacks(t.alone.split(' ')).length : lacks(t.own).length) return 'producer';
+  // Ravines isn't Ravine, though "Duckhorn's Merlot" is Duckhorn.
+  if (!t.alone && t.own.length === 1 && !has.has(t.own[0]) && !fold(raw).replace(/[’`]/g, "'").includes(`${t.own[0]}'s`)) return 'producer';
   if (t.placeName && !new RegExp(`\\b${t.producer.map((p) => (p === 'chateau' ? '(?:chateau|ch)' : p)).join('\\W+')}\\b`).test(s)) return 'only the place';
   // Houses that share a name: Domaine and Maison Leroy, Stag's Leap Wine Cellars and Stags' Leap Winery.
   const said = (w) => t.producer.includes(w);
@@ -334,6 +365,9 @@ export function titleProblem(t, title, variant = '') {
   // A plain varietal from a district ("Howell Mountain") isn't the house's regional bottling.
   const region = [...has].some((w) => REGIONS.has(w) && w !== 'valley');
   if (!t.must.length && t.grapes.size && t.district.length && region && lacks(t.district).length) return 'wider region';
+
+  // "California Cabernet Sauvignon" is a house's cheaper line, not its Napa Valley one.
+  if (t.wideNapa && /\bcalifornia (?:cabernet|merlot|chardonnay|pinot|sauvignon|zinfandel|red)\b/.test(s) && !t.said.has('california') && ![...has].some((w) => w !== 'california' && t.place.has(w))) return 'wider region';
 
   let told = s.replace(/\bbordeaux(?:[ -]style)? blend\b/g, ' ');
   if (t.named && t.wideNapa) told = told.replace(NAPA_SONOMA, ' ');

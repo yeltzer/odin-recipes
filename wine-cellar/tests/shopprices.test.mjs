@@ -315,3 +315,28 @@ test('names shops write differently, and grapes only the wine names', () => {
   assert.equal(ok(W('Tikveš', 'Bela Voda Red', 2019, '', '', 'Red', 'Vranec, Plavec'), '2019 Tikves Winery - Bela Voda Vranec-Plavec'), '');
   assert.notEqual(ok(W('Muxagat', '', 2019, 'Douro DOC', 'Douro', 'Red', 'Touriga Nacional, Touriga Franca, Tinta Barroca'), 'Muxagat Douro Tinto Barroca 2019'), '');
 });
+
+test('one bottle, however a shop says it, is one bottle', () => {
+  const w = W('Spy Valley', 'Pinot Gris', 2025, 'Marlborough', 'Marlborough', 'White', 'Pinot Gris');
+  const ok = (title, variant) => titleProblem(wineTerms(w), title, variant);
+  for (const v of ['Bottle', 'Single Bottle', 'Single', 'BOTT', 'RRP', '1 bottle', 'By Bottle', 'Bottle(s)', 'Bouteille (75 cl)', 'Botella 750ml', '1 botella 0.75L', '2025 / Bouteille', 'Standard 0.75L', 'Standard Bottle (750ml)']) assert.equal(ok('Spy Valley Pinot Gris 2025', v), '', v);
+  assert.equal(ok('Spy Valley <br />Pinot Gris 2025 Bottle'), '');
+  assert.equal(ok('Spy Valley Pinot Gris lt. 0.75 (2025)'), '');
+  for (const v of ['Case of 6', '6 Bottles', '6 x Bottle', 'Dozen']) assert.equal(ok('Spy Valley Pinot Gris 2025', v), 'pack', v);
+  assert.equal(ok('Spy Valley Pinot Gris 2025 Dozen', 'Single'), 'pack');
+  assert.equal(ok('Spy Valley Pinot Gris 2025. Caja de seis botellas.'), 'pack');
+  assert.match(ok('Spy Valley Pinot Gris 2025', 'Magnum'), /^size/);
+  assert.match(ok('Spy Valley Pinot Gris 2025 375ml', 'Bottle'), /^size/);
+});
+test('without alcohol, a cheaper California line, and a house one letter away are other wines', () => {
+  const giesen = W('Giesen', 'Riesling', '', 'Marlborough', 'Marlborough', 'White', 'Riesling');
+  assert.equal(titleProblem(wineTerms(giesen), 'Giesen 0% Riesling'), 'without alcohol');
+  assert.equal(titleProblem(wineTerms(giesen), 'Giesen Riesling Non-Alcoholic'), 'without alcohol');
+  assert.equal(titleProblem(wineTerms(giesen), 'Giesen Riesling'), '');
+  const sterling = W('Sterling Vineyards', 'Napa Valley Cabernet Sauvignon', 2023, 'Napa Valley', 'Napa Valley', 'Red', 'Cabernet Sauvignon');
+  assert.equal(titleProblem(wineTerms(sterling), 'Sterling 2023 California Cabernet Sauvignon'), 'wider region');
+  assert.equal(titleProblem(wineTerms(sterling), 'Sterling 2023 Napa Valley Cabernet Sauvignon, California'), '');
+  const ravine = W('Ravine Vineyard Estate Winery', 'Chardonnay', 2023, 'Niagara', 'Ontario', 'White', 'Chardonnay');
+  assert.equal(titleProblem(wineTerms(ravine), '2023 Ravines Chardonnay'), 'producer');
+  assert.equal(titleProblem(wineTerms(ravine), "2023 Ravine's Chardonnay"), '');
+});
