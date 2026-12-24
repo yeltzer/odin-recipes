@@ -16,7 +16,7 @@ import {
   lookupPrice, estimatePriceCost, currencyCode, priceToWineFields, withoutPriceSource, priceKey, isOwnPrice, priceable,
   duePrices, PRICE_FIELDS,
 } from './pricelookup.js';
-import { ABROAD, AT_WINERY, SHOPS, shopPrice, wineryNames, wineTerms } from './shopprices.js';
+import { ABROAD, AT_WINERY, SHOPS, WINERIES_ABROAD, shopPrice, wineryNames, wineTerms } from './shopprices.js';
 import { resizeImage, resizeImageSet, ocrLabel, claudeReadLabel, terminateOcr, BOTTLE_SIZES } from './label.js';
 import { barChart, proportionBars, dataTable, lineChart } from './charts.js';
 import { toCSV, parseCSV, rowsToWines, readTextFile, HISTORY_EXPORT_COLUMNS } from './csv.js';
@@ -1406,7 +1406,9 @@ function priceBasis({ sources = [], currency, soldOut, vintages, undated, abroad
   const [low, high] = [Math.min(...prices), Math.max(...prices)].map((p) => inCurrency(p, currency));
   const what = prices.length > 1 ? `Middle of ${prices.length} shop prices${low === high ? '' : `, ${low} to ${high}`}` : String(sources[0]?.publisher).endsWith(AT_WINERY) ? 'The winery’s own price' : 'One shop’s price';
   const near = vintages?.length ? `Estimated from ${vintages.length > 1 ? `the ${vintages.slice(0, -1).join(', ')} and ${vintages.at(-1)} vintages` : `the ${vintages[0]} vintage`}, as no shop lists this one. ` : undated ? 'A rough estimate: these listings don’t say which vintage they sell. ' : '';
-  return `${abroad ? 'No US shop we check lists it, so this is what shops abroad ask, converted to dollars. ' : ''}${near}${what}${soldOut ? '. Sold out everywhere we checked, so this is the last asking price' : ''}`;
+  const home = abroad && String(sources[0]?.publisher).endsWith(AT_WINERY);
+  return `${home ? 'No shop we check lists it, so this is what the winery asks in its own country, converted to dollars. It usually costs more in the US. '
+    : abroad ? 'No US shop we check lists it, so this is what shops abroad ask, converted to dollars. ' : ''}${near}${what}${soldOut ? '. Sold out everywhere we checked, so this is the last asking price' : ''}`;
 }
 /** Prices abroad include sales tax. */
 const beforeWhat = (abroad) => (abroad ? 'before shipping' : 'before tax and shipping');
@@ -1432,7 +1434,7 @@ function priceNowHTML(w) {
 function askShops(panel, { focus = false } = {}) {
   return new Promise((resolve) => {
     panel.hidden = false;
-    panel.innerHTML = `<div data-shop-ask><p><strong>Check shop prices?</strong> Cellarbook can ask ${SHOP_COUNT} US wine shops, and a wine’s own winery if it sells online, what they charge for your wines now, free, and check again about weekly while it’s open. For a wine none of them has, it asks ${ABROAD_COUNT} shops in ${ABROAD_PLACES}.</p>
+    panel.innerHTML = `<div data-shop-ask><p><strong>Check shop prices?</strong> Cellarbook can ask ${SHOP_COUNT} US wine shops, and a wine’s own winery if it sells online, what they charge for your wines now, free, and check again about weekly while it’s open. For a wine none of them has, it asks ${ABROAD_COUNT} shops in ${ABROAD_PLACES}, then its winery’s own store abroad.</p>
       <p class="small muted">They get each wine’s name and vintage, and like any website your IP address. They don’t get your notes, photos or what you paid. You can turn this off in Settings.</p>
       <div class="lookup-actions"><button class="btn btn-primary btn-sm" type="button" data-shops-yes>Check shop prices</button>
       <button class="btn btn-sm" type="button" data-shops-no>No thanks</button></div></div>`;
@@ -1522,7 +1524,7 @@ async function startPriceLookup({ wine, panel, trigger, onUse, claude = false })
       <p class="small">${claude
     ? others.length ? `Shops had only other vintages or bottle sizes (${esc(others.join('; '))}).` : 'Nothing was found for this vintage and bottle size.'
     : `None of the ${r.answered || SHOP_COUNT} shops that answered lists this wine in this vintage and bottle size${abroadOn() ? ', nor do the shops abroad' : ''}.`} ${old ? 'Your price is unchanged.' : ''}</p>
-      ${offerAbroad ? `<p class="small">${ABROAD_COUNT} shops in ${ABROAD_PLACES} may have it. It’s free. From then on they’re asked about any wine US shops don’t have, and get its name and vintage and your IP address.</p>` : ''}
+      ${offerAbroad ? `<p class="small">${ABROAD_COUNT} shops in ${ABROAD_PLACES}, or its winery’s own store, may have it. It’s free. From then on they’re asked about any wine US shops don’t have, and get its name and vintage and your IP address.</p>` : ''}
       ${cost}${offerClaude ? `<p class="small">Claude can search the wider web instead. It costs about ${esc(formatCost(estimatePriceCost(1, state.settings.model)))}, billed to your Anthropic account, and sends the wine’s name, vintage and region to Anthropic.</p>` : ''}
       <div class="lookup-actions">${offerAbroad ? '<button class="btn btn-primary btn-sm" type="button" data-price-abroad>Ask shops abroad</button>' : ''}${offerClaude ? '<button class="btn btn-sm" type="button" data-price-claude>Search with Claude</button>' : ''}<button class="btn btn-sm" type="button" data-price-keep>Close</button></div>`
     : `<p class="lookup-window" tabindex="-1">${old && usable ? `${esc(money(old))} → ` : ''}${esc(inCurrency(r.price, r.currency))} a bottle</p>
@@ -1619,7 +1621,7 @@ function renderPriceSettings() {
 function setupPrices() {
   $('#shop-list').textContent = `Every wine: ${Object.values(SHOPS).join(', ')}.`;
   $('#winery-list').textContent = `Only for their own wines: ${wineryNames().join(', ')}.`;
-  $('#abroad-list').textContent = `Only wines none of those has: ${Object.values(ABROAD).map(([name, place]) => `${name} (${place})`).join(', ')}.`;
+  $('#abroad-list').textContent = `Only wines none of those has: ${Object.values(ABROAD).map(([name, place]) => `${name} (${place})`).join(', ')}. If they don’t either, only for their own wines: ${Object.entries(WINERIES_ABROAD).map(([place, list]) => `${Object.values(list).join(', ')} (${place})`).join('; ')}.`;
   $('#s-shops-abroad').addEventListener('change', async (e) => {
     if (await setShopsAbroad(e.target.checked ? 'on' : 'off')) { toast('Saved'); priceTheRest(); } else e.target.checked = abroadOn();
   });
@@ -2776,7 +2778,7 @@ function wineForm(w, message, onSavedCb, onCancel = null) {
       return;
     }
     if (r.currency !== priceCurrency()) {
-      shopNote.innerHTML = `${esc(`${r.abroad ? 'Shops abroad' : 'US shops'} ask about ${inCurrency(r.price, r.currency)}. ${priceBasis(r)}`)}. Not converted to your currency. ${priceSourcesHTML(r.sources, r.currency)}`;
+      shopNote.innerHTML = `${esc(`${!r.abroad ? 'US shops ask' : String(r.sources[0]?.publisher).endsWith(AT_WINERY) ? 'The winery asks' : 'Shops abroad ask'} about ${inCurrency(r.price, r.currency)}. ${priceBasis(r)}`)}. Not converted to your currency. ${priceSourcesHTML(r.sources, r.currency)}`;
     } else if (ownFigure()) {
       shopNote.innerHTML = `${esc(`Shops ask about ${money(r.price)}. ${priceBasis(r)}`)}. <button type="button" class="btn-text" data-use-shop>Use ${esc(money(r.price))}</button> ${priceSourcesHTML(r.sources, r.currency)}`;
       shopNote.querySelector('[data-use-shop]').addEventListener('click', () => { fillPrice(r, data); touched.add('value'); valueField.focus(); });

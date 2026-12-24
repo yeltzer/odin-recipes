@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { ABROAD, RATES_URL, SHOPS, WINERIES, wineryOf, shopPrice, sizeIn, wineTerms, searchText, titleProblem, priceFromListings } from '../js/shopprices.js';
+import { ABROAD, RATES_URL, SHOPS, WINERIES, WINERIES_ABROAD, wineryAbroad, wineryOf, shopPrice, sizeIn, wineTerms, searchText, titleProblem, priceFromListings } from '../js/shopprices.js';
 
 const W = (producer, name, vintage, appellation, region, type = 'Red', varietal = '', o = {}) => ({ producer, name, vintage, appellation, region, type, varietal, sizeMl: 750, ...o });
 const CS = 'Cabernet Sauvignon';
@@ -115,7 +115,7 @@ test('no shop reachable, a slow shop, a cancelled check', async () => {
 });
 test('the page may reach exactly these shops', () => {
   const csp = readFileSync(new URL('../index.html', import.meta.url), 'utf8').match(/connect-src ([^;]+)/)[1].split(' ');
-  assert.deepEqual(csp.filter((h) => !/^'self'$|anthropic|github|jsdelivr/.test(h)).sort(), [...Object.keys(SHOPS), ...Object.keys(WINERIES), ...Object.keys(ABROAD), new URL(RATES_URL).host].map((h) => `https://${h}`).sort());
+  assert.deepEqual(csp.filter((h) => !/^'self'$|anthropic|github|jsdelivr/.test(h)).sort(), [...Object.keys(SHOPS), ...Object.keys(WINERIES), ...Object.keys(ABROAD), ...Object.values(WINERIES_ABROAD).flatMap(Object.keys), new URL(RATES_URL).host].map((h) => `https://${h}`).sort());
 });
 
 test('no listing of this vintage: estimated from close ones, and labelled', () => {
@@ -242,7 +242,7 @@ test('two offers that disagree: other vintages settle it, if they can', () => {
 test('shops abroad: only if allowed, only when no US shop has it, in dollars', async () => {
   const wine = W('Passopisciaro', 'Contrada G', 2018, 'Terre Siciliane IGT', 'Sicily');
   const reply = (title, amount, currencyCode) => { const nodes = title ? [{ title, handle: 'x', variants: { nodes: [{ title: 'Default Title', availableForSale: true, price: { amount, currencyCode } }] } }] : []; return Response.json({ data: { exact: { nodes }, any: { nodes } } }); };
-  const run = async ({ us = '', rates = { EUR: 0.8, GBP: 0.5 }, ...o }) => {
+  const run = async ({ us = '', rates = { EUR: 0.8, GBP: 0.5, AUD: 1.6 }, ...o }) => {
     const hosts = [];
     const fetch = async (url) => {
       const h = new URL(url).host;
@@ -271,4 +271,31 @@ test('wineries found under another address', () => {
   assert.equal(wineryOf({ producer: 'St. Supéry Estate Vineyards & Winery' }), 'www.stsupery.com');
   assert.equal(wineryOf({ producer: 'Spring Mountain Vineyard' }), 'club.springmountainvineyard.com');
   assert.equal(wineryOf({ producer: 'Retro Cellars' }), 'www.retrocellars.com');
+});
+
+test('a winery abroad: last, only for its own wines, only where its country matches', async () => {
+  const of = (producer, country) => wineryAbroad({ producer, country })?.host ?? null;
+  assert.equal(of('Torbreck Vintners', 'Australia'), null);
+  assert.equal(of('Torbreck', 'Australia'), 'torbreck.com');
+  assert.equal(of('Denbies Wine Estate', 'England'), 'www.denbies.co.uk');
+  assert.deepEqual([of('Torbreck', ''), of('Torbreck', 'USA'), of('Woodlands', 'USA'), of('Taylor’s', 'Portugal')], [null, null, null, null]);
+  const wine = { producer: 'Torbreck', name: 'The Gask', varietal: 'Shiraz', vintage: 2024, region: 'Barossa', country: 'Australia', type: 'red' };
+  const node = (title, amount, currencyCode) => ({ title, handle: title, vendor: 'V', variants: { nodes: [{ title: 'Default Title', availableForSale: true, price: { amount, currencyCode } }] } });
+  const run = async (shopHas, abroad = true) => {
+    const hosts = [];
+    const fetch = async (url) => {
+      const { host } = new URL(url);
+      hosts.push(host);
+      if (host === new URL(RATES_URL).host) return new Response('{"rates":{"AUD":1.6,"EUR":0.8}}');
+      const nodes = host === 'torbreck.com' ? [node('2024 The Gask Shiraz', '80.0', 'AUD'), node('2024 The Struie Shiraz', '60.0', 'AUD')] : host === 'hic.wine' && shopHas ? [node('Torbreck The Gask 2024', '64', 'EUR')] : [];
+      return new Response(JSON.stringify({ data: { exact: { nodes }, any: { nodes: [] } } }));
+    };
+    const r = await shopPrice(wine, { fetch, abroad });
+    return [r.price, r.abroad, r.sources[0]?.publisher, hosts.filter((h) => Object.values(WINERIES_ABROAD).some((l) => Object.hasOwn(l, h)))];
+  };
+  const [price, abroad, publisher, asked] = await run(false);
+  assert.equal(price, 50);
+  assert.deepEqual([abroad, publisher, asked], [true, 'Torbreck (the winery)', ['torbreck.com']]);
+  assert.deepEqual((await run(true)).slice(2), ['Hic! (UK)', []]);
+  assert.deepEqual(await run(false, false), [null, undefined, undefined, []]);
 });

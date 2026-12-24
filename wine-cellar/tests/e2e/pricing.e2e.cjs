@@ -21,10 +21,10 @@ const LABEL = { producer: 'Château Mock', wine_name: 'Grand Vin', vintage: 2015
  * calls.shops: searches made (once per wine); calls.claude: scans and paid lookups.
  */
 function mocks(calls, { shop = () => [], claude = () => [[100]], abroad = () => null } = {}) {
-  Object.assign(calls, { shops: [], bodies: [], claude: [], abroad: [], rates: 0 });
+  Object.assign(calls, { shops: [], bodies: [], claude: [], abroad: [], homes: [], rates: 0 });
   return async (ctx) => {
     await ctx.route('**/js/paddle.js', (r) => r.fulfill({ status: 200, contentType: 'text/javascript', body: PADDLE }));
-    const { ABROAD, RATES_URL, SHOPS, WINERIES } = await import('../../js/shopprices.js');
+    const { ABROAD, RATES_URL, SHOPS, WINERIES, WINERIES_ABROAD } = await import('../../js/shopprices.js');
     await ctx.route(RATES_URL, (r) => { calls.rates++; return r.fulfill({ status: 200, headers: { ...CORS, 'content-type': 'application/json' }, body: '{"rates":{"EUR":0.8,"GBP":0.8,"AUD":1.6,"CAD":1.6}}' }); });
     // abroad(q) → [title, price in euros] at the first shop abroad, or null
     await ctx.route((u) => Object.hasOwn(ABROAD, u.host), (route) => {
@@ -35,6 +35,15 @@ function mocks(calls, { shop = () => [], claude = () => [[100]], abroad = () => 
       if (first) calls.abroad.push(q);
       const it = first && abroad(q);
       const nodes = it ? [{ title: it[0], handle: 'vino', variants: { nodes: [{ title: 'Default Title', availableForSale: true, price: { amount: String(it[1]), currencyCode: 'EUR' } }] } }] : [];
+      return route.fulfill({ status: 200, headers: { ...CORS, 'content-type': 'application/json' }, body: JSON.stringify({ data: { exact: { nodes }, any: { nodes: [] } } }) });
+    });
+    // Wineries abroad: Torbreck has its Gask, the others nothing.
+    await ctx.route((u) => Object.values(WINERIES_ABROAD).some((l) => Object.hasOwn(l, u.host)), (route) => {
+      const req = route.request();
+      if (req.method() === 'OPTIONS') return route.fulfill({ status: 204, headers: CORS });
+      const { host } = new URL(req.url());
+      calls.homes.push(host);
+      const nodes = host === 'torbreck.com' ? [{ title: '2024 The Gask Shiraz', handle: 'gask', vendor: 'Torbreck', variants: { nodes: [{ title: 'Default Title', availableForSale: true, price: { amount: '80.0', currencyCode: 'AUD' } }] } }] : [];
       return route.fulfill({ status: 200, headers: { ...CORS, 'content-type': 'application/json' }, body: JSON.stringify({ data: { exact: { nodes }, any: { nodes: [] } } }) });
     });
     const hosts = [...Object.keys(SHOPS), ...Object.keys(WINERIES)];
@@ -463,5 +472,19 @@ test('shops abroad: ticking the setting prices what is left; off with the shops'
     assert.equal((await stored(page, 'mine')).value, 77);
     await page.locator('#s-shop-prices').uncheck();
     await page.waitForFunction(() => { const a = document.getElementById('s-shops-abroad'); return !a.checked && a.disabled; });
+  });
+});
+
+test('a winery abroad: asked last, about its own wine, and named as whose price it is', async () => {
+  const calls = {};
+  await h.withApp({ ...T, mocks: mocks(calls, { shop: opusShop, abroad: abroadG }) }, async ({ page }) => {
+    await start(page, [G, { id: 't', producer: 'Torbreck', name: 'The Gask', varietal: 'Shiraz', vintage: 2024, region: 'Barossa Valley', country: 'Australia', type: 'red' }], { shopPrices: 'on', shopsAbroad: 'on' });
+    const dlg = await open(page, 't');
+    await dlg.getByRole('button', { name: 'Update market price' }).click();
+    await dlg.getByText('this is what the winery asks in its own country, converted to dollars. It usually costs more in the US.').waitFor();
+    assert.match(await dlg.innerText(), /\$50/);
+    const w = await stored(page, 't');
+    assert.deepEqual([w.value, w.valueAbroad, w.valueSources[0].publisher], [50, true, 'Torbreck (the winery)']);
+    assert.deepEqual([...new Set(calls.homes)], ['torbreck.com']);
   });
 });

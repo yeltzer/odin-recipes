@@ -40,6 +40,7 @@ export const WINERIES = {
   'linguafranca.wine': 'Lingua Franca', 'www.halterranch.com': 'Halter Ranch', 'langetwins.com': 'LangeTwins', 'efeste.com': 'Efeste', 'seasmoke.com': 'Sea Smoke',
   'shop.unionwinecompany.com': 'Union Wine', 'bookerwines.com': 'Booker', 'www.lieuditwinery.com': 'Lieu Dit', 'sandhiwines.com': 'Sandhi',
   'www.stsupery.com': 'St. Supéry', 'www.retrocellars.com': 'Retro Cellars', 'club.springmountainvineyard.com': 'Spring Mountain Vineyard',
+  '19crimes.com': '19 Crimes', 'duplinwinery.com': 'Duplin',
   'www.toothandnailwine.com': 'Tooth & Nail', 'wolffer.com': 'Wölffer', 'rednewt.com': 'Red Newt', 'store.joshcellars.com': 'Josh',
 };
 // Asked only if the person allows it, and only for a wine nobody above has a price for: these stock the
@@ -51,7 +52,72 @@ export const ABROAD = {
   'barrelandbatch.com.au': ['Barrel & Batch', 'Australia'], 'jimscellars.com.au': ['Jim’s Cellars', 'Australia'], 'www.boccaccio.com.au': ['Boccaccio Cellars', 'Australia'],
   'zyn.ca': ['Zyn', 'Canada'],
 };
-export const RATES_URL = 'https://api.frankfurter.dev/v1/latest?base=USD&symbols=AUD,CAD,EUR,GBP'; // the European Central Bank's, free, no key
+// Wineries in other countries with a store of their own, each asked only about its own wines, only if
+// shops abroad are allowed and only when no shop has a price. What a winery asks at home is typically a
+// third less than the wine costs in the US, so the app says whose price it is. Each was checked against
+// its wines in the database; stores that price by the case or list a namesake's wines are left out.
+export const WINERIES_ABROAD = {
+  Australia: {
+    'www.ashtonhills.com.au': 'Ashton Hills', 'baileysofglenrowan.com': 'Baileys of Glenrowan', 'bayoffireswines.com.au': 'Bay of Fires',
+    'www.brandslaira.com': 'Brand’s Laira', 'brooklandvalley.com.au': 'Brookland Valley', 'www.campbellswines.com.au': 'Campbells',
+    'chateautanunda.com': 'Chateau Tanunda', 'clonakilla.com.au': 'Clonakilla', 'www.coriole.com': 'Coriole', 'cullenwines.com.au': 'Cullen',
+    'domainenaturaliste.com.au': 'Domaine Naturaliste', 'dominiqueportet.com': 'Dominique Portet', 'eldertonwines.com.au': 'Elderton', 'foxcreekwines.com': 'Fox Creek',
+    'franklandestate.com.au': 'Frankland Estate', 'grantburgewines.com.au': 'Grant Burge', 'greenockcreekwines.com.au': 'Greenock Creek',
+    'hahndorfhill.com.au': 'Hahndorf Hill', 'hardyswines.com': 'Hardys', 'hayshedhill.com.au': 'Hay Shed Hill', 'www.henschke.com.au': 'Henschke',
+    'kalleske.com': 'Kalleske', 'katnookestate.com.au': 'Katnook', 'kilikanoon.com.au': 'Kilikanoon', 'knappstein.com.au': 'Knappstein',
+    'www.lakebreeze.com.au': 'Lake Breeze', 'www.mitchelton.com.au': 'Mitchelton', 'penley.com.au': 'Penley Estate', 'petaluma.com.au': 'Petaluma',
+    'www.peterlehmannwines.com': 'Peter Lehmann', 'pikeswines.com.au': 'Pikes', 'www.pizzini.com.au': 'Pizzini', 'primoestate.com.au': 'Primo Estate',
+    'seppeltsfield.com.au': 'Seppeltsfield', 'sidewood.com.au': 'Sidewood', 'sthallett.com.au': 'St Hallett', 'www.stantonandkilleen.com.au': 'Stanton & Killeen',
+    'taltarni.com.au': 'Taltarni', 'teusner.com.au': 'Teusner', 'www.thomaswines.com.au': 'Thomas Wines', 'timadamswines.com.au': 'Tim Adams',
+    'torbreck.com': 'Torbreck', 'turkeyflat.com.au': 'Turkey Flat', 'twohandswines.com': 'Two Hands', 'wirrawirra.com': 'Wirra Wirra',
+    'www.woodlandswines.com': 'Woodlands', 'www.yangarra.com': 'Yangarra Estate Vineyard',
+  },
+  'New Zealand': {
+    'allanscott.com': 'Allan Scott', 'amisfield.co.nz': 'Amisfield', 'blackestate.co.nz': 'Black Estate', 'church-road.com': 'Church Road',
+    'closhenri.com': 'Clos Henri', 'craggyrange.com': 'Craggy Range', 'elephanthill.co.nz': 'Elephant Hill', 'escarpment.co.nz': 'Escarpment',
+    'framingham.co.nz': 'Framingham', 'www.jacksonestate.co.nz': 'Jackson Estate', 'kumeuriver.co.nz': 'Kumeu River', 'www.manowar.co.nz': 'Man O’ War',
+    'www.missionestate.co.nz': 'Mission Estate', 'neudorf.co.nz': 'Neudorf', 'www.quartzreef.co.nz': 'Quartz Reef', 'rippon.co.nz': 'Rippon',
+    'seifried.co.nz': 'Seifried', 'stonyridge.com': 'Stonyridge', 'whitehaven.co.nz': 'Whitehaven',
+  },
+  Italy: {
+    'shop.antonellisanmarco.it': 'Antonelli San Marco', 'shop.brancaia.it': 'Brancaia', 'shop.coldorcia.it': 'Col d’Orcia', 'mazzei.it': 'Mazzei',
+    'www.michelechiarlo.it': 'Michele Chiarlo', 'siddura.com': 'Siddùra', 'shop.tascadalmerita.it': 'Tasca d’Almerita', 'it.valdo.com': 'Valdo',
+  },
+  'South Africa': {
+    'aabadenhorst.com': 'AA Badenhorst Family Wines', 'flagstonewines.com': 'Flagstone', 'raats.co.za': 'Raats', 'shop.vergelegen.co.za': 'Vergelegen',
+  },
+  France: {
+    'www.charlesjoguet.com': 'Domaine Charles Joguet', 'fr.familleperrin.com': 'Famille Perrin', 'hechtbannier.com': 'Hecht & Bannier',
+  },
+  Canada: {
+    'www.clossonchase.com': 'Closson Chase', 'normanhardie.com': 'Norman Hardie', 'tantalus.ca': 'Tantalus Vineyards',
+  },
+  Mexico: {
+    'madero.com': 'Casa Madero', 'shop.montexanic.com': 'Monte Xanic',
+  },
+  Lebanon: {
+    'www.domainedestourelles.com': 'Domaine des Tourelles', 'shop.ixsir.com': 'Ixsir',
+  },
+  UK: {
+    'www.denbies.co.uk': 'Denbies', 'hattingleyvalley.com': 'Hattingley Valley',
+  },
+  Spain: {
+    'cortijolosaguilares.com': 'Bodega Cortijo Los Aguilares', 'marquesdemurrieta.com': 'Marqués de Murrieta',
+  },
+  Austria: {
+    'www.gutoggau.com': 'Gut Oggau', 'pittnauer.com': 'Pittnauer',
+  },
+  Germany: {
+    'drloosen.de': 'Dr. Loosen',
+  },
+  Portugal: {
+    'drinkchurchills.com': 'Churchill’s',
+  },
+  Israel: {
+    'closdegat.com': 'Clos de Gat',
+  },
+};
+export const RATES_URL = 'https://api.frankfurter.dev/v1/latest?base=USD&symbols=AUD,CAD,EUR,GBP,MXN,NZD,ZAR'; // the European Central Bank's, free, no key
 const API_PATH = '/api/2026-04/graphql.json';
 // One request: this vintage, and the wine in any vintage (see `near` below).
 const FIELDS = 'nodes{title handle vendor variants(first:4){nodes{title availableForSale price{amount currencyCode}}}}';
@@ -188,6 +254,8 @@ function ownSearch(t, vintage) {
   return query(t, [...(about.length ? about : t.own), vintage && t.vintage]);
 }
 
+const ownVariables = (t) => ({ q: ownSearch(t, true), any: ownSearch(t, false), n: 25, m: 60 });
+
 /** Marks a price from the winery itself in its source's name. */
 export const AT_WINERY = ' (the winery)';
 export const wineryNames = () => [...new Set(Object.values(WINERIES).flatMap(housesOf))].sort((a, b) => a.localeCompare(b));
@@ -200,6 +268,12 @@ export function wineryOf(wine) {
   if (!key || (key === 'leap stags' && !words(wine.producer).includes('winery'))) return null;
   return Object.keys(WINERIES).find((h) => housesOf(WINERIES[h]).some((x) => houseKey(x) === key)) || null;
 }
+
+const COUNTRY = { england: 'uk', 'united kingdom': 'uk', wales: 'uk' };
+const countryKey = (s) => { const k = words(s).join(' '); return COUNTRY[k] || k; };
+const HOMES = new Map(Object.entries(WINERIES_ABROAD).flatMap(([place, list]) => Object.entries(list).map(([host, name]) => [`${countryKey(place)}|${houseKey(name)}`, { host, name }])));
+/** Its own store in another country, { host, name } or null. The country must match: names repeat. */
+export const wineryAbroad = (wine) => HOMES.get(`${countryKey(wine.country)}|${houseKey(wine.producer)}`) || null;
 
 /** Is this title this wine? '' if so, else why not (for tests and tuning). */
 export function titleProblem(t, title, variant = '') {
@@ -377,7 +451,7 @@ export function priceFromListings(wine, listings, { thisYear = new Date().getFul
 }
 
 // ---------- Asking the shops ----------
-async function askShop(shop, variables, { fetch: fetchFn, signal, timeoutMs }) {
+async function askShop(shop, variables, { fetch: fetchFn, signal, timeoutMs }, houses = Object.hasOwn(WINERIES, shop) ? WINERIES[shop] : null) {
   const ctl = new AbortController();
   const stop = () => ctl.abort();
   if (signal?.aborted) stop();
@@ -392,7 +466,6 @@ async function askShop(shop, variables, { fetch: fetchFn, signal, timeoutMs }) {
     const { exact, any } = (await res.json())?.data || {};
     if (!Array.isArray(exact?.nodes) || !Array.isArray(any?.nodes)) return null;
     const found = new Map([...any.nodes, ...exact.nodes].map((p) => [String(p?.handle), p])); // the two overlap
-    const houses = Object.hasOwn(WINERIES, shop) ? WINERIES[shop] : null;
     const house = (p) => (typeof houses === 'string' ? houses : Object.hasOwn(houses, p?.vendor) ? houses[p.vendor] : '');
     return [...found.values()].filter((p) => !houses || house(p)).flatMap((p) => (p?.variants?.nodes || []).map((v) => ({
       shop, ...(houses ? { house: house(p) } : {}), title: String(p.title || '').slice(0, 200), variant: String(v.title || '').slice(0, 100), inStock: v.availableForSale === true,
@@ -431,13 +504,15 @@ async function dollarRates({ fetch: fetchFn, signal, timeoutMs }) {
   }
 }
 
-/** What shops abroad ask, in dollars: priceFromListings' result with `abroad`, or null. */
-async function abroadPrice(wine, variables, opts) {
+/** What shops abroad ask, else its winery abroad, in dollars: priceFromListings' result with `abroad`, or null. */
+async function abroadPrice(wine, t, variables, opts) {
   const [of, ...replies] = await Promise.all([dollarRates(opts), ...Object.keys(ABROAD).map((s) => askShop(s, variables, opts))]);
   if (!of) return null;
-  const listings = replies.filter(Boolean).flat().filter((l) => Object.hasOwn(of, l.currency))
-    .map((l) => ({ ...l, price: Math.round((l.price / of[l.currency]) * 100) / 100, currency: 'USD' }));
-  const r = priceFromListings(wine, listings);
+  const inDollars = (listings) => (listings || []).filter((l) => l.currency === 'USD' || Object.hasOwn(of, l.currency))
+    .map((l) => ({ ...l, price: Math.round((l.price / (l.currency === 'USD' ? 1 : of[l.currency])) * 100) / 100, currency: 'USD' }));
+  let r = priceFromListings(wine, inDollars(replies.filter(Boolean).flat()));
+  const home = r.price == null ? wineryAbroad(wine) : null;
+  if (home) r = priceFromListings(wine, inDollars(await askShop(home.host, ownVariables(t), opts, home.name)));
   return r.price == null ? null : { ...r, abroad: true };
 }
 
@@ -452,13 +527,13 @@ export async function shopPrice(wine, { fetch: fetchFn = (...a) => fetch(...a), 
   const variables = { q: searchText(t), any: searchText(t, { vintage: false }), n: 8, m: 25 };
   const winery = wineryOf(wine);
   const asks = shops.map((s) => askShop(s, variables, opts));
-  if (winery) asks.push(askShop(winery, { q: ownSearch(t, true), any: ownSearch(t, false), n: 25, m: 60 }, opts));
+  if (winery) asks.push(askShop(winery, ownVariables(t), opts));
   const replies = await Promise.all(asks);
   if (signal?.aborted) throw Object.assign(new Error('Price check cancelled'), { code: 'aborted' });
   const answered = replies.filter(Boolean);
   if (!answered.length) throw Object.assign(new Error('None of the wine shops could be reached. Check your connection and try again'), { code: 'offline' });
   const r = priceFromListings(wine, answered.flat());
-  const far = abroad && r.price == null ? await abroadPrice(wine, variables, opts) : null;
+  const far = abroad && r.price == null ? await abroadPrice(wine, t, variables, opts) : null;
   if (signal?.aborted) throw Object.assign(new Error('Price check cancelled'), { code: 'aborted' });
   return { ...(far || r), asked: asks.length, answered: answered.length };
 }
