@@ -25,7 +25,7 @@ function mocks(calls, { shop = () => [], claude = () => [[100]], abroad = () => 
   return async (ctx) => {
     await ctx.route('**/js/paddle.js', (r) => r.fulfill({ status: 200, contentType: 'text/javascript', body: PADDLE }));
     const { ABROAD, RATES_URL, SHOPS, MORE_SHOPS, WINERIES, WINERIES_ABROAD } = await import('../../js/shopprices.js');
-    await ctx.route(RATES_URL, (r) => { calls.rates++; return r.fulfill({ status: 200, headers: { ...CORS, 'content-type': 'application/json' }, body: '{"rates":{"EUR":0.8,"GBP":0.8,"AUD":1.6,"CAD":1.6}}' }); });
+    await ctx.route(RATES_URL, (r) => { calls.rates++; return r.fulfill({ status: 200, headers: { ...CORS, 'content-type': 'application/json' }, body: JSON.stringify(Object.entries({ EUR: 0.8, GBP: 0.8, AUD: 1.6, CAD: 1.6 }).map(([quote, rate]) => ({ quote, rate }))) }); });
     // abroad(q) → [title, price in euros] at the first shop abroad, or null
     await ctx.route((u) => Object.hasOwn(ABROAD, u.host), (route) => {
       const req = route.request();
@@ -46,7 +46,8 @@ function mocks(calls, { shop = () => [], claude = () => [[100]], abroad = () => 
       const nodes = host === 'torbreck.com' ? [{ title: '2024 The Gask Shiraz', handle: 'gask', vendor: 'Torbreck', variants: { nodes: [{ title: 'Default Title', availableForSale: true, price: { amount: '80.0', currencyCode: 'AUD' } }] } }] : [];
       return route.fulfill({ status: 200, headers: { ...CORS, 'content-type': 'application/json' }, body: JSON.stringify({ data: { exact: { nodes }, any: { nodes: [] } } }) });
     });
-    const hosts = [...Object.keys(SHOPS), ...Object.keys(MORE_SHOPS), ...Object.keys(WINERIES)];
+    const { CARRIERS } = await import('../../js/carriers.js');
+    const hosts = [...Object.keys(SHOPS), ...Object.keys(MORE_SHOPS), ...Object.keys(WINERIES), ...Object.values(CARRIERS).flatMap(Object.keys)];
     await ctx.route((u) => hosts.includes(u.host), async (route) => {
       const req = route.request();
       if (req.method() === 'OPTIONS') return route.fulfill({ status: 204, headers: CORS });
@@ -288,7 +289,7 @@ test('no shop has it: Claude’s web search is offered with its cost and runs on
     const panel = dlg.locator('#price-panel-detail');
     await dlg.getByRole('button', { name: 'Update market price' }).click();
     await panel.locator('.lookup-window').filter({ hasText: 'No current price found' }).waitFor();
-    assert.match(await panel.innerText(), /None of the 66 shops[\s\S]*about \$0\.\d\d–\$0\.\d\d, billed to your Anthropic account/);
+    assert.match(await panel.innerText(), /None of the \d\d shops[\s\S]*about \$0\.\d\d–\$0\.\d\d, billed to your Anthropic account/);
     assert.equal(calls.claude.length, 0);
     await panel.getByRole('button', { name: 'Search with Claude' }).click();
     await panel.locator('.lookup-window').filter({ hasText: '$90 → $110 a bottle' }).waitFor();

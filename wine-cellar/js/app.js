@@ -1391,7 +1391,7 @@ const shopsOn = () => state.settings.shopPrices === 'on';
 const abroadOn = () => shopsOn() && state.settings.shopsAbroad === 'on';
 const SHOP_COUNT = Object.keys({ ...SHOPS, ...MORE_SHOPS }).length;
 const ABROAD_COUNT = Object.keys(ABROAD).length;
-const ABROAD_PLACES = `${new Set(Object.values(ABROAD).map(([, place]) => place)).size} other countries`;
+const ABROAD_PLACES = 'other countries';
 const priceButtonHTML = (where) => `<div class="lookup-row"><button class="btn btn-sm" type="button" data-price="${where}" aria-describedby="price-note-${where}">Update market price</button>
   <small class="muted" id="price-note-${where}">Free: checks what ${SHOP_COUNT} US wine shops, and some wineries, ask now.</small></div>`;
 const inCurrency = (n, cur) => (cur && cur === priceCurrency() ? money(n) : cur === 'USD' ? `US$${num(Math.round(n))}` : `${cur} ${num(Math.round(n))}`);
@@ -1434,7 +1434,7 @@ function priceNowHTML(w) {
 function askShops(panel, { focus = false } = {}) {
   return new Promise((resolve) => {
     panel.hidden = false;
-    panel.innerHTML = `<div data-shop-ask><p><strong>Check shop prices?</strong> Cellarbook can ask ${SHOP_COUNT} US wine shops, and a wine’s own winery if it sells online, what they charge for your wines now, free, and check again about weekly while it’s open. For a wine none of them has, it asks up to ${ABROAD_COUNT} shops in ${ABROAD_PLACES}, then its winery’s own store abroad.</p>
+    panel.innerHTML = `<div data-shop-ask><p><strong>Check shop prices?</strong> Cellarbook can ask ${SHOP_COUNT} US wine shops, and a wine’s own winery if it sells online, what they charge for your wines now, free, and check again about weekly while it’s open. For a wine none of them has, it asks up to ${ABROAD_COUNT} shops in ${ABROAD_PLACES} and a few more known to stock its producer, then its winery’s own store abroad.</p>
       <p class="small muted">They get each wine’s name and vintage, and like any website your IP address. They don’t get your notes, photos or what you paid. You can turn this off in Settings.</p>
       <div class="lookup-actions"><button class="btn btn-primary btn-sm" type="button" data-shops-yes>Check shop prices</button>
       <button class="btn btn-sm" type="button" data-shops-no>No thanks</button></div></div>`;
@@ -1622,6 +1622,13 @@ function setupPrices() {
   $('#shop-list').textContent = `Every wine: ${Object.values(SHOPS).join(', ')}. Only wines none of those has: ${Object.values(MORE_SHOPS).join(', ')}.`;
   $('#winery-list').textContent = `Only for their own wines: ${wineryNames().join(', ')}.`;
   $('#abroad-list').textContent = `Only wines no US shop has, and most only wines from the countries they know best: ${Object.values(ABROAD).map(([name, place]) => `${name} (${place})`).join(', ')}. If they don’t either, only for their own wines: ${Object.entries(WINERIES_ABROAD).map(([place, list]) => `${Object.values(list).join(', ')} (${place})`).join('; ')}.`;
+  // Hundreds of names, so only once the list is opened.
+  $('#shop-list').closest('details').addEventListener('toggle', async () => {
+    const { CARRIERS } = await import('./carriers.js').catch(() => ({ CARRIERS: null }));
+    if (!CARRIERS) return;
+    const { '': us, ...far } = CARRIERS;
+    $('#carrier-list').textContent = `Only wines none of those has, from producers they’re known to stock. In the US: ${Object.values(us).join(', ')}. If you allow shops abroad: ${Object.entries(far).map(([place, list]) => `${Object.values(list).join(', ')} (${place})`).join('; ')}.`;
+  }, { once: true });
   $('#s-shops-abroad').addEventListener('change', async (e) => {
     if (await setShopsAbroad(e.target.checked ? 'on' : 'off')) { toast('Saved'); priceTheRest(); } else e.target.checked = abroadOn();
   });

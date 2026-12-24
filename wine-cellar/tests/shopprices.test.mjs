@@ -2,7 +2,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { ABROAD, abroadFor, MORE_SHOPS, RATES_URL, SHOPS, WINERIES, WINERIES_ABROAD, wineryAbroad, wineryOf, shopPrice, sizeIn, wineTerms, searchText, titleProblem, priceFromListings } from '../js/shopprices.js';
+import { CARRIED, CARRIERS } from '../js/carriers.js';
+import { ABROAD, abroadFor, carriersOf, houseKey, MORE_SHOPS, RATES_URL, SHOPS, WINERIES, WINERIES_ABROAD, wineryAbroad, wineryOf, shopPrice, sizeIn, wineTerms, searchText, titleProblem, priceFromListings } from '../js/shopprices.js';
 
 const W = (producer, name, vintage, appellation, region, type = 'Red', varietal = '', o = {}) => ({ producer, name, vintage, appellation, region, type, varietal, sizeMl: 750, ...o });
 const CS = 'Cabernet Sauvignon';
@@ -52,6 +53,8 @@ const CASES = {
   'Yquem and its dry white': [W("Château d'Yquem", '', 2015, 'Sauternes', 'Bordeaux', 'Dessert'), ['Yquem - 2015 (750ml)'], ['Y de Yquem 2015', 'Y de Yquem 2015 Bordeaux Blanc']],
 };
 for (const [name, [wine, yes, no]] of Object.entries(CASES)) test(name, () => check(wine, yes, no));
+
+const perDollar = (of) => Object.entries(of).map(([quote, rate]) => ({ base: 'USD', quote, rate }));
 
 test('a magnum matches magnums only', () => check({ ...OPUS, sizeMl: 1500 }, ['Opus One 2019 1.5L', 'Opus One 2019 Magnum', 'Opus One 2019 :: 1500ml'], ['Opus One 2019', 'Opus One 2019 750ml']));
 test('sizes', () => {
@@ -115,7 +118,7 @@ test('no shop reachable, a slow shop, a cancelled check', async () => {
 });
 test('the page may reach exactly these shops', () => {
   const csp = readFileSync(new URL('../index.html', import.meta.url), 'utf8').match(/connect-src ([^;]+)/)[1].split(' ');
-  assert.deepEqual(csp.filter((h) => !/^'self'$|anthropic|github|jsdelivr/.test(h)).sort(), [...Object.keys(SHOPS), ...Object.keys(MORE_SHOPS), ...Object.keys(WINERIES), ...Object.keys(ABROAD), ...Object.values(WINERIES_ABROAD).flatMap(Object.keys), new URL(RATES_URL).host].map((h) => `https://${h}`).sort());
+  assert.deepEqual(csp.filter((h) => !/^'self'$|anthropic|github|jsdelivr/.test(h)).sort(), [...Object.keys(SHOPS), ...Object.keys(MORE_SHOPS), ...Object.keys(WINERIES), ...Object.keys(ABROAD), ...Object.values(CARRIERS).flatMap(Object.keys), ...Object.values(WINERIES_ABROAD).flatMap(Object.keys), new URL(RATES_URL).host].map((h) => `https://${h}`).sort());
 });
 
 test('no listing of this vintage: estimated from close ones, and labelled', () => {
@@ -149,9 +152,9 @@ test('wineries: only their own wines are asked about', () => {
   for (const p of ['Stag\'s Leap Wine Cellars', 'Robert Mondavi Private Selection', 'Wayfarer', 'Opus One', 'Estate', '', undefined]) assert.equal(at(p), null, p);
 });
 test('wineries: titles without the winery’s name; the house told by vendor', async () => {
-  const bv = await STORE('www.treasurywineshop.com', W('Beaulieu Vineyard', 'Napa Valley Cabernet Sauvignon', 2022, 'Napa Valley', 'Napa Valley'),
-    [['2022 Napa Valley Cabernet Sauvignon', 60, 'STV'], ['2022 Napa Valley Cabernet Sauvignon', 45, 'BVI'], ['2022 Napa Valley Cabernet Sauvignon', 30, 'constructor']]);
-  assert.deepEqual([bv.price, bv.sources[0].publisher, bv.asked], [45, 'Beaulieu Vineyard (the winery)', 1]);
+  const ff = await STORE('www.treasurywineshop.com', W('Frank Family', 'Napa Valley Cabernet Sauvignon', 2022, 'Napa Valley', 'Napa Valley'),
+    [['2022 Napa Valley Cabernet Sauvignon', 60, 'STV'], ['2022 Napa Valley Cabernet Sauvignon', 45, 'FFV'], ['2022 Napa Valley Cabernet Sauvignon', 30, 'constructor']]);
+  assert.deepEqual([ff.price, ff.sources[0].publisher, ff.asked], [45, 'Frank Family (the winery)', 1]);
   const turley = await STORE('www.turleywinecellars.com', W('Turley', 'Brandlin Ranch Zinfandel', 2023, 'Mount Veeder', 'Napa Valley'),
     [['2023 Brandlin Ranch Zinfandel Napa Valley', 110, '', '1.5L'], ['2023 Brandlin Ranch Zinfandel Napa Valley', 53, '', '750mL']]);
   assert.equal(turley.price, 53);
@@ -246,12 +249,12 @@ test('two offers that disagree: other vintages settle it, if they can', () => {
 test('shops abroad: only if allowed, only when no US shop has it, in dollars', async () => {
   const wine = W('Passopisciaro', 'Contrada G', 2018, 'Terre Siciliane IGT', 'Sicily');
   const reply = (title, amount, currencyCode) => { const nodes = title ? [{ title, handle: 'x', variants: { nodes: [{ title: 'Default Title', availableForSale: true, price: { amount, currencyCode } }] } }] : []; return Response.json({ data: { exact: { nodes }, any: { nodes } } }); };
-  const run = async ({ us = '', rates = { EUR: 0.8, GBP: 0.5, AUD: 1.6, ZAR: 16 }, ...o }) => {
+  const run = async ({ us = '', rates = { EUR: 0.8, GBP: 0.5, AUD: 1.6, ZAR: 16, CLP: 1000 }, ...o }) => {
     const hosts = [];
     const fetch = async (url) => {
       const h = new URL(url).host;
       hosts.push(h);
-      if (url === RATES_URL) return rates ? Response.json({ rates }) : new Response('down', { status: 503 });
+      if (url === RATES_URL) return rates ? Response.json(perDollar(rates)) : new Response('down', { status: 503 });
       if (h === 'www.xtrawine.com') return reply('Passopisciaro Contrada G 2018', '40.0', 'EUR');
       if (h === 'nywines.co.uk') return reply('Passopisciaro Contrada G 2018', '30.0', 'GBP');
       if (h === 'zyn.ca') return reply('Passopisciaro Contrada G 2018', '1.0', 'XXX');
@@ -290,7 +293,7 @@ test('a winery abroad: last, only for its own wines, only where its country matc
     const fetch = async (url) => {
       const { host } = new URL(url);
       hosts.push(host);
-      if (host === new URL(RATES_URL).host) return new Response('{"rates":{"AUD":1.6,"EUR":0.8}}');
+      if (host === new URL(RATES_URL).host) return Response.json(perDollar({ AUD: 1.6, EUR: 0.8 }));
       const nodes = host === 'torbreck.com' ? [node('2024 The Gask Shiraz', '80.0', 'AUD'), node('2024 The Struie Shiraz', '60.0', 'AUD')] : host === 'hic.wine' && shopHas ? [node('Torbreck The Gask 2024', '64', 'EUR')] : [];
       return new Response(JSON.stringify({ data: { exact: { nodes }, any: { nodes: [] } } }));
     };
@@ -347,7 +350,7 @@ test('the other US shops: only when the main ones have no price; shops abroad: b
     const hosts = [];
     const fetch = async (url) => {
       const { host } = new URL(url);
-      if (url === RATES_URL) return Response.json({ rates: { EUR: 0.8, ZAR: 16, GBP: 0.8 } });
+      if (url === RATES_URL) return Response.json(perDollar({ EUR: 0.8, ZAR: 16, GBP: 0.8 }));
       hosts.push(host);
       const nodes = at[host] ? [{ title: 'Beyerskloof Diesel Pinotage 2021', handle: 'd', vendor: 'V', variants: { nodes: [{ title: 'Default Title', availableForSale: true, price: { amount: at[host][0], currencyCode: at[host][1] } }] } }] : [];
       return Response.json({ data: { exact: { nodes }, any: { nodes: [] } } });
@@ -393,4 +396,40 @@ test('ways shops shorten a wine that is still this one', () => {
   same({ producer: 'Vouette et Sorbée', name: 'Fidèle', appellation: 'Champagne', region: 'Champagne', type: 'sparkling' }, 'Vouette et Sorbee Fidele Brut Nature 2021');
   other({ producer: 'Drappier', name: 'Brut', appellation: 'Champagne', region: 'Champagne', type: 'sparkling' }, 'Drappier Blanc de Blancs Brut 2021', 'Drappier Brut Nature 2021');
   same({ producer: 'Stags’ Leap Winery', name: 'Petite Sirah', appellation: 'Napa Valley', region: 'Napa Valley', country: 'USA', varietal: 'Petite Sirah' }, 'Stags Leap Winery Petite Syrah 2021');
+});
+
+test('a long word misspelt by one letter is still that word; two real names a letter apart are not', () => {
+  const P = (o, title) => titleProblem(wineTerms({ vintage: 2021, type: 'white', varietal: '', region: 'Burgundy', country: 'France', ...o }), title);
+  assert.equal(P({ producer: 'Van Volxem', name: 'Scharzhofberger Riesling', region: 'Mosel', country: 'Germany', varietal: 'Riesling' }, 'Van Volxem Schartzhofberger Riesling 2021'), '');
+  assert.equal(P({ producer: 'Quartz Reef', name: 'Méthode Traditionnelle Brut', region: 'Central Otago', country: 'New Zealand', type: 'sparkling', vintage: '' }, 'NV Quartz Reef Mèthode Traditionelle Brut'), '');
+  assert.notEqual(P({ producer: 'Domaine Leflaive', name: 'Puligny-Montrachet 1er Cru Les Combettes', appellation: 'Puligny-Montrachet Premier Cru' }, 'Domaine Leflaive Puligny-Montrachet 1er Cru Les Combottes 2021'), '');
+  assert.notEqual(P({ producer: 'Domaine X. Bruno', name: 'Marchese Bianco', region: 'Tuscany', country: 'Italy' }, 'X. Bruno Marchesa Bianco 2021'), '');
+});
+
+test('shops known to carry a producer are asked about its wines, and no others', async () => {
+  const shops = Object.entries(CARRIERS).flatMap(([place, list]) => Object.entries(list).map(([host, name]) => ({ host, name, place })));
+  assert.equal(new Set(shops.map((x) => x.host)).size, shops.length);
+  for (const [key, list] of CARRIED) assert.ok(key === houseKey(key) && list.split(' ').every((n) => shops[parseInt(n, 36)]), key);
+  assert.ok(shops.every((x) => x.name && /^[a-z0-9.-]+$/.test(x.host)) && CARRIED.size > 1000);
+  assert.deepEqual(await carriersOf({ producer: 'Nobody Has Heard Of This' }), []);
+  const wine = { producer: 'Testhouse', name: 'Hill Riesling', varietal: 'Riesling', vintage: 2021, region: 'Mosel', country: 'Germany', type: 'white' };
+  const carriers = async () => [{ host: 'us.example', name: 'Uncommon', place: '' }, { host: 'far.example', name: 'Fern', place: 'Germany' }];
+  const run = async (at, o) => {
+    const asked = [];
+    const fetch = async (url) => {
+      const { host } = new URL(url);
+      if (url === RATES_URL) return Response.json(perDollar({ EUR: 0.8, CLP: 1000 }));
+      asked.push(host);
+      const nodes = at[host] ? [{ title: 'Testhouse Hill Riesling 2021', handle: 'd', vendor: 'V', variants: { nodes: [{ title: 'Default Title', availableForSale: true, price: at[host] }] } }] : [];
+      return Response.json({ data: { exact: { nodes }, any: { nodes: [] } } });
+    };
+    const r = await shopPrice(wine, { fetch, carriers, ...o });
+    return [r.price, r.sources[0]?.publisher, asked.includes('us.example'), asked.includes('far.example')];
+  };
+  const eur = { amount: '16', currencyCode: 'EUR' };
+  assert.deepEqual(await run({ 'www.zachys.com': { amount: '30', currencyCode: 'USD' } }), [30, 'Zachys', false, false]);
+  assert.deepEqual(await run({ 'us.example': { amount: '25', currencyCode: 'USD' }, 'far.example': eur }), [25, 'Uncommon', true, false]);
+  assert.deepEqual(await run({ 'far.example': eur }), [null, undefined, true, false], 'abroad only if allowed');
+  assert.deepEqual(await run({ 'far.example': eur }, { abroad: true }), [20, 'Fern (Germany)', true, true]);
+  assert.deepEqual(await run({ 'far.example': { amount: '18000', currencyCode: 'CLP' } }, { abroad: true }), [18, 'Fern (Germany)', true, true]);
 });

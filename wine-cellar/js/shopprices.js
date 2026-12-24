@@ -41,7 +41,8 @@ export const WINERIES = {
   '4vydj0-8b.myshopify.com': { 'Duckhorn Vineyards': 'Duckhorn', Decoy: 'Decoy', Goldeneye: 'Goldeneye', Paraduxx: 'Paraduxx', Migration: 'Migration', Canvasback: 'Canvasback', Calera: 'Calera', Greenwing: 'Greenwing' },
   'shop.farniente.com': { 'Far Niente': 'Far Niente', 'Nickel & Nickel': 'Nickel & Nickel', 'Bella Union': 'Bella Union', 'Post & Beam': 'Post & Beam', EnRoute: 'EnRoute', Dolce: 'Dolce' },
   'louislatourwine.com': { 'Louis Latour': 'Louis Latour', 'Simonnet-Febvre': 'Simonnet-Febvre' }, // the house's own US store
-  'www.treasurywineshop.com': { BVI: 'Beaulieu Vineyard', FFV: 'Frank Family', DAO: 'Daou', DAOU: 'Daou', PEW: 'Penfolds', PEWCA: 'Penfolds' },
+  'www.bvwines.com': 'Beaulieu Vineyard', 'gerard-bertrand.shop': 'Gérard Bertrand', 'shopfreixenet.com': 'Freixenet', // the last two, the houses' own US stores
+  'www.treasurywineshop.com': { FFV: 'Frank Family', DAO: 'Daou', DAOU: 'Daou', PEW: 'Penfolds', PEWCA: 'Penfolds' },
   'silveroak.com': { 'Silver Oak': 'Silver Oak', Twomey: 'Twomey' },
   'hallwines.com': { 'Hall Wines': 'Hall', 'Walt Wines': 'Walt', 'Baca Wines': 'Baca' },
   'duckpondcellars.com': { duckpondcellars: 'Duck Pond', 'Duck Pond Cellars': 'Duck Pond', firesteed: 'Firesteed', 'Ransom Wines': 'Ransom' },
@@ -137,15 +138,18 @@ export const WINERIES_ABROAD = {
     'stonecroft.co.nz': 'Stonecroft', 'stonyridge.com': 'Stonyridge', 'whitehaven.co.nz': 'Whitehaven', 'witherhills.co.nz': 'Wither Hills',
   },
   Italy: {
+    'shop.barberani.com': 'Barberani',
     'shop.antonellisanmarco.it': 'Antonelli San Marco', 'bastianich.com': 'Bastianich', 'shop.bersano.it': 'Bersano', 'shop.brancaia.it': 'Brancaia',
     'shop.coldorcia.it': 'Col d’Orcia', 'store.masciarelli.it': 'Masciarelli', 'mazzei.it': 'Mazzei', 'www.michelechiarlo.it': 'Michele Chiarlo',
     'www.montelvini.it': 'Montelvini', 'siddura.com': 'Siddùra', 'shop.tascadalmerita.it': 'Tasca d’Almerita', 'it.valdo.com': 'Valdo',
   },
   'South Africa': {
+    'grootepost.shop': 'Groote Post', 'checkout.la-motte.com': 'La Motte',
     'aabadenhorst.com': 'AA Badenhorst Family Wines', 'allesverloren.co.za': 'Allesverloren', 'degrendel.co.za': 'De Grendel', 'ernieelswines.com': 'Ernie Els',
     'flagstonewines.com': 'Flagstone', 'raats.co.za': 'Raats', 'shop.vergelegen.co.za': 'Vergelegen', 'shop.waterfordestate.co.za': 'Waterford Estate',
   },
   France: {
+    'www.gerard-bertrand.com': 'Gérard Bertrand', 'nicolas-feuillatte.com': 'Nicolas Feuillatte', 'domaine-josmeyer.com': 'Josmeyer',
     'chateaubeauchene.com': 'Château Beauchêne', 'www.jeanfaure.com': 'Château Jean Faure', 'shop.lepinbeausoleil.com': 'Château Le Pin Beausoleil',
     'www.domainecady.fr': 'Domaine Cady', 'www.charlesjoguet.com': 'Domaine Charles Joguet', 'domainedupelican.fr': 'Domaine du Pélican',
     'lesalexandrins.com': 'Domaine Les Alexandrins', 'fr.familleperrin.com': 'Famille Perrin', 'hechtbannier.com': 'Hecht & Bannier', 'lanson.com': 'Lanson',
@@ -172,9 +176,11 @@ export const WINERIES_ABROAD = {
     'vallegarcia.com': 'Bodegas Vallegarcía', 'marquesdemurrieta.com': 'Marqués de Murrieta', 'toroalbala.com': 'Toro Albalá', 'vinazorzalwines.com': 'Viña Zorzal',
   },
   Austria: {
+    'nittnaus.shop': 'Nittnaus', 'shop-weingut-krutzler.myshopify.com': 'Krutzler', 'shop.huber.wine': 'Markus Huber',
     'www.gutoggau.com': 'Gut Oggau', 'pittnauer.com': 'Pittnauer',
   },
   Germany: {
+    'weingut-stodden.com': 'Jean Stodden', 'chat-sauvage.de': 'Chat Sauvage', 'weingut-winter.de': 'Weingut Winter', 'weingut-wehrheim.de': 'Dr. Wehrheim',
     'castell.de': 'Castell', 'drloosen.de': 'Dr. Loosen',
   },
   Portugal: {
@@ -184,10 +190,12 @@ export const WINERIES_ABROAD = {
     'closdegat.com': 'Clos de Gat',
   },
   Argentina: {
+    'tienda.susanabalbowines.com.ar': 'Susana Balbo', 'shop.norton.com.ar': 'Norton', 'wines.monteviejo.com.ar': 'Monteviejo',
     'gauchezco.com': 'Gauchezco',
   },
+  Chile: { 'tienda.antiyal.com': 'Antiyal', 'tienda.viumanent.cl': 'Viu Manent' },
 };
-export const RATES_URL = 'https://api.frankfurter.dev/v1/latest?base=USD&symbols=AUD,CAD,DKK,EUR,GBP,HKD,MXN,NZD,ZAR'; // the European Central Bank's, free, no key
+export const RATES_URL = 'https://api.frankfurter.dev/v2/rates?base=USD&quotes=AED,ARS,AUD,BRL,CAD,CHF,CLP,COP,DKK,EUR,GBP,HKD,INR,JOD,JPY,MXN,NGN,NZD,PEN,PHP,SEK,SGD,THB,TWD,ZAR'; // central banks' own, free, no key
 const API_PATH = '/api/2026-04/graphql.json';
 // One request: this vintage, and the wine in any vintage (see `near` below).
 const FIELDS = 'nodes{title handle vendor variants(first:4){nodes{title availableForSale price{amount currencyCode}}}}';
@@ -237,7 +245,7 @@ const PLAIN = set(`red white rouge blanc bianco rosso tinto vino vin blend propr
   usa us united states america american california ca washington wa oregon or france french italy italian spain spanish portugal germany german australia australian
   austria argentina chile grown cv new zealand south africa ava aoc aop doc docg docga igt igp do doca dop
   pts pt points point rated rating wa ws we wine spectator advocate enthusiast vinous suckling dunnuck parker galloni decanter jeb james
-  organic biodynamic vdp dac new arrival sale special offer limited edition rare in stock nv non vintage ml net valley county bx`);
+  organic biodynamic vdp dac new arrival sale special offer limited edition rare in stock nv non vintage ml net valley county bx inc vyds 1otw otw qba confezione vinho weiss wein weisswein rotwein`);
 const BORDEAUX_PLAIN = set('bourgeois exceptionnel grand vin cru classe classes 1er premier 2eme deuxieme 3eme troisieme 4eme quatrieme 5eme cinquieme growth bordeaux left right bank');
 // Say how good, not which wine: never enough by themselves.
 const CLASS_WORDS = set('grand cru 1er premier gran reserva riserva reserve classico superiore brut rose rosato rouge rosso blanc bianco vieilles vignes old vine vines cuvee vintage port selection');
@@ -254,6 +262,24 @@ const ABOUT = set('cuvee meritage gsm monopole monopol old vine vines vieilles v
 const DOSAGE = set('sparkling extra zero dry nature sec dosage grand premier cru methode traditionnelle traditionelle'); // of a sparkling wine with a name of its own
 /** Two ways of writing one thing, as one. */
 const alike = (s) => s.replace(/\bgrosses gewachs\b/g, 'gg').replace(/\bpetite? syrah\b/g, 'petite sirah');
+/** Whether two words are one letter apart: one changed, or one more. A last vowel (Marchese, Marchesa) is another word. */
+function nearly(a, b) {
+  if (a[0] !== b[0] || Math.abs(a.length - b.length) > 1 || a === b) return false;
+  let i = 0;
+  while (a[i] === b[i]) i++;
+  if (i >= Math.min(a.length, b.length) - 1) return false;
+  return a.slice(i + 1) === b.slice(i + 1) || a.slice(i + 1) === b.slice(i) || a.slice(i) === b.slice(i + 1);
+}
+// Real words a letter apart: neither is the other misspelt.
+const REAL = set(`griffons griffins pavillon papillon heritage hermitage chambertin chamberlin combottes combettes chaillots chaillets chaillees vignottes vignettes perrieres pierrieres
+  fremiets fremiers attitude altitude touraine tourtine vignolle vignoble geisberg gaisberg calcaire calvaire calcario calvario rotenberg rothenberg rosenberg revolution redvolution resolution
+  contessa conteisa cristina christina catarina catalina caterina castello castillo casanova casanuova hallberg hollberg christins christians christine christiane kollmutz kollmitz`);
+/** A shop's misspelling of a long word in the wine's name ("Traditionelle", "Schartzhofberger"), put right. */
+function respell(t, s) {
+  const long = t.must.filter((w) => w.length > 7 && !CLASS_WORDS.has(w) && !/\d/.test(w) && !s.includes(w));
+  if (!long.length) return s;
+  return s.replace(/\b[a-z]{7,}\b/g, (w) => (t.said.has(w) || t.place.has(w) || REAL.has(w) || CLASS_WORDS.has(w) || GRAPES[w] ? w : long.find((m) => nearly(m, w)) || w));
+}
 const NAPA_SONOMA = /\b(?:oak knoll|howell mountain|rutherford|oakville|yountville|(?:st|saint) helena|calistoga|atlas peak|(?:mt|mount) veeder|coombsville|stags leap|diamond mountain|spring mountain|dry creek|alexander|russian river|knights|chalk hill|sonoma mountain|moon mountain)(?: district| valley)?\b/g;
 // Famous enough that shops leave out the house, or the house out of the name.
 const ALONE = ['dom perignon', 'sassicaia', 'tignanello', 'solaia', 'ornellaia', 'masseto', 'cristal'];
@@ -369,7 +395,7 @@ const ownVariables = (t) => ({ q: ownSearch(t, true), any: ownSearch(t, false), 
 /** Marks a price from the winery itself in its source's name. */
 export const AT_WINERY = ' (the winery)';
 export const wineryNames = () => [...new Set(Object.values(WINERIES).flatMap(housesOf))].sort((a, b) => a.localeCompare(b));
-const houseKey = (s) => words(s).filter((w) => !HOUSE.has(w) && !LITTLE.has(w)).sort().join(' ');
+export const houseKey = (s) => words(s).filter((w) => !HOUSE.has(w) && !LITTLE.has(w)).sort().join(' ');
 const housesOf = (w) => (typeof w === 'string' ? [w] : Object.values(w));
 /** The winery's own store: its host, or null. */
 export function wineryOf(wine) {
@@ -390,7 +416,7 @@ export function titleProblem(t, title, variant = '') {
   const variantText = plainText(optionText(variant));
   title = plainText(title);
   const raw = `${title} ${variantText}`;
-  const s = ` ${alike(fold(raw)).replace(/['’`]s\b/g, 's').replace(/['’`]/g, ' ')} `;
+  const s = respell(t, ` ${alike(fold(raw)).replace(/['’`]s\b/g, 's').replace(/['’`]/g, ' ')} `);
   const packy = s.replace(/\b\d+(?:[.,]\d+)?\s*(?:ml|cl|l)\b/g, ' ').replace(/\b(?:1[89]|20)\d\d\b(?=\s*(?:bottle|btl))/g, ' '); // "2025 Bottle" is a year
   if (PACK_COUNT.test(packy)) return 'pack';
   if (PACK.test(packy) && !/\b1\s*(?:bottle|btl|pack)\b/.test(packy)) return 'pack';
@@ -467,7 +493,8 @@ export function titleProblem(t, title, variant = '') {
   if (!SHARED.has(main[0])) told = told.replace(new RegExp(`((?:\\b[a-z]+\\W+){0,2})\\b${main[0]}\\b(?:,\\W*([a-z]+)\\b)?`, 'g'), (m, a, b) => `${words(a).filter((w) => !GIVEN.has(w)).join(' ')} ${main[0]} ${b && !GIVEN.has(b) ? b : ''} `);
   if (t.must.includes('kalon')) told = told.replace(/\bbeckstoffer\b/g, ' ');
   // Dry, as a named single-vineyard Riesling without a sweetness level is.
-  if (t.named && !/\b(?:kabinett|spatlese|auslese|beerenauslese|trockenbeerenauslese|eiswein|feinherb)\b/.test(t.name.join(' '))) told = told.replace(/\btrocken\b/g, ' ');
+  if (t.named && !/\b(?:kabinett|spatlese|auslese|beerenauslese|trockenbeerenauslese|eiswein|feinherb)\b/.test(t.name.join(' '))) told = told.replace(/\b(?:trocken|dry)\b/g, ' ');
+  if (t.must.includes('trocken')) told = told.replace(/\bdry\b/g, ' ');
   const rest = words(told.replace(/\b1\s*(?:\/|(?=bottle|btl))/g, ' ').replace(SIZE_WORDS, ' ').replace(SCORES, ' ')).filter((w) => !t.said.has(w) && !t.place.has(w) && !LITTLE.has(w) && !HOUSE.has(w) && !PLAIN.has(w) && !t.grapeWords.has(w)
     && !GRAPES[w] && !colour[w] && !(w.length > 4 && w.endsWith('s') && t.said.has(w.slice(0, -1))) && !(t.named && ABOUT.has(w)) && Number(w) !== t.vintage && !(w.length === 2 && Number(w) === t.vintage % 100)
     && !(t.bordeaux && BORDEAUX_PLAIN.has(w)) && !(w === 'brut' && bubbly) && !(bubbly && telling && DOSAGE.has(w)) && !(!t.place.size && REGIONS.has(w)) && !(t.alone && ['moet', 'chandon', 'antinori', 'guido', 'san', 'roederer', 'louis', 'bolgheri', 'brut'].includes(w)));
@@ -584,11 +611,11 @@ export function priceFromListings(wine, listings, { thisYear = new Date().getFul
   if (!offers.length) return none;
   const prices = offers.map((o) => o.price);
   return { price: near ? near.price : median(prices), low: prices[0], high: prices.at(-1), currency: 'USD', soldOut: !offers.some((o) => o.inStock), vintages: near?.vintages[0] ? near.vintages : null, undated: near?.vintages[0] === 0,
-    sources: offers.slice(0, 10).map((o) => ({ title: o.title, url: o.url, publisher: o.house ? `${o.house}${AT_WINERY}` : SHOPS[o.shop] || MORE_SHOPS[o.shop] || (Object.hasOwn(ABROAD, o.shop) ? `${ABROAD[o.shop][0]} (${ABROAD[o.shop][1]})` : o.shop), price: o.price })) };
+    sources: offers.slice(0, 10).map((o) => ({ title: o.title, url: o.url, publisher: o.house ? `${o.house}${AT_WINERY}` : o.from || SHOPS[o.shop] || MORE_SHOPS[o.shop] || (Object.hasOwn(ABROAD, o.shop) ? `${ABROAD[o.shop][0]} (${ABROAD[o.shop][1]})` : o.shop), price: o.price })) };
 }
 
 // ---------- Asking the shops ----------
-async function askShop(shop, variables, { fetch: fetchFn, signal, timeoutMs }, houses = Object.hasOwn(WINERIES, shop) ? WINERIES[shop] : null) {
+async function askShop(shop, variables, { fetch: fetchFn, signal, timeoutMs }, houses = Object.hasOwn(WINERIES, shop) ? WINERIES[shop] : null, from = '') {
   const ctl = new AbortController();
   const stop = () => ctl.abort();
   if (signal?.aborted) stop();
@@ -605,7 +632,7 @@ async function askShop(shop, variables, { fetch: fetchFn, signal, timeoutMs }, h
     const found = new Map([...any.nodes, ...exact.nodes].map((p) => [String(p?.handle), p])); // the two overlap
     const house = (p) => (typeof houses === 'string' ? houses : Object.hasOwn(houses, p?.vendor) ? houses[p.vendor] : '');
     return [...found.values()].filter((p) => !houses || house(p)).flatMap((p) => (p?.variants?.nodes || []).map((v) => ({
-      shop, ...(houses ? { house: house(p) } : {}), title: String(p.title || '').slice(0, 200), variant: String(v.title || '').slice(0, 100), inStock: v.availableForSale === true,
+      shop, ...(from ? { from } : {}), ...(houses ? { house: house(p) } : {}), title: String(p.title || '').slice(0, 200), variant: String(v.title || '').slice(0, 100), inStock: v.availableForSale === true,
       price: Number(v.price?.amount), currency: String(v.price?.currencyCode || ''),
       // Only ever a link to the shop asked.
       url: `https://${shop}/products/${encodeURIComponent(String(p.handle || ''))}`,
@@ -628,8 +655,8 @@ async function dollarRates({ fetch: fetchFn, signal, timeoutMs }) {
   const timer = setTimeout(stop, timeoutMs);
   try {
     const res = await fetchFn(RATES_URL, { credentials: 'omit', referrerPolicy: 'no-referrer', signal: ctl.signal });
-    const got = res.ok ? (await res.json())?.rates : null;
-    const of = Object.fromEntries(Object.entries(got || {}).filter(([k, v]) => /^[A-Z]{3}$/.test(k) && Number.isFinite(v) && v > 0.01 && v < 1000));
+    const got = res.ok ? await res.json() : null;
+    const of = Object.fromEntries((Array.isArray(got) ? got : []).filter((x) => /^[A-Z]{3}$/.test(x?.quote) && Number.isFinite(x.rate) && x.rate > 0.01 && x.rate < 1e5).map((x) => [x.quote, x.rate]));
     if (!Object.keys(of).length) return null;
     rates = { day, of };
     return of;
@@ -645,13 +672,13 @@ async function dollarRates({ fetch: fetchFn, signal, timeoutMs }) {
 export const abroadFor = (wine) => Object.keys(ABROAD).filter((h) => !ABROAD[h][2] || ABROAD[h][2].split(', ').some((c) => countryKey(c) === countryKey(wine.country)));
 
 /** What shops abroad ask, else its winery abroad, in dollars: priceFromListings' result with `abroad`, or null. */
-async function abroadPrice(wine, t, variables, opts) {
-  const [of, ...replies] = await Promise.all([dollarRates(opts), ...abroadFor(wine).map((s) => askShop(s, variables, opts))]);
+async function abroadPrice(wine, t, variables, opts, carriers) {
+  const [of, ...replies] = await Promise.all([dollarRates(opts), ...abroadFor(wine).map((s) => askShop(s, variables, opts)), ...carriers.map((c) => askShop(c.host, variables, opts, null, `${c.name} (${c.place})`))]);
   if (!of) return null;
   const inDollars = (listings) => (listings || []).filter((l) => l.currency === 'USD' || Object.hasOwn(of, l.currency))
     .map((l) => ({ ...l, price: Math.round((l.price / (l.currency === 'USD' ? 1 : of[l.currency])) * 100) / 100, currency: 'USD' }));
   const all = inDollars(replies.filter(Boolean).flat());
-  const last = (l) => ABROAD[l.shop][3];
+  const last = (l) => ABROAD[l.shop]?.[3];
   let r = priceFromListings(wine, all.filter((l) => !last(l)));
   if (r.price == null && all.some(last)) r = priceFromListings(wine, all);
   const home = r.price == null ? wineryAbroad(wine) : null;
@@ -659,11 +686,22 @@ async function abroadPrice(wine, t, variables, opts) {
   return r.price == null ? null : { ...r, abroad: true };
 }
 
+let carried = null; // js/carriers.js once loaded: { shops: [{host, name, place}], of }
+/** The other shops known to carry this producer: [{ host, name, place }], place '' in the US. */
+export async function carriersOf(wine) {
+  if (!carried) {
+    try {
+      const { CARRIERS, CARRIED } = await import('./carriers.js');
+      carried = { shops: Object.entries(CARRIERS).flatMap(([place, list]) => Object.entries(list).map(([host, name]) => ({ host, name, place }))), of: CARRIED };
+    } catch { return []; } // offline before it was ever kept: the usual shops are enough
+  }
+  return (carried.of.get(houseKey(wine.producer)) || '').split(' ').filter(Boolean).map((n) => carried.shops[parseInt(n, 36)]).filter(Boolean);
+}
 /**
- * Ask the main shops for a wine, and its winery if that has a store; if none has it, the other US shops. With `abroad`, shops in other countries too if none of them has it. Sends its name, vintage and nothing else.
+ * Ask the main shops for a wine, and its winery if that has a store; if none has it, the other US shops, with those known to carry its producer. With `abroad`, shops in other countries too if none of them has it. Sends its name, vintage and nothing else.
  * Resolves priceFromListings' result plus { asked, answered, checkedAt? }; throws { code: 'aborted' | 'offline' }.
  */
-export async function shopPrice(wine, { fetch: fetchFn = (...a) => fetch(...a), signal, timeoutMs = TIMEOUT_MS, shops = Object.keys(SHOPS), more = Object.keys(MORE_SHOPS), abroad = false } = {}) {
+export async function shopPrice(wine, { fetch: fetchFn = (...a) => fetch(...a), signal, timeoutMs = TIMEOUT_MS, shops = Object.keys(SHOPS), more = Object.keys(MORE_SHOPS), carriers = carriersOf, abroad = false } = {}) {
   const t = wineTerms(wine);
   if (!t) return { ...priceFromListings(wine, []), asked: 0, answered: 0 };
   const opts = { fetch: fetchFn, signal, timeoutMs };
@@ -675,12 +713,14 @@ export async function shopPrice(wine, { fetch: fetchFn = (...a) => fetch(...a), 
   if (signal?.aborted) throw Object.assign(new Error('Price check cancelled'), { code: 'aborted' });
   if (!answered.length) throw Object.assign(new Error('None of the wine shops could be reached. Check your connection and try again'), { code: 'offline' });
   let r = priceFromListings(wine, answered.flat());
-  if (r.price == null && more.length) {
-    asks.push(...more.map((s) => askShop(s, variables, opts)));
-    answered.push(...(await Promise.all(asks.slice(-more.length))).filter(Boolean));
+  const known = r.price == null ? await carriers(wine) : [];
+  const next = r.price == null ? [...more.map((s) => askShop(s, variables, opts)), ...known.filter((c) => !c.place).map((c) => askShop(c.host, variables, opts, null, c.name))] : [];
+  if (next.length) {
+    asks.push(...next);
+    answered.push(...(await Promise.all(next)).filter(Boolean));
     r = priceFromListings(wine, answered.flat());
   }
-  const far = abroad && r.price == null ? await abroadPrice(wine, t, variables, opts) : null;
+  const far = abroad && r.price == null ? await abroadPrice(wine, t, variables, opts, known.filter((c) => c.place)) : null;
   if (signal?.aborted) throw Object.assign(new Error('Price check cancelled'), { code: 'aborted' });
   return { ...(far || r), asked: asks.length, answered: answered.length };
 }
