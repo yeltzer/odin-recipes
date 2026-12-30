@@ -7,7 +7,8 @@ import {
 import { loadWineDb, matchWine, entryLabel, fold } from './winedb.js';
 import { searchReference, ocrMatchScore } from './refsearch.js';
 import { interpretReading } from './labeltext.js';
-import { matchCellar } from './cellarmatch.js';
+import { matchCellar, doIHave, finishedOnly } from './cellarmatch.js';
+import { pricesOf, recordPrice, priceTrend, priceSourceText, comparable, sameBottle, MAX_PRICES } from './pricehistory.js';
 import { searchWines, searchHistory } from './cellarsearch.js';
 import { FOODS, pickTonight, pickReason, servingTip } from './picks.js';
 import { createBackup, parseRepo, tokenProblem } from './backup.js';
@@ -153,6 +154,7 @@ async function init() {
   setupPrices();
   setupDrinkDialog();
   setupTakeOut();
+  setupHave();
   setupPicks();
   setupHistorySearch();
   setupPlanExport();
@@ -1419,8 +1421,37 @@ const estimateHTML = (w, { low, high, from }) => `<div class="price-guess" role=
     <p class="price-guess-range">Perhaps ${esc(money(low))} to ${esc(money(high))} a bottle</p>
     <p class="small">No shop we asked on ${esc(fmtDate(w.valueUnlistedAt))} lists this wine. This is our own guess, worked out in ${esc(estimates.ESTIMATES_MADE)} from what shops ask for ${from} other ${esc(w.producer)} wines and for similar wines. For about 1 wine in 5 the real price is outside a range like this.</p>
     <p class="small">It isn’t saved as this wine’s price or counted in your cellar’s value. If a shop lists the wine, its real price replaces this.</p></div>`;
+/** How the wine's price has changed, and on request what it was when. Nothing until there are two prices to tell apart. */
+function priceHistoryHTML(w) {
+  const list = pricesOf(w, priceCurrency());
+  const last = list.at(-1);
+  // Only a price the wine still has: not one since cleared, or in the currency used before.
+  const current = !!last && Number(w.value) > 0 && w.valueSource !== 'reference' && Math.abs(last.price - w.value) < 0.01 && last.currency === priceCurrency();
+  if (!list.length || (list.length < 2 && current)) return '';
+  const show = (p) => (p.currency ? inCurrency(p.price, p.currency) : money(p.price));
+  const recent = (d) => today() - localDate(d) < 45 * 864e5;
+  const when = (d) => (recent(d) ? fmtDate(d) : localDate(d).toLocaleDateString(undefined, { year: 'numeric', month: 'long' }));
+  const trend = current ? priceTrend(list) : null;
+  let text = '';
+  if (trend?.first) {
+    const [from, to, { from: day }] = [show(trend.first), show(trend.last), trend.first];
+    const change = Math.round((trend.last.price / trend.first.price - 1) * 100);
+    text = from === to ? `The same as ${!day ? 'before' : `${recent(day) ? 'on' : 'in'} ${esc(when(day))}`}`
+      : `<strong>${esc(from)} → ${esc(to)}</strong> ${day ? `since ${esc(when(day))}` : 'since before dates were recorded'}${change ? ` (${change > 0 ? 'up' : 'down'} ${num(Math.abs(change))}%)` : ''}`;
+  } else if (trend) text = `Was ${esc(show(trend.before))}, but that was another kind of price, so this isn’t a rise or fall`;
+  const rows = [...list].reverse().map((p, i, l) => {
+    const older = l[i + 1];
+    const days = !p.from ? 'Date not recorded' : p.to !== p.from ? `${fmtDate(p.from)} to ${fmtDate(p.to)}` : fmtDate(p.from);
+    return `<li><strong>${esc(show(p))}</strong> <span>${esc(days)}</span><span class="win-src-meta">${esc(priceSourceText(p))}</span>
+      ${older && !comparable(p, older) ? '<span class="price-break">Another kind of price below</span>' : ''}</li>`;
+  });
+  return `${text ? `<p class="small price-trend">${text}</p>` : ''}
+    <details class="win-sources price-history"><summary>${current ? 'Price history' : 'Earlier prices'} (${num(list.length)})</summary><ul>${rows.join('')}</ul>
+    <p class="muted small">Which shops have the wine changes too, so small moves say little.${list.length >= MAX_PRICES ? ` At most ${MAX_PRICES} prices are kept: the first, the latest, and some between.` : ''}</p></details>`;
+}
 /** The market price in the wine sheet: the figure, where it came from and its listings. */
-function priceNowHTML(w) {
+const priceNowHTML = (w) => priceFigureHTML(w) + priceHistoryHTML(w);
+function priceFigureHTML(w) {
   if (!(Number(w.value) > 0)) {
     const guess = estimateOf(w);
     if (guess) return estimateHTML(w, guess);
@@ -1553,7 +1584,9 @@ async function startPriceLookup({ wine, panel, trigger, onUse, onNone = () => {}
 }
 /** The price fields of a lookup's result, its links checked. */
 const foundFields = (r) => { const f = priceToWineFields(r, r.source); return { ...f, valueSources: cleanValueSources(f.valueSources) }; };
-const withPrice = (w, r) => ({ ...withoutPriceSource(w), ...foundFields(r) });
+const withPrice = (w, r) => keepPrice({ ...withoutPriceSource(w), ...foundFields(r) }, w);
+/** `next` with its price added to the wine's price history; `prev` is the wine as stored, null for a new one. */
+const keepPrice = (next, prev) => recordPrice(next, prev, { today: isoDay(), currency: priceCurrency() });
 
 let priceRun = null; // { ctrl, auto, done } while many prices are being checked
 const pause = (ms, signal) => new Promise((r) => { const t = setTimeout(r, ms); signal.addEventListener('abort', () => { clearTimeout(t); r(); }, { once: true }); });
@@ -2193,17 +2226,19 @@ const marketRange = (entry, sizeMl) => {
 // Reads the label like "Add a bottle" does, finds it among the wines in the cellar, then opens the
 // same sheet as "Open": nothing leaves the inventory until that is confirmed. The photo isn't kept.
 let takeoutSeq = 0;
-async function readForTakeOut(big, sharp, say) {
+/** `ask` false: Claude only if its use was already allowed, else on this device without a question. */
+async function readForTakeOut(big, sharp, say, { ask = true } = {}) {
   const ocr = async () => {
     say('Loading text recognition…');
     const tbl = await getRefDb();
     const res = await ocrLabel(sharp, (p, phase) => say(phase === 'loading' ? 'Loading text recognition…' : 'Reading label…'),
       { score: (text) => (tbl ? ocrMatchScore(text, tbl) : 0) });
     const r = interpretReading(res, tbl);
-    return { text: [r.readText, ...(res.texts || [])].join('\n'), fields: r.fields, entry: r.entry };
+    return { text: [r.readText, ...(res.texts || [])].join('\n'), fields: r.fields, entry: r.entry, candidates: r.candidates };
   };
   if (readerMode() !== 'claude') return ocr(); // also when reading is off: this was asked for, and stays on the device
   if (!hasClaudeConsent()) {
+    if (!ask) return ocr();
     const choice = await askClaudeConsent();
     if (choice === 'cancel') return null;
     if (choice !== 'send') return ocr();
@@ -2279,6 +2314,127 @@ function setupTakeOut() {
   };
   $('#takeout-camera').addEventListener('change', onFile);
   $('#takeout-library').addEventListener('change', onFile);
+}
+
+// ---------- "Do I have this?" ----------
+// For standing in a shop: read a label, or type a name, and say what the cellar and history know of
+// it (js/cellarmatch.js doIHave). Changes nothing; the photo is kept only if the wine is then added.
+let haveSeq = 0;
+let haveRead = null; // the label last read, with its photo, for "Add this wine"
+/** The last rating and note of a wine's opened bottles, newest first: they may be from different days. */
+function lastOpened(entries) {
+  const list = [...entries].sort((a, b) => localDate(b.date) - localDate(a.date));
+  return { last: list[0], rated: list.find((c) => c.rating), noted: list.find((c) => c.notes) };
+}
+function haveRowHTML(w) {
+  const n = Number(w.quantity) || 0;
+  const { last, rated, noted } = lastOpened(w.entries || state.consumed.filter((c) => c.wineId === w.id));
+  const placed = slotSummary(findWineSlots(w, state.racks));
+  const where = [[w.location, w.bin].filter(Boolean).join(', '), placed].filter(Boolean).join(' · ');
+  const note = noted ? noted.notes.replace(/\s+/g, ' ') : '';
+  const inside = `<strong>${esc(wineTitle(w))} ${esc(vintageLabel(w))}</strong>
+    <span class="small">${w.id ? `${esc(`${Number(w.sizeMl) || 750} ml`)} · ` : ''}<b>${n ? `${num(n)} in cellar` : 'None left'}</b>${n && where ? ` · ${esc(where)}` : ''}</span>
+    ${n ? badge(readiness(w, today())) : ''}
+    ${last ? `<span class="small muted">Last opened ${esc(fmtDate(last.date))} ${rated ? starsRo(rated.rating) : ''}</span>` : ''}
+    ${note ? `<span class="small have-note">“${esc(note.length > 160 ? `${note.slice(0, 160).trim()}…` : note)}”</span>` : ''}`;
+  return `<li>${w.id ? `<button class="btn" type="button" data-id="${esc(w.id)}">${inside}</button>` : `<div class="have-gone">${inside}</div>`}</li>`;
+}
+function setupHave() {
+  const dlg = $('#dlg-have');
+  const input = $('#have-name');
+  const status = $('#have-status');
+  const list = $('#have-list');
+  const add = $('#have-add');
+  const say = (t) => { if (status.textContent !== t) status.textContent = t; };
+  const clear = () => { haveRead = null; list.replaceChildren(); add.hidden = true; say(''); };
+  const show = (read) => {
+    const r = doIHave([...state.wines, ...finishedOnly(state.consumed, state.wines)], read);
+    const f = read.fields || {};
+    const name = [f.producer, f.name, f.vintage].filter(Boolean).join(' ');
+    status.innerHTML = `<strong class="have-answer" data-answer="${esc(r.answer)}">${esc(r.headline)}</strong>
+      ${r.detail ? `<span>${esc(r.detail)}</span>` : ''}${name ? `<span class="small muted">Label read as: ${esc(name)}</span>` : ''}`;
+    list.innerHTML = r.groups.map(({ title, wines }) => `<h3>${esc(title)}</h3>
+      <ul class="takeout-list">${wines.slice(0, 8).map(haveRowHTML).join('')}</ul>${wines.length > 8 ? `<p class="small muted">And ${num(wines.length - 8)} more. Type more of the name to narrow it down.</p>` : ''}`).join('');
+    add.hidden = false;
+  };
+  $('#have-open').addEventListener('click', () => {
+    clear();
+    input.value = '';
+    rememberOpener();
+    dlg.showModal();
+  });
+  $('#have-close').addEventListener('click', () => dlg.close());
+  dlg.addEventListener('pointerdown', (e) => { dlg.pressedOnBackdrop = onBackdrop(e); });
+  dlg.addEventListener('click', (e) => { if (backdropClick(e)) dlg.close(); });
+  dlg.addEventListener('close', () => { haveSeq++; }); // a reading still running no longer counts
+  list.addEventListener('click', (e) => {
+    const b = e.target.closest('[data-id]');
+    if (!b) return;
+    dlg.close();
+    openWine(b.dataset.id);
+  });
+  const byName = debounce(() => {
+    const query = input.value.trim();
+    if (dlg.open && query.length > 1) show({ query });
+  }, 200);
+  input.addEventListener('input', () => {
+    haveSeq++; // typing replaces a photo still being read
+    if (input.value.trim().length < 2) clear(); else haveRead = null;
+    byName();
+  });
+  add.addEventListener('click', async () => {
+    const read = haveRead;
+    const query = input.value.trim();
+    dlg.close();
+    if (read) {
+      pendingPhoto = read.photo;
+      if (pendingPhoto) setPreview($('#capture-preview'), pendingPhoto, 'Label photo');
+      hideScanHelp();
+      if (!$('#add-form-host form')) showForm({});
+      const scanRef = read.entry ? { entry: read.entry } : read.candidates?.length ? { candidates: read.candidates } : null;
+      const form = $('#add-form-host form');
+      form.applyScan(read.fields, pendingPhoto, 'Filled in from the label. Check the details and save.', scanRef);
+      form.setValueNote(read.fields.valueUsd);
+      return;
+    }
+    const search = $('#ref-search-input');
+    search.value = query;
+    search.focus();
+    search.scrollIntoView({ block: 'center' });
+    search.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  const onFile = async (e) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    const seq = ++haveSeq;
+    const current = () => seq === haveSeq && dlg.open;
+    clear();
+    input.value = '';
+    say('Preparing the photo…');
+    try {
+      const [big, small, sharp] = await resizeImageSet(file, [[1280, 0.85], [640, 0.78], [2048, 0.9]]);
+      // The reader can't do two photos at once: wait for one being read for "Add a bottle".
+      const job = scanQueue.then(() => (current() ? readForTakeOut(big, sharp, (t) => { if (current()) say(t); }, { ask: false }) : null));
+      scanQueue = job.catch(() => {});
+      const read = await job;
+      if (!read || !current()) return;
+      const fields = { ...read.fields };
+      if (fields.value) { fields.valueUsd = fields.value; if (!currencyIsUsd()) delete fields.value; } // as when adding
+      const byClaude = !read.text;
+      if (byClaude && notALabel(fields)) { say('That doesn’t look like a wine label. Try another photo, or type its name.'); return; }
+      // Which wine of the table Claude's names mean, so the same wine under a slightly different name is found.
+      const entry = read.entry || (byClaude ? (await matchReference(fields))?.entry : null) || null;
+      if (!current()) return;
+      haveRead = { ...read, fields, entry, photo: isSafeImageDataUrl(small) ? small : null };
+      show({ ...haveRead, sureNames: byClaude });
+      status.focus();
+    } catch (err) {
+      if (current()) say(`Couldn’t read the label: ${String(err?.message || err).replace(/\.$/, '')}. Type its name instead.`);
+    }
+  };
+  $('#have-camera').addEventListener('change', onFile);
+  $('#have-library').addEventListener('change', onFile);
 }
 
 async function readOneLabel(seq, dataUrl, ocrUrl = dataUrl, forceMode = '') {
@@ -3259,7 +3415,7 @@ function wineForm(w, message, onSavedCb, onCancel = null) {
       if (lookupFields) delete w.windowImportedFrom;
     }
     const keepWindow = w.drinkFrom === data.drinkFrom && w.drinkBy === data.drinkBy;
-    const saved = {
+    let saved = {
       ...w, ...data,
       id: w.id || uid(),
       photo,
@@ -3281,6 +3437,8 @@ function wineForm(w, message, onSavedCb, onCancel = null) {
     if (saved.valueCheckedAt) saved.valueTriedAt = saved.valueCheckedAt;
     else if (w.id && priceKey(w) !== priceKey(saved)) delete saved.valueTriedAt;
     else if (w.id && w.valueUnlistedAt && !(Number(saved.value) > 0)) saved.valueUnlistedAt = w.valueUnlistedAt; // still the same wine, still unlisted
+    const afresh = !!w.id && !sameBottle(w, saved) && pricesOf(w, priceCurrency()).length > 1;
+    saved = keepPrice(saved, w.id ? w : null);
     // Reference match: the form's, its window worked out for the saved vintage and size.
     for (const k of REF_FIELDS) delete saved[k];
     if (ref) {
@@ -3327,6 +3485,7 @@ function wineForm(w, message, onSavedCb, onCancel = null) {
     askPersist();
     if (!saved.value) autoPrices({ force: true }); // saved before the shops answered
     onSaved(saved, !w.id && placed.length ? `Added ${wineTitle(saved)} · ${slotSummary(findWineSlots(saved, state.racks))}` : undefined);
+    if (afresh) toast('Saved. Its price history starts afresh, as the old prices were for another wine, vintage or size.');
   }
   return form;
 }
@@ -3785,7 +3944,7 @@ function setupSettings() {
       records = wines.map((w) => {
         const r = sanitizeWine({ type: 'Red', sizeMl: 750, ...w, photo: null, id: uid(), createdAt: now, updatedAt: now }, { now, seen });
         if (r && w.type) typed.add(r.id);
-        return r;
+        return r && keepPrice(r, null);
       }).filter(Boolean);
     } catch (err) {
       toast(`Couldn’t read that file: ${err.message || err}`, true);

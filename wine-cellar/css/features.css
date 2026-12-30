@@ -82,3 +82,22 @@
 .price-guess .price-guess-flag { font-weight: 700; font-size: 1.0625rem; }
 .price-guess .price-guess-range { font-style: italic; margin-bottom: 0.5rem; }
 .price-guess p:last-child { margin-bottom: 0; }
+
+/* "Do I have this?" */
+.have-name { display: grid; gap: 0.35rem; margin: 1rem 0 0; }
+.have-name input { min-width: 0; font-weight: 400; font-size: 1rem; }
+.have-status { margin: 1rem 0 0; display: grid; gap: 0.25rem; }
+.have-status:focus { outline: none; }
+.have-answer { font-size: 1.1875rem; line-height: 1.3; }
+#have-list h3 { margin: 1rem 0 0.5rem; font-size: 0.9375rem; }
+#have-list .takeout-list > li { min-width: 0; }
+#have-list .btn { justify-content: start; }
+#have-list .btn, .have-gone { font-weight: 400; overflow-wrap: anywhere; }
+.have-gone { display: grid; gap: 0.15rem; padding: 0.7rem 0.9rem; border: 1px solid var(--line); border-radius: var(--radius-sm); }
+.have-note { font-style: italic; }
+
+/* Price history in the wine sheet */
+.price-box .price-trend { margin-top: 0.5rem; }
+.price-history li strong { margin-right: 0.35rem; }
+.price-history .price-break { display: block; margin-top: 0.5rem; padding-top: 0.25rem; border-top: 1px dashed var(--text-2); font-size: 0.8125rem; }
+.price-history > p { margin-top: 0.5rem; }
