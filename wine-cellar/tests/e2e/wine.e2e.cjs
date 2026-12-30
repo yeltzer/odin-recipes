@@ -222,7 +222,6 @@ test('a second purchase: what would be lost is said, a separate entry suggested;
 
     // Opening one: $100 was paid, whatever it is worth now.
     await page.locator('.wine-row', { hasText: 'Home' }).locator('[data-drink]').first().click();
-    await page.getByRole('button', { name: 'Log it' }).click();
     await page.waitForTimeout(300);
     const [c] = await h.dbAll(page, 'consumed');
     assert.deepEqual([c.paid, c.price], [100, 250]);

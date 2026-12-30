@@ -17,7 +17,7 @@ export const EXPORT_COLUMNS = [
 /** Columns for exporting the history (consumed) list with toCSV. */
 export const HISTORY_EXPORT_COLUMNS = [
   ['date', 'Date'], ['wineLabel', 'Wine'], ['type', 'Type'], ['reason', 'Reason'], ['qty', 'Quantity'],
-  ['rating', 'Rating'], ['occasion', 'Occasion'], ['paid', 'Price paid'], ['price', 'Value when opened'], ['notes', 'Notes'],
+  ['rating', 'Rating'], ['occasion', 'Occasion'], ['paid', 'Price paid'], ['received', 'Price received (total)'], ['price', 'Value when opened'], ['notes', 'Notes'],
 ];
 
 /** Header name → comparable key: lower case, no accents, letters and digits only. */

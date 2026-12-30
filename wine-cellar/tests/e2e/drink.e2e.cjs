@@ -28,7 +28,7 @@ test('open a bottle with rating + notes: quantity drops, history logged, Undo re
     const bottlesBefore = h.num(await h.kpiValue(page, 'Bottles'));
     const row = await pickRow(page);
 
-    await page.locator(`#wine-list [data-drink="${row.id}"]`).click();
+    await page.locator(`#wine-list [data-dec="${row.id}"]`).click();
     const dlg = page.locator('#dlg-drink');
     await dlg.waitFor({ state: 'visible' });
     assert.match(await page.locator('#drink-wine').innerText(), new RegExp(`${row.qty} in cellar`));
@@ -71,7 +71,7 @@ test('history shows the entry with notes and stars; ↩ returns it to the cellar
     await h.openApp(page);
     await h.loadSample(page);
     const row = await pickRow(page);
-    await page.locator(`#wine-list [data-drink="${row.id}"]`).click();
+    await page.locator(`#wine-list [data-dec="${row.id}"]`).click();
     await page.locator('#drink-form [name=reason]').selectOption('gifted');
     await page.locator('#drink-form [name=qty]').fill('2');
     await page.locator('#drink-stars [data-n="5"]').click();
@@ -102,20 +102,20 @@ test('Esc, Cancel and backdrop close the drink dialog without logging', async ()
     const before = (await h.dbAll(page, 'consumed')).length;
     const dlg = page.locator('#dlg-drink');
 
-    await page.locator(`#wine-list [data-drink="${row.id}"]`).click();
+    await page.locator(`#wine-list [data-dec="${row.id}"]`).click();
     await dlg.waitFor({ state: 'visible' });
     await page.locator('#drink-form [name=notes]').fill('should not be saved');
     await page.keyboard.press('Escape');
     await dlg.waitFor({ state: 'hidden' });
 
-    await page.locator(`#wine-list [data-drink="${row.id}"]`).click();
+    await page.locator(`#wine-list [data-dec="${row.id}"]`).click();
     await dlg.waitFor({ state: 'visible' });
     // Re-opening resets the form
     assert.equal(await page.locator('#drink-form [name=notes]').inputValue(), '');
     await page.locator('#drink-cancel').click();
     await dlg.waitFor({ state: 'hidden' });
 
-    await page.locator(`#wine-list [data-drink="${row.id}"]`).click();
+    await page.locator(`#wine-list [data-dec="${row.id}"]`).click();
     await dlg.waitFor({ state: 'visible' });
     await page.mouse.click(5, 5); // outside the sheet
     await dlg.waitFor({ state: 'hidden' });
@@ -163,7 +163,7 @@ test('quantity in the dialog is capped at bottles in cellar', async () => {
     await h.openApp(page);
     await h.loadSample(page);
     const row = await pickRow(page, 2);
-    await page.locator(`#wine-list [data-drink="${row.id}"]`).click();
+    await page.locator(`#wine-list [data-dec="${row.id}"]`).click();
     assert.equal(await page.locator('#drink-form [name=qty]').getAttribute('max'), String(row.qty));
     // Typing more than in stock: the browser blocks submit (max constraint), nothing logged.
     await page.locator('#drink-form [name=qty]').fill(String(row.qty + 5));
@@ -174,14 +174,14 @@ test('quantity in the dialog is capped at bottles in cellar', async () => {
   });
 });
 
-// Regression: a double click on "Open" opened the drink sheet and the second click landed
+// Regression: a double click opened the drink sheet and the second click landed
 // on the ::backdrop and closed it. Backdrop clicks are now ignored just after opening.
-test('double click on Open leaves the drink dialog open', async () => {
+test('double click on − leaves the drink dialog open', async () => {
   await h.withApp(async ({ page }) => {
     await h.openApp(page);
     await h.loadSample(page);
     const row = await pickRow(page, 3);
-    await page.locator(`#wine-list [data-drink="${row.id}"]`).dblclick();
+    await page.locator(`#wine-list [data-dec="${row.id}"]`).dblclick();
     await page.waitForTimeout(300);
     assert.equal(await page.locator('#dlg-drink').evaluate((d) => d.open), true);
   });
@@ -193,7 +193,7 @@ test('double click on "Log it" logs exactly one bottle', async () => {
     await h.loadSample(page);
     const row = await pickRow(page, 3);
     const before = (await h.dbAll(page, 'consumed')).length;
-    await page.locator(`#wine-list [data-drink="${row.id}"]`).click();
+    await page.locator(`#wine-list [data-dec="${row.id}"]`).click();
     await page.locator('#dlg-drink').waitFor({ state: 'visible' });
     await page.getByRole('button', { name: 'Log it' }).dblclick();
     await page.locator('#dlg-drink').waitFor({ state: 'hidden' });

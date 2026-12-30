@@ -46,7 +46,7 @@ test('phone (390x844): every view, sheet and form fits without horizontal scroll
     await assertNoOverflow(page, 'edit form');
     await page.locator('#dlg-wine').getByRole('button', { name: 'Close' }).click();
     await page.locator('#dlg-wine').waitFor({ state: 'hidden' });
-    await page.locator(`#wine-list [data-drink="${id}"]`).click();
+    await page.locator(`#wine-list [data-dec="${id}"]`).click();
     await page.locator('#dlg-drink').waitFor({ state: 'visible' });
     await assertNoOverflow(page, 'drink sheet');
     const box = await page.locator('#dlg-drink').boundingBox();
@@ -97,7 +97,7 @@ test('offline: after the first visit the app boots from the service worker', asy
     assert.ok(await p2.locator('#history-list li').count() > 0);
     // Logging a bottle works offline (local only)
     const id = (await h.cellarRows(page))[0].id;
-    await page.locator(`#wine-list [data-drink="${id}"]`).click();
+    await page.locator(`#wine-list [data-dec="${id}"]`).click();
     await page.getByRole('button', { name: 'Log it' }).click();
     await h.waitToast(page, /left\./);
     await ctx.setOffline(false);
@@ -117,14 +117,13 @@ test('phone at 200% text: Undo is on screen, the wine name has room, nothing ove
     assert.ok(close.y < name.y + 60, 'close button stays at the top');
     await page.locator('#dlg-wine [data-close]').click();
     await page.locator('#plan-list [data-drink]').first().click();
-    await page.getByRole('button', { name: 'Log it' }).click();
     const undo = page.locator('#toast [data-undo]');
     await undo.waitFor();
     await page.waitForTimeout(300);
     const u = await undo.boundingBox();
     assert.ok(u.x >= 0 && u.x + u.width <= 390 && u.y >= 0 && u.y + u.height <= 844, JSON.stringify(u));
     await undo.click();
-    await h.waitToast(page, /./);
+    await h.waitToast(page, /Put back/);
     assert.equal((await h.dbAll(page, 'consumed')).length, await page.evaluate(async () => (await import('./js/sample.js')).SAMPLE_CONSUMED((await import('./js/sample.js')).SAMPLE_WINES.map((w, i) => ({ ...w, id: String(i) }))).length));
   });
 });
@@ -150,7 +149,7 @@ test('date boxes stay in their column and clear of the box beside them', async (
     await h.nav(page, 'add');
     await check('#add-form-host [name=purchaseDate]');
     await h.nav(page, 'cellar');
-    await page.locator('#wine-list [data-drink]').first().click();
+    await page.locator('#wine-list [data-dec]').first().click();
     await check('#drink-form [name=date]');
   });
 });

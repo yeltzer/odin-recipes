@@ -9,6 +9,7 @@ import { searchReference, ocrMatchScore } from './refsearch.js';
 import { interpretReading } from './labeltext.js';
 import { matchCellar } from './cellarmatch.js';
 import { searchWines, searchHistory } from './cellarsearch.js';
+import { ANSWERS, amount, askAbout, bottlePlaces, editEntry, holdsSlot, qtyLimits, returnEntry, takeOut, undoTakeOut } from './history.js';
 import { FOODS, pickTonight, pickReason, servingTip } from './picks.js';
 import { createBackup, parseRepo, tokenProblem } from './backup.js';
 import { lookupWindow, lookupToWineFields, estimateLookupCost, formatCost } from './lookup.js';
@@ -20,10 +21,10 @@ import { ABROAD, AT_WINERY, MORE_SHOPS, ROUGH_YEARS, SHOPS, WINERIES_ABROAD, sho
 import { resizeImage, resizeImageSet, ocrLabel, claudeReadLabel, terminateOcr, BOTTLE_SIZES } from './label.js';
 import { barChart, proportionBars, dataTable, lineChart } from './charts.js';
 import { toCSV, parseCSV, rowsToWines, readTextFile, HISTORY_EXPORT_COLUMNS } from './csv.js';
-import { sanitizeBackup, sanitizeWine, isSafeImageDataUrl, cleanWindowSources, cleanValueSources, cleanHttpUrl } from './sanitize.js';
+import { sanitizeBackup, sanitizeWine, isSafeImageDataUrl, cleanWindowSources, cleanValueSources, cleanHttpUrl, CONSUMED_REASONS } from './sanitize.js';
 import { SAMPLE_WINES, SAMPLE_CONSUMED } from './sample.js';
 import {
-  sanitizeRacks, occupancy, renderStorageMap, renderRackEditor, findWineSlots, autoPlace, removeSlotsOnConsume,
+  sanitizeRacks, occupancy, renderStorageMap, renderRackEditor, findWineSlots, autoPlace,
   unplacedCount, trimSlotsToQuantity, repairSlots, importFromLocationText, slotKey, slotName, RACKS_SETTING,
 } from './racks.js';
 import { planToEvents, toICS, ICS_FILENAME, ICS_MIME, ICS_MODES } from './ics.js';
@@ -152,6 +153,7 @@ async function init() {
   setupCopyReminder();
   setupPrices();
   setupDrinkDialog();
+  setupAskCard();
   setupTakeOut();
   setupPicks();
   setupHistorySearch();
@@ -491,7 +493,7 @@ function rerender() {
 
 // ---------- Focus helpers ----------
 // Lists are re-rendered with innerHTML, so focus is remembered as a selector, not a node.
-const FOCUS_KEYS = ['open', 'drink', 'inc', 'dec', 'bucket', 'food', 'undo'];
+const FOCUS_KEYS = ['open', 'drink', 'inc', 'dec', 'bucket', 'food', 'edit', 'undo'];
 function focusSelector(el) {
   if (!el || el === document.body || el.closest('dialog')) return null;
   if (el.id) return `#${CSS.escape(el.id)}`;
@@ -621,6 +623,7 @@ function renderDashboard() {
   } else {
     renderPlan(wines, now);
   }
+  renderAskCard();
   renderPicks(wines, now);
   renderCharts(wines, now);
   renderCopyReminder();
@@ -725,7 +728,7 @@ function planItem({ wine: w, count, due, window: win }, now) {
     </button>
     ${badge(r)}
     <span class="plan-qty"><strong>${num(count)}</strong> of ${num(w.quantity)}<span class="sr-only"> bottles to open ${period}</span></span>
-    <button class="btn btn-sm" data-drink="${id}">Open one<span class="sr-only"> bottle of ${esc(wineTitle(w))}</span></button>
+    <button class="btn btn-sm" data-drink="${id}">Drank it<span class="sr-only">: ${esc(wineTitle(w))}</span></button>
   </li>`;
 }
 
@@ -752,6 +755,56 @@ function badge(r) {
 // What to open tonight
 function setupHistorySearch() {
   $('#h-search').addEventListener('input', debounce(renderHistory, 120));
+}
+
+// ---------- "How was it?" ----------
+let askQuietUntil = 0; // after an answer, no other question for a while
+const isSample = (w) => w.sample === true || SAMPLE_IDS.has(`${w.producer}|${w.name}|${w.vintage}`);
+function renderAskCard() {
+  const card = $('#ask-card');
+  const own = new Set(state.wines.filter((w) => !isSample(w)).map((w) => w.id));
+  const c = Date.now() < askQuietUntil ? null : askAbout(state.consumed, { now: today(), skip: (x) => !own.has(x.wineId) });
+  if (c && !card.hidden && card.dataset.entry === c.id) return; // a note may be half typed
+  card.hidden = !c;
+  card.dataset.entry = c?.id || '';
+  $('#ask-note').value = '';
+  if (c) $('#ask-wine').textContent = `${c.wineLabel || 'Wine'}, ${localDate(c.date).toLocaleDateString(undefined, { weekday: 'long', month: 'short', day: 'numeric' })}`;
+}
+function setupAskCard() {
+  const card = $('#ask-card');
+  $('#ask-answers').innerHTML = ANSWERS.map(([k, label]) => `<button class="btn btn-sm" type="button" data-answer="${k}">${esc(label)}</button>`).join('');
+  let busy = false;
+  const settle = async (rating) => {
+    if (busy) return;
+    busy = true;
+    try {
+      // The entry may have been rated, edited or returned in another tab meanwhile.
+      const cur = await db.get('consumed', card.dataset.entry);
+      const note = $('#ask-note').value.trim();
+      if (cur) {
+        const next = { ...cur, notes: [cur.notes, note].filter(Boolean).join('\n') };
+        if (rating) next.rating = rating; else next.noAsk = true;
+        await db.put('consumed', next);
+        state.consumed = state.consumed.map((x) => (x.id === next.id ? next : x));
+        if (rating || note) toast(rating ? `Saved: ${plural(rating, 'star')}${note ? ' and your note' : ''}. You can change it in History.` : 'Note saved.');
+      }
+      askQuietUntil = Date.now() + 3 * 3600000;
+      $('#dash-title').tabIndex = -1;
+      $('#dash-title').focus({ preventScroll: true });
+      rerender();
+    } catch (err) {
+      dbError(err, 'save that');
+    } finally {
+      busy = false;
+    }
+  };
+  $('#ask-answers').addEventListener('click', (e) => {
+    const a = ANSWERS.find(([k]) => k === e.target.closest('[data-answer]')?.dataset.answer);
+    if (a) settle(a[2]);
+  });
+  $('#ask-close').addEventListener('click', () => settle(0));
+  // An app left open on the dashboard counts as visited again when it is brought back.
+  document.addEventListener('visibilitychange', () => { if (!document.hidden && currentView() === 'dashboard') renderAskCard(); });
 }
 
 function setupPicks() {
@@ -795,7 +848,7 @@ function renderPicks(wines, now) {
           <span class="row-sub">${esc([w.varietal || w.type, where].filter(Boolean).join(', '))}</span>
           <span class="row-sub">${badge(p.readiness)}${p.match ? ' <span class="match">Classic match</span>' : ''}</span>
         </button>
-        <button class="btn btn-sm" data-drink="${id}">Open<span class="sr-only"> ${esc(wineTitle(w))}</span></button>
+        <button class="btn btn-sm" data-drink="${id}">Drank it<span class="sr-only">: ${esc(wineTitle(w))}</span></button>
       </li>`;
     }
     return `<li class="pick pick-main" data-id="${id}">
@@ -806,7 +859,7 @@ function renderPicks(wines, now) {
         <p class="pick-why">${esc(pickReason(p, opts))}</p>
         <p class="muted small">${esc(servingTip(w, now))}</p>
         <div class="btn-row">
-          <button class="btn btn-primary" data-drink="${id}">Open this one<span class="sr-only">: ${esc(wineTitle(w))}</span></button>
+          <button class="btn btn-primary" data-drink="${id}">Drank it<span class="sr-only">: ${esc(wineTitle(w))}</span></button>
           ${picks.length > 1 ? '<button class="btn" type="button" data-pick-next>Not this one</button>' : ''}
         </div>
       </div>
@@ -1197,13 +1250,13 @@ function wineRow(w, now) {
       <span class="qty-n">${num(w.quantity)}<span class="sr-only"> in cellar</span></span>
       <button class="qty-btn" type="button" data-inc="${id}" aria-label="Add a bottle" title="Add a bottle">+</button>
     </div>
-    <button class="btn btn-sm" type="button" data-drink="${id}" ${gone ? 'disabled' : ''}>Open<span class="sr-only"> ${esc(wineTitle(w))}</span></button>
+    <button class="btn btn-sm" type="button" data-drink="${id}" ${gone ? 'disabled' : ''}>Drank it<span class="sr-only">: ${esc(wineTitle(w))}</span></button>
   </li>`;
 }
 
 function bindWineRows(root) {
   $$('[data-open]', root).forEach((b) => b.addEventListener('click', () => openWine(b.dataset.open)));
-  $$('[data-drink]', root).forEach((b) => b.addEventListener('click', () => openDrink(b.dataset.drink)));
+  $$('[data-drink]', root).forEach((b) => b.addEventListener('click', () => quickDrink(b.dataset.drink)));
   $$('[data-inc]', root).forEach((b) => b.addEventListener('click', () => changeQty(b.dataset.inc, 1)));
   $$('[data-dec]', root).forEach((b) => b.addEventListener('click', () => openDrink(b.dataset.dec)));
 }
@@ -1811,9 +1864,9 @@ function openWine(id, focusAct = null, { slot = null } = {}) {
       <div class="lookup-panel" id="price-panel-detail" aria-live="polite" hidden></div></section>
     ${where.length ? `<p class="small find-where" id="wine-where"><strong>In:</strong> ${esc(slotSummary(where, 6))}${loose ? `. ${esc(plural(loose, 'bottle'))} not placed` : ''}</p>` : ''}
     ${w.notes ? `<p class="notes">${esc(w.notes)}</p>` : ''}
-    ${hist.length ? `<h3>Opened</h3><ul class="mini-history">${hist.map((c) => `<li><span>${esc(fmtDate(c.date))}</span> ${c.rating ? starsRo(c.rating) : ''} <span class="muted">${esc(reasonLabel(c.reason))}${qtySuffix(c.qty)}</span>${c.notes ? `<p>${esc(c.notes)}</p>` : ''}</li>`).join('')}</ul>` : ''}
+    ${hist.length ? `<h3>Opened</h3><ul class="mini-history">${hist.map((c) => `<li><span>${esc(fmtDate(c.date))}</span> ${c.rating ? starsRo(c.rating) : ''} <span class="muted">${esc(whatHappened(c))}</span>${c.notes ? `<p>${esc(c.notes)}</p>` : ''}</li>`).join('')}</ul>` : ''}
     <div class="btn-row">
-      <button class="btn btn-primary" type="button" data-act="drink" ${w.quantity > 0 ? '' : 'disabled'}>Open a bottle</button>
+      <button class="btn btn-primary" type="button" data-act="drink" ${w.quantity > 0 ? '' : 'disabled'}>Drank it</button>
       <button class="btn" type="button" data-act="edit">Edit</button>
       <button class="btn" type="button" data-act="add">+1 bottle</button>
       ${state.racks.length && w.quantity > 0 ? `<button class="btn" type="button" data-act="find" id="btn-find-map">${where.length ? 'Find in map' : 'Place in map'}</button>` : ''}
@@ -1822,7 +1875,7 @@ function openWine(id, focusAct = null, { slot = null } = {}) {
   const dlg = $('#dlg-wine');
   body.querySelector('[data-close]').onclick = () => dlg.close();
   // Opened from a map slot: that bottle is the one that comes out.
-  body.querySelector('[data-act="drink"]').onclick = () => { dlg.close(); openDrink(id, slot); };
+  body.querySelector('[data-act="drink"]').onclick = () => { dlg.close(); quickDrink(id, slot); };
   body.querySelector('[data-act="find"]')?.addEventListener('click', async () => {
     const cur = state.wines.find((x) => x.id === id);
     if (!cur) return;
@@ -1914,7 +1967,7 @@ function openWine(id, focusAct = null, { slot = null } = {}) {
   }
   body.querySelector('[data-act="delete"]').onclick = async () => {
     const notes = hist.length ? ` and its ${hist.length} history ${hist.length === 1 ? 'entry' : 'entries'}` : '';
-    if (!confirm(`Delete ${wineTitle(w)} ${vintageLabel(w)}${notes}? This can’t be undone.\n\nTo log bottles you drank, use “Open a bottle” instead.`)) return;
+    if (!confirm(`Delete ${wineTitle(w)} ${vintageLabel(w)}${notes}? This can’t be undone.\n\nTo log bottles you drank, use “Drank it” instead.`)) return;
     try {
       await db.deleteWine(id, hist.map((c) => c.id)); // wine and its history go together, or not at all
     } catch (err) {
@@ -2031,6 +2084,8 @@ function windowBar(w, win, now) {
 }
 
 const reasonLabel = (r) => ({ drank: 'Drank', gifted: 'Gifted', sold: 'Sold', spoiled: 'Spoiled' }[r] || 'Drank');
+/** "Sold ×2 for $90". */
+const whatHappened = (c) => `${reasonLabel(c.reason)}${qtySuffix(c.qty)}${c.reason === 'sold' && amount(c.received) !== null ? ` for ${money(c.received)}` : ''}`;
 
 // ---------- Add / edit ----------
 let pendingPhoto = null;
@@ -3366,6 +3421,8 @@ function readForm(form) {
 // ---------- Drink dialog ----------
 let drinkTarget = null;
 let drinkSlot = null; // the map slot the drink sheet was opened from, if any
+let drinkEntry = null; // id of the history entry being changed, if any
+let drinkEntryQty = 0; // its number of bottles when the sheet opened
 function setupDrinkDialog() {
   const stars = $('#drink-stars');
   // A radio group: Tab lands on it once, arrow keys pick the rating, clicking the
@@ -3395,12 +3452,25 @@ function setupDrinkDialog() {
     setRating(Math.min(5, Math.max(0, to)), true);
   });
   $('#drink-cancel').addEventListener('click', () => $('#dlg-drink').close('cancel'));
+  form.reason.addEventListener('change', syncDrinkFields);
+  form.qty.addEventListener('input', syncDrinkFields);
+  const which = $('#dlg-which');
+  $('#which-cancel').addEventListener('click', () => which.close());
+  which.addEventListener('pointerdown', (e) => { which.pressedOnBackdrop = onBackdrop(e); });
+  which.addEventListener('click', (e) => { if (backdropClick(e)) which.close(); });
   $('#dlg-drink').addEventListener('close', async () => {
     const dlg = $('#dlg-drink');
     const id = drinkTarget;
     const fromSlot = drinkSlot;
     drinkTarget = null; // a stale target can never be logged by a later close
     drinkSlot = null;
+    const entryId = drinkEntry;
+    drinkEntry = null;
+    if (entryId) {
+      if (dlg.returnValue === 'ok') await saveEntry(entryId);
+      setTimeout(restoreFocus, 0);
+      return;
+    }
     const known = state.wines.find((x) => x.id === id);
     const w = dlg.returnValue === 'ok' && known ? await freshWine(id) : null;
     if (!w || !(Number(w.quantity) > 0)) {
@@ -3410,48 +3480,128 @@ function setupDrinkDialog() {
     }
     const f = $('#drink-form');
     const qty = Math.max(1, Math.min(Math.floor(Number(f.qty.value)) || 1, Number(w.quantity) || 1));
-    const entry = {
-      id: uid(), wineId: w.id, date: f.date.value || isoDay(), qty, reason: f.reason.value,
+    const from = f.from.value ? JSON.parse(f.from.value) : null; // one bottle, picked from the list of places
+    await logBottles(w, {
+      date: f.date.value || isoDay(), qty, reason: f.reason.value,
       rating: Number(f.rating.value) || null, notes: f.notes.value.trim(), occasion: f.occasion.value.trim(),
-      wineLabel: `${wineTitle(w)} ${vintageLabel(w)}`, type: w.type, price: w.value || w.purchasePrice || null,
-      ...(Number(w.purchasePrice) > 0 ? { paid: Number(w.purchasePrice) } : {}),
-    };
-    // Free the bottle's slot in the storage map (computed from the count before
-    // opening). The history entry remembers it, so Undo can put the bottle back.
-    const { slots, freed } = removeSlotsOnConsume(w, qty, { prefer: fromSlot || 'unplaced' });
-    if (freed.length) entry.slots = freed;
-    const opened = { ...w, quantity: Math.max(0, Number(w.quantity) - qty), updatedAt: new Date().toISOString() };
-    if (w.slots) opened.slots = slots;
+      ...(f.reason.value === 'sold' && amount(f.received.value) !== null ? { received: amount(f.received.value) } : {}),
+    }, qty === 1 && from ? from : fromSlot);
+  });
+}
+/** What putting bottles back needs to know about the storage map. */
+const mapNow = () => ({ racks: state.racks, occ: occupancy(state.racks, state.wines) });
+const freedText = (freed) => (freed.length ? ` Freed ${slotSummary(findWineSlots({ quantity: freed.length, slots: freed }, state.racks))}.` : '');
+/** Take bottles out and log it, with Undo. `w` must be fresh from the database. Resolves true if saved. */
+async function logBottles(w, details, prefer = null, { offerDetails = false } = {}) {
+  const now = new Date().toISOString();
+  const entry = {
+    id: uid(), wineId: w.id, rating: null, notes: '', occasion: '', ...details, loggedAt: now,
+    wineLabel: `${wineTitle(w)} ${vintageLabel(w)}`, type: w.type, price: w.value || w.purchasePrice || null,
+    ...(Number(w.purchasePrice) > 0 ? { paid: Number(w.purchasePrice) } : {}),
+  };
+  // Free the bottle's slot in the storage map. The history entry remembers it,
+  // so Undo and "Return to cellar" can put the bottle back.
+  const { wine: opened, freed } = takeOut(w, entry.qty, { prefer, now });
+  if (freed.length) entry.slots = freed;
+  try {
+    await db.putWineAndConsumed(opened, entry); // count and history change together
+  } catch (err) {
+    dbError(err, 'log that bottle');
+    setTimeout(restoreFocus, 0);
+    return false;
+  }
+  setWine(opened);
+  state.consumed.push(entry);
+  rerender();
+  restoreFocus();
+  const what = `${reasonLabel(entry.reason)}${entry.qty > 1 ? ` ${entry.qty} bottles of` : ':'} ${wineTitle(opened)}`;
+  toast(`${what}. ${num(opened.quantity)} left.${freedText(freed)}`, false, async () => {
+    const cur = state.wines.some((x) => x.id === w.id) && await freshWine(w.id);
+    const logged = await db.get('consumed', entry.id).catch(() => null);
+    if (!cur || !logged) return; // already returned from History, or the wine was deleted
+    const back = undoTakeOut(cur, { before: w, after: opened, entry: logged }, mapNow());
     try {
-      await db.putWineAndConsumed(opened, entry); // count and history change together
+      await db.putWineAndConsumed(back, logged, { removeEntry: true });
     } catch (err) {
-      dbError(err, 'log that bottle');
-      setTimeout(restoreFocus, 0);
+      dbError(err, 'undo');
       return;
     }
-    setWine(opened);
-    state.consumed.push(entry);
+    setWine(back);
+    state.consumed = state.consumed.filter((c) => c.id !== entry.id);
     rerender();
-    restoreFocus();
-    const what = `${reasonLabel(entry.reason)}${qty > 1 ? ` ${qty} bottles of` : ':'} ${wineTitle(opened)}`;
-    const freedText = freed.length ? ` Freed ${slotSummary(findWineSlots({ quantity: freed.length, slots: freed }, state.racks))}.` : '';
-    toast(`${what}. ${num(opened.quantity)} left.${freedText}`, false, async () => {
-      if (!state.consumed.some((c) => c.id === entry.id)) return; // already returned from History
-      const cur = state.wines.some((x) => x.id === entry.wineId) && await freshWine(entry.wineId);
-      if (!cur) return;
-      const back = returnToCellar(cur, entry);
-      try {
-        await db.putWineAndConsumed(back, entry, { removeEntry: true });
-      } catch (err) {
-        dbError(err, 'undo');
-        return;
-      }
-      setWine(back);
-      state.consumed = state.consumed.filter((c) => c.id !== entry.id);
-      rerender();
-      toast(`Put back: ${wineTitle(back)}. ${num(back.quantity)} in cellar.`);
-    });
+    toast(`Put back: ${wineTitle(back)}. ${num(back.quantity)} in cellar.`);
+  }, offerDetails ? { label: 'Add details', run: () => editHistory(entry.id) } : null);
+  return true;
+}
+
+let quickAt = -Infinity;
+/** One tap: one bottle, drunk today. Asks only when the storage map can't tell which bottle it was. */
+async function quickDrink(id, slot = null) {
+  // A second tap straight after is a slip, even if the list has moved another wine under the finger.
+  if (performance.now() - quickAt < 900) return;
+  quickAt = performance.now();
+  rememberOpener();
+  let w = state.wines.find((x) => x.id === id);
+  if (!w || !(Number(w.quantity) > 0)) return;
+  let from = holdsSlot(w, slot) ? slot : null;
+  if (!from && bottlePlaces(w, state.racks).length > 1) {
+    const picked = await askWhichBottle(w);
+    if (!picked) { restoreFocus(); return; }
+    from = picked.slot;
+  }
+  w = await freshWine(id);
+  if (!w || !(Number(w.quantity) > 0) || (from && !holdsSlot(w, from))) {
+    toast('That wine changed in another tab. Nothing was logged.', true);
+    await reloadState();
+    return;
+  }
+  await logBottles(w, { date: isoDay(), qty: 1, reason: 'drank' }, from, { offerDetails: true });
+}
+/** Resolves the place picked ({ slot, label }), or null if the question was closed. */
+function askWhichBottle(w) {
+  const dlg = $('#dlg-which');
+  const places = bottlePlaces(w, state.racks);
+  $('#which-wine').textContent = `${wineTitle(w)} ${vintageLabel(w)}`;
+  $('#which-list').innerHTML = places.map((p, i) => `<li><button class="btn" type="button" data-place="${i}">${esc(p.label)}</button></li>`).join('');
+  let picked = null;
+  const shown = performance.now();
+  $('#which-list').onclick = (e) => {
+    const b = e.target.closest('[data-place]');
+    if (!b || e.detail > 1 || performance.now() - shown < 350) return; // the tail of a double tap picks nothing
+    picked = places[Number(b.dataset.place)];
+    dlg.close();
+  };
+  return new Promise((resolve) => {
+    dlg.addEventListener('close', () => resolve(picked), { once: true });
+    dlg.showModal();
   });
+}
+
+/** Save the changed history entry in the drink sheet, moving bottles in or out of stock to match. */
+async function saveEntry(id) {
+  const f = $('#drink-form');
+  const old = await db.get('consumed', id).catch(() => null);
+  const w = old && state.wines.some((x) => x.id === old.wineId) ? await freshWine(old.wineId) : null;
+  if (!old || (Number(old.qty) || 1) !== drinkEntryQty) {
+    toast('That entry changed in another tab. Nothing was saved.', true);
+    await reloadState();
+    return;
+  }
+  const { entry, wine, freed } = editEntry(old, w, {
+    date: f.date.value || old.date, qty: Number(f.qty.value), reason: f.reason.value,
+    rating: Number(f.rating.value) || null, notes: f.notes.value.trim(), occasion: f.occasion.value.trim(),
+    received: f.received.value,
+  }, mapNow());
+  try {
+    if (wine) await db.putWineAndConsumed(wine, entry); else await db.put('consumed', entry);
+  } catch (err) {
+    dbError(err, 'save the changes');
+    return;
+  }
+  if (wine) setWine(wine);
+  state.consumed = state.consumed.map((c) => (c.id === id ? entry : c));
+  rerender();
+  toast(`Saved: ${entry.wineLabel || 'wine'}.${wine ? ` ${num(wine.quantity)} in cellar.${freedText(freed)}` : ''}`);
 }
 function paintStars() {
   const n = Number($('#drink-form').rating.value) || 0;
@@ -3463,35 +3613,56 @@ function paintStars() {
     s.tabIndex = k === Math.max(1, n) ? 0 : -1;
   });
 }
-/**
- * The wine with a history entry's bottles put back: quantity up, and each slot
- * they left re-taken if it is still free (bottles whose slot was filled in the
- * meantime stay unplaced).
- */
-function returnToCellar(w, entry) {
-  const n = Number(entry.qty) || 1;
-  const back = { ...w, quantity: Math.min(MAX_BOTTLES, (Number(w.quantity) || 0) + n), updatedAt: new Date().toISOString() };
-  if (Array.isArray(entry.slots) && entry.slots.length) {
-    const occ = occupancy(state.racks, state.wines);
-    const free = entry.slots.filter((s) => !occ.has(slotKey(s)));
-    if (free.length) back.slots = [...trimSlotsToQuantity(w), ...free];
-  }
-  return back;
+/** "Price received" only for a sale, "Which bottle" only for one bottle; hidden fields can't block the form. */
+function syncDrinkFields() {
+  const f = $('#drink-form');
+  const show = (sel, input, on) => { $(sel).hidden = !on; input.disabled = !on; };
+  show('#drink-received', f.received, f.reason.value === 'sold');
+  show('#drink-from', f.from, f.from.options.length > 1 && Number(f.qty.value) === 1);
 }
 
-function openDrink(id, slot = null) {
+/** Change a history entry in the drink sheet. */
+function editHistory(entryId) {
+  const c = state.consumed.find((x) => x.id === entryId);
+  if (c) openDrink(c.wineId, null, c);
+}
+/** The drink sheet: for bottles about to be logged, or to change a history `entry`. */
+function openDrink(id, slot = null, entry = null) {
   const w = state.wines.find((x) => x.id === id);
-  if (!w || !(w.quantity > 0)) return;
+  if (!entry && (!w || !(w.quantity > 0))) return;
   drinkTarget = id;
   drinkSlot = slot;
+  drinkEntry = entry?.id || null;
   const f = $('#drink-form');
   f.reset();
   f.date.value = isoDay();
   f.date.max = isoDay();
-  f.qty.max = w.quantity;
+  f.qty.min = 1;
+  f.qty.max = w?.quantity ?? '';
   f.rating.value = '';
+  const places = entry || slot ? [] : bottlePlaces(w, state.racks);
+  f.from.innerHTML = places.length > 1 ? `<option value="">Not sure</option>${places.filter((p) => p.slot).map((p) => `<option value="${esc(JSON.stringify(p.slot))}">${esc(p.label)}</option>`).join('')}` : '';
+  if (entry) {
+    const { min, max } = qtyLimits(entry, w);
+    drinkEntryQty = Number(entry.qty) || 1;
+    f.qty.min = min;
+    f.qty.max = max;
+    f.qty.value = drinkEntryQty;
+    f.date.value = entry.date;
+    if (entry.date > f.date.max) f.date.max = entry.date;
+    f.reason.value = CONSUMED_REASONS.includes(entry.reason) ? entry.reason : 'drank';
+    f.rating.value = clampRating(entry.rating) || '';
+    f.occasion.value = entry.occasion || '';
+    f.notes.value = entry.notes || '';
+    f.received.value = entry.received ?? '';
+  }
+  $('#drink-title').textContent = entry ? 'Edit this entry' : 'Open a bottle';
+  $('#drink-save').textContent = entry ? 'Save' : 'Log it';
+  $('#drink-qty-hint').hidden = !entry;
+  $('#drink-qty-hint').textContent = w ? 'Changing the number of bottles also changes how many are in your cellar.' : 'This wine is no longer in your cellar, so only the history changes.';
+  syncDrinkFields();
   paintStars();
-  $('#drink-wine').textContent = `${wineTitle(w)} ${vintageLabel(w)} (${w.quantity} in cellar)`;
+  $('#drink-wine').textContent = w ? `${wineTitle(w)} ${vintageLabel(w)} (${w.quantity} in cellar)` : entry.wineLabel || 'Wine';
   const dlg = $('#dlg-drink');
   dlg.returnValue = '';
   rememberOpener();
@@ -3537,19 +3708,20 @@ function renderHistory() {
         ${exists
           ? `<button class="row-title linkish" type="button" data-open="${esc(c.wineId)}">${esc(c.wineLabel || 'Wine')}</button>`
           : `<span class="row-title">${esc(c.wineLabel || 'Wine')}</span> <span class="muted small">(deleted)</span>`}
-        <div class="row-sub">${esc(reasonLabel(c.reason))}${qtySuffix(c.qty)}${c.occasion ? ` at ${esc(c.occasion)}` : ''} ${c.rating ? starsRo(c.rating) : ''}</div>
+        <div class="row-sub">${esc(whatHappened(c))}${c.occasion ? ` at ${esc(c.occasion)}` : ''} ${c.rating ? starsRo(c.rating) : ''}</div>
         ${c.notes ? `<p class="h-notes">${esc(c.notes)}</p>` : ''}
       </div>
-      ${exists ? `<button class="icon-btn" type="button" data-undo="${esc(c.id)}" title="Return to cellar" aria-label="Return ${esc(c.wineLabel || 'this bottle')} to the cellar">↩</button>` : ''}
+      <div class="h-acts"><button class="icon-btn" type="button" data-edit="${esc(c.id)}" title="Edit" aria-label="Edit the entry for ${esc(c.wineLabel || 'this bottle')}, ${esc(fmtDate(c.date))}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 17.2V21h3.8L17.8 9.9l-3.7-3.7zM20.7 7a1 1 0 0 0 0-1.4l-2.3-2.3a1 1 0 0 0-1.4 0l-1.8 1.8 3.7 3.7z"/></svg></button>${exists ? `<button class="icon-btn" type="button" data-undo="${esc(c.id)}" title="Return to cellar" aria-label="Return ${esc(c.wineLabel || 'this bottle')} to the cellar">↩</button>` : ''}</div>
     </li>`;
   }).join('') : '<li class="empty">Bottles you open, gift or sell will appear here with your notes and ratings.</li>';
   $$('#history-list [data-open]').forEach((b) => b.addEventListener('click', () => state.wines.some((w) => w.id === b.dataset.open) && openWine(b.dataset.open)));
+  $$('#history-list [data-edit]').forEach((b) => b.addEventListener('click', () => editHistory(b.dataset.edit)));
   $$('#history-list [data-undo]').forEach((b) => b.addEventListener('click', async () => {
     const c = state.consumed.find((x) => x.id === b.dataset.undo);
     const n = Number(c?.qty) || 1;
     if (!c || !confirm(`Put ${n === 1 ? 'this bottle' : `these ${n} bottles`} of ${c.wineLabel || 'wine'} back in the cellar and delete this history entry?`)) return;
     const w = state.wines.some((x) => x.id === c.wineId) ? await freshWine(c.wineId) : null;
-    const back = w && returnToCellar(w, c);
+    const back = w && returnEntry(w, c, mapNow());
     try {
       if (back) await db.putWineAndConsumed(back, c, { removeEntry: true });
       else await db.delete('consumed', c.id);
@@ -3992,7 +4164,7 @@ function setupRefBulk() {
 async function loadSample() {
   if (state.wines.length && !confirm(`Add ${SAMPLE_WINES.length} sample wines to your existing cellar? You can delete them one by one later.`)) return;
   const now = new Date().toISOString();
-  const wines = SAMPLE_WINES.map((w) => ({ ...w, id: uid(), createdAt: now, updatedAt: now }));
+  const wines = SAMPLE_WINES.map((w) => ({ ...w, sample: true, id: uid(), createdAt: now, updatedAt: now }));
   const consumed = SAMPLE_CONSUMED(wines);
   try {
     if (!state.wines.length && !state.consumed.length) {
@@ -4034,19 +4206,25 @@ function download(name, content, type) {
 // ---------- Toast ----------
 let toastTimer;
 let toastMs = 3000;
-function toast(msg, isError = false, undo = null) {
+function toast(msg, isError = false, undo = null, more = null) {
   const t = $('#toast');
   t.className = `toast show ${isError ? 'error' : ''}`;
   // Toasts with an action stay up longer, can be dismissed, and say where else to undo
   // (a screen-reader user may not reach the button in time).
   t.innerHTML = `<span>${esc(msg)}${undo ? '<span class="sr-only"> You can also undo this from History.</span>' : ''}</span>`
-    + `${undo ? '<button class="btn-text" type="button" data-undo>Undo</button><button class="toast-close" type="button" aria-label="Dismiss">×</button>' : ''}`;
+    + (undo ? `<button class="btn-text" type="button" data-undo>Undo</button>${more ? `<button class="btn-text" type="button" data-more>${esc(more.label)}</button>` : ''}<button class="toast-close" type="button" aria-label="Dismiss">×</button>` : '');
   if (undo) {
-    t.querySelector('[data-undo]').onclick = () => {
-      t.className = 'toast';
-      clearTimeout(toastTimer);
-      undo();
+    const act = (sel, run) => {
+      const b = t.querySelector(sel);
+      if (b) b.onclick = (e) => {
+        if (e.detail > 1) return; // the second click of a double click on what was here before
+        t.className = 'toast';
+        clearTimeout(toastTimer);
+        run();
+      };
     };
+    act('[data-undo]', undo);
+    act('[data-more]', more?.run);
     t.querySelector('.toast-close').onclick = () => {
       t.className = 'toast';
       clearTimeout(toastTimer);

@@ -145,7 +145,7 @@ test("tonight: one bottle, not a faded one; Not this one moves on; a group is to
     // The pick comes before the plan on the page.
     const y = async (s) => (await page.locator(s).boundingBox()).y;
     assert.ok(await y('#pick-title') < await y('#plan-title'));
-    await main.getByRole('button', { name: /Open this one/ }).click();
-    await page.locator('#dlg-drink').waitFor({ state: 'visible' });
+    await main.getByRole('button', { name: /Drank it/ }).click();
+    await h.waitToast(page, /Drank: .* left/);
   });
 });

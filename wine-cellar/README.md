@@ -43,7 +43,7 @@ The ideas below are common across the category. Cellarbook's code, text, data an
 | CellarTracker, InVintory | **Drinking windows**, estimated or set by you | Every wine gets an estimate from about 145 style rules (Barolo, classified Bordeaux, Mosel Spätlese, Vouvray, NV Champagne…), adjusted for price tier and large formats. Type your own window or accept Claude's to override it. The detail view draws the window on a timeline with *peak* and *now* markers. |
 | CellarTracker (drink-up reminders), InVintory (entering prime) | **When to drink** | **Dashboard → Drink plan.** Each wine's remaining bottles are spread across what's left of its window. For example, 12 bottles with three years left works out to about one a quarter. The result is grouped into **Past window**, **This quarter**, **Next quarter**, **Within a year** and **Later**, with "open one" buttons. Windows are guidance, not a guarantee: storage and bottles vary. |
 | CellarTracker | **Readiness status** | Badges for *Hold*, *Nearly ready*, *Ready*, *At peak*, *Drink soon* and *Past window*. Each has an icon and a label, so the status isn't shown by colour alone. |
-| All | **Take bottles out**, with tasting notes | **Open** on any bottle logs *drank, gifted, sold* or *spoiled*, with date, 1–5 stars, occasion and notes. An Undo toast appears, and every history entry can be returned to the cellar. |
+| All | **Take bottles out**, with tasting notes | **Drank it** logs one bottle, drunk today, in one tap, with **Undo** and **Add details**. If the wine is in several places on the storage map, it asks which one came out. **−** opens the full sheet for *drank, gifted, sold* or *spoiled*, several bottles, another date, 1–5 stars, occasion, notes and what a sale brought in. In **History**, every entry can be edited (changing the number of bottles moves them in or out of the cellar) or returned to the cellar. Some hours after a bottle, or on the next visit, the dashboard asks **How was it?** once. |
 | InVintory | **Analytics** | KPI tiles (bottles, estimated value, ready-to-drink share, opened this year with average rating). A *cellar mix* chart by type. A *when windows close* chart by year. *Bottles opened* over the last 12 months. Every chart has a table view. |
 | VinoCell | **Food pairing** | **Pick a bottle for tonight.** Pick a dish (steak, fish, pasta, spicy, cheese…) and, if you like, how many people. It suggests one bottle, with where it is, why, and how to serve it; "Not this one" moves on and other ideas are one tap away. Bottles past their window come last. Pairings are general guidance. |
 | All | **Quick add** | **Add.** Wine, year, bottles, type and place; everything else is under "More details". "Save and add next" keeps the place and purchase date for the next bottle. |
@@ -196,6 +196,7 @@ wine-cellar/
   js/cellarmatch.js     which bottle in the cellar a label is (pure, tested)
   js/cellarsearch.js    search over the cellar and history (pure, tested)
   js/picks.js           tonight's bottle: which one and why (pure, tested)
+  js/history.js         taking bottles out, editing history entries, which bottle to ask about (pure, tested)
   js/estimates.js       rough ranges for wines no shop lists; never prices (tested)
   js/valuehistory.js    cellar value by month, snapshots, stats (pure, tested)
   js/csv.js             CSV import/export (CellarTracker/Vivino/InVintory column aliases, encodings)
@@ -217,6 +218,7 @@ wine-cellar/
     data-erase.test.mjs                     eraseEverything() against an in-memory IndexedDB stand-in
     data-integration.test.mjs               backups with units, slots and value history; quantity cap
     racks.test.mjs, ics.test.mjs, valuehistory.test.mjs   storage map, calendar export, value history
+    history.test.mjs                        taking bottles out and back, editing entries, "How was it?"
     e2e/                                    browser end-to-end suite (run.sh; Playwright)
     logic.test.mjs                          windows and label parsing basics
 ```

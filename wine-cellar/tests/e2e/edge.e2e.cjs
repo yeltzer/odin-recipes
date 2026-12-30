@@ -79,7 +79,7 @@ test('edge data (0 qty, NV, emoji, RTL, long names, HTML) renders safely everywh
       }
       // Drink the NV wine, check history label
       const nv = (await h.cellarRows(page)).find((r) => r.title === 'NV House Brut NV');
-      await page.locator(`#wine-list [data-drink="${nv.id}"]`).click();
+      await page.locator(`#wine-list [data-dec="${nv.id}"]`).click();
       await page.getByRole('button', { name: 'Log it' }).click();
       await h.waitToast(page, /2 left/);
       await h.nav(page, 'history');
@@ -227,7 +227,7 @@ test('history dates are correct west of UTC', async () => {
     await page.locator('#add-form-host button[type=submit]').click();
     await page.waitForFunction(() => !document.getElementById('view-cellar').hidden);
     const id = (await h.cellarRows(page))[0].id;
-    await page.locator(`#wine-list [data-drink="${id}"]`).click();
+    await page.locator(`#wine-list [data-dec="${id}"]`).click();
     await page.locator('#drink-form [name=date]').fill(`${Y}-01-01`);
     await page.getByRole('button', { name: 'Log it' }).click();
     await page.locator('#dlg-drink').waitFor({ state: 'hidden' });
@@ -253,7 +253,7 @@ test('two tabs: a stale tab does not overwrite the other tab\'s changes', async 
     await b.goto(`${h.baseUrl}/#cellar`);
     await h.waitBooted(b);
     const row = (await h.cellarRows(page)).find((r) => r.qty >= 3);
-    await page.locator(`#wine-list [data-drink="${row.id}"]`).click();
+    await page.locator(`#wine-list [data-dec="${row.id}"]`).click();
     await page.getByRole('button', { name: 'Log it' }).click();
     await h.waitToast(page, /left\./); // tab A: qty - 1
     await b.locator(`#wine-list [data-inc="${row.id}"]`).click();

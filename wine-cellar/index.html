@@ -51,6 +51,14 @@
           </div>
         </div>
         <div class="kpis" id="kpis"></div>
+        <section class="notice ask-card" id="ask-card" aria-labelledby="ask-title" hidden>
+          <div class="ask-head">
+            <div><h2 id="ask-title">How was it?</h2><p id="ask-wine"></p></div>
+            <button class="icon-btn" type="button" id="ask-close" aria-label="Don’t ask about this bottle" title="Don’t ask about this bottle">×</button>
+          </div>
+          <input id="ask-note" type="text" maxlength="1000" aria-label="Note (optional)" placeholder="Add a note (optional)" autocomplete="off" />
+          <div class="btn-row" id="ask-answers"></div>
+        </section>
 
         <section class="panel tonight" aria-labelledby="pick-title">
           <div class="panel-head"><h2 id="pick-title">Pick a bottle for tonight</h2>
@@ -458,6 +466,9 @@
             </select>
           </label>
           <label>Bottles <input name="qty" type="number" inputmode="numeric" min="1" step="1" value="1" required /></label>
+          <p class="muted small span-4 drink-hint" id="drink-qty-hint" hidden></p>
+          <label class="span-4" id="drink-from" hidden>Which bottle <select name="from"></select></label>
+          <label class="span-4" id="drink-received" hidden><span>Price received <span class="muted small">(in total, optional)</span></span> <input name="received" type="number" inputmode="decimal" min="0" max="100000000" step="0.01" /></label>
           <label>Date <input name="date" type="date" required /></label>
           <fieldset class="stars-field">
             <legend id="drink-stars-legend">Your rating <span class="muted small">(optional)</span></legend>
@@ -469,9 +480,19 @@
         </div>
         <div class="btn-row end">
           <button class="btn btn-ghost" type="button" id="drink-cancel">Cancel</button>
-          <button class="btn btn-primary" type="submit" value="ok">Log it</button>
+          <button class="btn btn-primary" type="submit" value="ok" id="drink-save">Log it</button>
         </div>
       </form>
+    </dialog>
+
+    <!-- One-tap "Drank it" when the wine is in more than one place on the storage map -->
+    <dialog id="dlg-which" class="sheet sheet-sm" aria-labelledby="which-title">
+      <div class="sheet-body">
+        <h2 id="which-title">Which one came out?</h2>
+        <p class="muted" id="which-wine"></p>
+        <ul class="takeout-list" id="which-list"></ul>
+        <div class="btn-row end"><button class="btn btn-ghost" type="button" id="which-cancel">Cancel</button></div>
+      </div>
     </dialog>
 
     <!-- Permission to send label photos to Anthropic (asked before the first Claude scan) -->
