@@ -33,6 +33,7 @@ import { planToEvents, toICS, ICS_FILENAME, ICS_MIME, ICS_MODES } from './ics.js
 import {
   reconstructSeries, takeSnapshot, upsertSnapshot, sanitizeSnapshots, mergeSnapshots, SNAPSHOTS_KEY,
 } from './valuehistory.js';
+import { createNav, createScrollMemory, isDirty, markClean } from './sheets.js';
 
 // ---------- Cross-tab sync ----------
 // Every successful write tells the app's other open tabs, which reload their
@@ -179,7 +180,7 @@ async function init() {
   setupDialogs();
   setupToast();
   if (channel) channel.onmessage = debounce(() => reloadState().catch((err) => console.error(err)), 60);
-  route();
+  nav.start();
   if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
     navigator.serviceWorker.register('sw.js').catch(() => {});
   }
@@ -452,12 +453,23 @@ function currentView() {
   return VIEWS.includes(v) ? v : 'dashboard';
 }
 function setupNav() {
-  window.addEventListener('hashchange', route);
+  window.addEventListener('popstate', nav.arrived);
+  window.addEventListener('hashchange', nav.arrived);
 }
+const nav = createNav({
+  win: window,
+  isOpen: () => !!document.querySelector('dialog[open]'),
+  closeTop: () => closeSheet(openSheets().at(-1)),
+  closeAll: () => openSheets().reverse().every(closeSheet),
+  route,
+});
+const scrolls = createScrollMemory();
+let scrollKey = ''; // the page on screen, as scroll positions know it
 /** Navigate; re-renders even when already on that view (no hashchange fires then). */
 function go(view) {
-  if (currentView() === view) rerender();
-  else location.hash = `#${view}`;
+  if (currentView() === view) { rerender(); return; }
+  scrolls.forget(view); // sent there by something new: start at the top
+  nav.navigate(`#${view}`);
 }
 function renderView(v) {
   if (v === 'dashboard') renderDashboard();
@@ -466,28 +478,31 @@ function renderView(v) {
   if (v === 'history') renderHistory();
   if (v === 'settings') renderSettings();
 }
-function route() {
+function route({ back = false } = {}) {
+  scrolls.save(scrollKey, window.scrollY);
   const v = currentView();
   const changed = v !== lastView;
   if (!isMapRoute()) state.mapFind = null; // "Find in map" lasts while the map is open
   const first = lastView === null;
   lastView = v;
-  // Back/forward or a tab change while a sheet is open: close it (cancel, nothing logged).
-  $$('dialog[open]').forEach((d) => d.close());
   $$('.view').forEach((s) => { s.hidden = s.id !== `view-${v}`; });
   $$('.tabs a').forEach((a) => {
     if (a.dataset.view === v) a.setAttribute('aria-current', 'page');
     else a.removeAttribute('aria-current');
   });
   renderView(v);
+  const key = isMapRoute() ? 'cellar/map' : v;
+  const moved = key !== scrollKey;
+  scrollKey = key;
   if (changed) {
-    window.scrollTo(0, 0);
     // Land keyboard and screen-reader users at the new view's heading.
     if (!first) {
       const h = $(`#view-${v} h1`);
       if (h) { h.tabIndex = -1; h.focus({ preventScroll: true }); }
     }
   }
+  // A tab comes back where it was left, and so does the list after Back from the map.
+  if (changed || (back && moved)) window.scrollTo(0, scrolls.get(key));
 }
 /** Re-render the current view in place: keeps scroll position and keyboard focus. */
 function rerender() {
@@ -537,24 +552,58 @@ function setupDialogs() {
   // A backdrop click closes a sheet only if the press also started on the
   // backdrop, and never as the second click of a double click (a double click
   // on "Open" would otherwise close the sheet its first click opened).
-  for (const d of [wineDlg, drinkDlg]) {
+  for (const d of [wineDlg, drinkDlg, $('#dlg-takeout'), $('#dlg-which')]) {
     d.addEventListener('pointerdown', (e) => { d.pressedOnBackdrop = onBackdrop(e); });
+    d.addEventListener('click', (e) => { if (backdropClick(e)) closeSheet(d); });
   }
   wineDlg.addEventListener('close', () => { cancelSheetLookup(); setTimeout(restoreFocus, 0); });
-  // Tap outside the detail sheet to close it (not the edit form: that could lose typing).
-  wineDlg.addEventListener('click', (e) => {
-    if (backdropClick(e) && !wineDlg.querySelector('form')) wineDlg.close();
+  // Every sheet, however it is opened: tell the history code, and note what it opened with.
+  const seen = new MutationObserver((changes) => {
+    for (const d of new Set(changes.map((c) => c.target))) {
+      const i = sheetOrder.indexOf(d);
+      if (i >= 0) sheetOrder.splice(i, 1);
+      if (d.open) { sheetOrder.push(d); markClean(d); }
+    }
+    nav.sync();
   });
-  // Esc on the edit form: ask before throwing away what was typed.
-  wineDlg.addEventListener('cancel', (e) => {
-    if (!confirmDiscard()) e.preventDefault();
+  $$('dialog').forEach((d) => {
+    seen.observe(d, { attributes: true, attributeFilter: ['open'] });
+    // Chrome lets a second Esc or Android Back close a dialog without asking the page. Turned off:
+    // Esc is handled below, and Android Back is then an ordinary Back.
+    d.setAttribute('closedby', 'none');
+    d.addEventListener('cancel', (e) => {
+      if (e.target !== d) return; // a photo picker's own cancel
+      e.preventDefault();
+      closeSheet(d);
+    });
   });
-  drinkDlg.addEventListener('click', (e) => { if (backdropClick(e)) drinkDlg.close('cancel'); });
+  document.addEventListener('keydown', (e) => {
+    const top = openSheets().at(-1);
+    if (e.key !== 'Escape' || e.defaultPrevented || e.isComposing || !top) return;
+    e.preventDefault();
+    closeSheet(top);
+  });
+  // A link to another page of the app from inside a sheet.
+  document.addEventListener('click', (e) => {
+    const a = e.target.closest?.('dialog[open] a[href^="#"]');
+    if (!a || e.defaultPrevented || e.ctrlKey || e.metaKey || e.shiftKey || e.button) return;
+    e.preventDefault();
+    if (openSheets().reverse().every(closeSheet)) nav.navigate(a.getAttribute('href'));
+  });
 }
-/** True if the wine sheet may close: no edit form with unsaved changes, or the user agreed to discard them. */
-function confirmDiscard() {
-  const form = $('#dlg-wine form.wine-form');
-  return !form?.isDirty?.() || confirm('Discard the changes you made to this wine?');
+const sheetOrder = []; // open sheets, the one on top last
+const openSheets = () => sheetOrder.filter((d) => d.open);
+/** True if this sheet may close: nothing typed in it, or the person agreed to discard it. */
+function mayClose(dlg) {
+  return !isDirty(dlg) || confirm(dlg.id === 'dlg-wine'
+    ? 'Discard the changes you made to this wine?\n\nCancel keeps them here to finish.'
+    : 'Discard what you entered?\n\nCancel keeps it here to finish.');
+}
+/** Close a sheet without saving, asking first if that would lose typing. True if it closed. */
+function closeSheet(dlg) {
+  if (!mayClose(dlg)) return false;
+  dlg.close('cancel');
+  return true;
 }
 function onBackdrop(e) {
   if (e.target !== e.currentTarget || !e.clientX) return false; // keyboard "clicks" have no coordinates
@@ -1901,9 +1950,11 @@ function openWine(id, focusAct = null, { slot = null } = {}) {
   ].filter(([, v]) => v);
   const where = findWineSlots(w, state.racks);
   const loose = unplacedCount(w);
+  const dlg = $('#dlg-wine');
   const body = $('#dlg-wine-body');
+  const keepScroll = dlg.open && body.dataset.wine === id ? $('.sheet-scroll', body)?.scrollTop || 0 : 0;
   body.dataset.wine = id;
-  body.innerHTML = `
+  body.innerHTML = `<div class="sheet-scroll">
     <div class="detail-head">
       ${safePhoto(w) ? `<img class="detail-photo" src="${esc(safePhoto(w))}" alt="Label of ${esc(wineTitle(w))}" />` : thumb(w)}
       <div>
@@ -1930,14 +1981,18 @@ function openWine(id, focusAct = null, { slot = null } = {}) {
     ${w.notes ? `<p class="notes">${esc(w.notes)}</p>` : ''}
     ${hist.length ? `<h3>Opened</h3><ul class="mini-history">${hist.map((c) => `<li><span>${esc(fmtDate(c.date))}</span> ${c.rating ? starsRo(c.rating) : ''} <span class="muted">${esc(whatHappened(c))}</span>${c.notes ? `<p>${esc(c.notes)}</p>` : ''}</li>`).join('')}</ul>` : ''}
     <div class="btn-row">
+      ${state.racks.length && w.quantity > 0 ? `<button class="btn" type="button" data-act="find" id="btn-find-map">${where.length ? 'Find in map' : 'Place in map'}</button>` : ''}
+      <button class="btn btn-danger btn-ghost" type="button" data-act="delete">Delete</button>
+    </div>
+    </div>
+    <div class="sheet-actions">
       <button class="btn btn-primary" type="button" data-act="drink" ${w.quantity > 0 ? '' : 'disabled'}>Drank it</button>
       <button class="btn" type="button" data-act="edit">Edit</button>
       <button class="btn" type="button" data-act="add">+1 bottle</button>
-      ${state.racks.length && w.quantity > 0 ? `<button class="btn" type="button" data-act="find" id="btn-find-map">${where.length ? 'Find in map' : 'Place in map'}</button>` : ''}
-      <button class="btn btn-danger btn-ghost" type="button" data-act="delete">Delete</button>
     </div>`;
-  const dlg = $('#dlg-wine');
-  body.querySelector('[data-close]').onclick = () => dlg.close();
+  setActionBar(dlg, $('.sheet-actions', body));
+  $('.sheet-scroll', body).scrollTop = keepScroll;
+  body.querySelector('[data-close]').onclick = () => closeSheet(dlg);
   // Opened from a map slot: that bottle is the one that comes out.
   body.querySelector('[data-act="drink"]').onclick = () => { dlg.close(); quickDrink(id, slot); };
   body.querySelector('[data-act="find"]')?.addEventListener('click', async () => {
@@ -1964,9 +2019,10 @@ function openWine(id, focusAct = null, { slot = null } = {}) {
     state.mapFind = id;
     findFocusPending = true;
     dlg.close();
-    if (isMapRoute()) rerender(); else location.hash = '#cellar/map';
+    scrolls.forget('cellar/map');
+    if (isMapRoute()) rerender(); else nav.navigate('#cellar/map');
   });
-  body.querySelector('[data-act="add"]').onclick = async () => { if (await changeQty(id, 1)) openWine(id, 'add'); };
+  body.querySelector('[data-act="add"]').onclick = async () => { if (await changeQty(id, 1) && dlg.open && body.dataset.wine === id) openWine(id, 'add'); };
   body.querySelector('[data-act="edit"]').onclick = () => { dlg.close(); editWine(id); };
   body.querySelector('[data-price="detail"]').onclick = (e) => startPriceLookup({
     wine: () => state.wines.find((x) => x.id === id) || w,
@@ -2052,6 +2108,18 @@ function openWine(id, focusAct = null, { slot = null } = {}) {
   if (!dlg.open) { rememberOpener(); dlg.showModal(); }
   const actSel = { lookup: '[data-lookup="detail"]', price: '[data-price="detail"]', match: '[data-ref-match]', unmatch: '[data-ref-unmatch]' }[focusAct] || `[data-act="${focusAct}"]`;
   if (focusAct) body.querySelector(actSel)?.focus();
+}
+
+const ACTION_BAR_MAX = 0.2; // of the window's height
+/** Keep a sheet's action bar in view below its content, unless it is too tall (large text, a phone on its side): then it scrolls with the page. */
+const barSize = new ResizeObserver(([entry]) => {
+  const bar = entry.target;
+  bar.closest('dialog')?.classList.toggle('bar-scrolls', bar.offsetHeight > window.innerHeight * ACTION_BAR_MAX);
+});
+function setActionBar(dlg, bar) {
+  barSize.disconnect();
+  dlg.classList.toggle('has-bar', !!bar);
+  if (bar) barSize.observe(bar);
 }
 
 /** First element of an HTML string. */
@@ -2365,15 +2433,11 @@ function setupTakeOut() {
     dlg.showModal();
   }));
   $('#takeout-cancel').addEventListener('click', () => dlg.close());
-  // Tap outside to close, like the other sheets.
-  dlg.addEventListener('pointerdown', (e) => { dlg.pressedOnBackdrop = onBackdrop(e); });
-  dlg.addEventListener('click', (e) => { if (backdropClick(e)) dlg.close(); });
   $('#takeout-find').addEventListener('click', () => {
     dlg.close();
     const search = () => { $('#f-search').focus(); $('#f-search').select(); };
     if (currentView() === 'cellar' && !isMapRoute()) { search(); return; }
-    window.addEventListener('hashchange', search, { once: true }); // after route() has shown the list
-    location.hash = '#cellar';
+    nav.navigate('#cellar', search);
   });
   dlg.addEventListener('close', () => { takeoutSeq++; }); // a reading still running no longer counts
   const onFile = async (e) => {
@@ -2675,13 +2739,14 @@ function editWine(id) {
   const dlg = $('#dlg-wine');
   const body = $('#dlg-wine-body');
   body.dataset.wine = '';
+  setActionBar(dlg, null);
   body.innerHTML = `<div class="detail-head"><h2 id="dlg-wine-title">Edit ${esc(wineTitle(w))}</h2><button class="icon-btn close" type="button" aria-label="Close" data-close>×</button></div>`;
-  body.querySelector('[data-close]').onclick = () => { if (confirmDiscard()) dlg.close(); };
+  body.querySelector('[data-close]').onclick = () => closeSheet(dlg);
   body.appendChild(wineForm(w, '', (saved, msg) => {
     dlg.close(); rerender(); openWine(id);
     // In the sheet itself: a toast would be behind it.
     if (msg) sheetNote(msg);
-  }, () => openWine(id)));
+  }, () => { if (mayClose(dlg)) openWine(id); }));
   if (!dlg.open) dlg.showModal();
   body.querySelector('input[name=producer]').focus();
 }
@@ -3552,13 +3617,10 @@ function setupDrinkDialog() {
     e.preventDefault();
     setRating(Math.min(5, Math.max(0, to)), true);
   });
-  $('#drink-cancel').addEventListener('click', () => $('#dlg-drink').close('cancel'));
+  $('#drink-cancel').addEventListener('click', () => closeSheet($('#dlg-drink')));
   form.reason.addEventListener('change', syncDrinkFields);
   form.qty.addEventListener('input', syncDrinkFields);
-  const which = $('#dlg-which');
-  $('#which-cancel').addEventListener('click', () => which.close());
-  which.addEventListener('pointerdown', (e) => { which.pressedOnBackdrop = onBackdrop(e); });
-  which.addEventListener('click', (e) => { if (backdropClick(e)) which.close(); });
+  $('#which-cancel').addEventListener('click', () => closeSheet($('#dlg-which')));
   $('#dlg-drink').addEventListener('close', async () => {
     const dlg = $('#dlg-drink');
     const id = drinkTarget;
@@ -4130,6 +4192,7 @@ function setupSettings() {
       return;
     }
     announce();
+    scrolls.forget();
     Object.assign(state, {
       wines: [], consumed: [], settings: { ...DEFAULT_SETTINGS }, racks: [], valueSnapshots: [], mapFind: null,
       planBucket: 'thisQ', planBucketChosen: false, food: 'any',

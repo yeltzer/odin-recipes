@@ -116,9 +116,11 @@ test('back/forward navigation switches views and closes open sheets', async () =
     await page.waitForFunction(() => !document.getElementById('view-cellar').hidden);
     await page.locator('#wine-list [data-open]').first().click();
     await page.locator('#dlg-wine[open]').waitFor();
+    await page.evaluate(() => history.back());
+    await page.waitForFunction(() => !document.querySelector('dialog[open]'));
+    assert.ok(await page.locator('#view-cellar').isVisible(), 'back closes the sheet and stays on the page');
     await page.goBack();
     await page.waitForFunction(() => !document.getElementById('view-dashboard').hidden);
-    assert.equal(await page.locator('dialog[open]').count(), 0, 'sheet closed on back');
     await page.goForward();
     await page.waitForFunction(() => !document.getElementById('view-cellar').hidden);
     assert.equal(await page.locator('.tabs a[aria-current="page"]').getAttribute('data-view'), 'cellar');

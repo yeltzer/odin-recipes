@@ -197,6 +197,7 @@ wine-cellar/
   js/pricelookup.js     price fields, which prices are due, and the optional Claude price search (tested)
   js/cellarmatch.js     which bottle in the cellar a label is (pure, tested)
   js/cellarsearch.js    search over the cellar and history (pure, tested)
+  js/sheets.js          sheets and the Back button, unsaved typing, scroll positions (tested)
   js/picks.js           tonight's bottle: which one and why (pure, tested)
   js/history.js         taking bottles out, editing history entries, which bottle to ask about (pure, tested)
   js/placement.js       keeps location text and storage map in step (pure, tested)
@@ -226,6 +227,7 @@ wine-cellar/
     e2e/                                    browser end-to-end suite (run.sh; Playwright)
     newyear.test.mjs                        rough windows ease over New Year, exact ones don't; status, plan and calendar agree
     placement.test.mjs, sizes.test.mjs      location against the map; bottle size labels
+    sheets.test.mjs                         sheets and the Back button, scroll positions
     logic.test.mjs                          windows and label parsing basics
 ```
 
