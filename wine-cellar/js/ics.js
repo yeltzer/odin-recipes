@@ -18,8 +18,9 @@
 // its 9:00 alarm in the past, or not at all.
 import {
   bottleCount, effectiveWindow, scheduleBottles, quarterOf, quarterStart, quarterEnd, addQuarters, quarterLabel,
-  parseVintage,
+  parseVintage, isPastWindow,
 } from './windows.js';
+import { sizeLabel } from './sizes.js';
 
 export const ICS_MODES = ['quarterly', 'perBottle'];
 export const ICS_FILENAME = 'cellarbook-plan.ics';
@@ -50,9 +51,6 @@ function quarterEventDate(q, earliest) {
   return next <= quarterEnd(q) ? next : earliest;
 }
 
-/** True once the whole of the window's last year has gone by (as windows.js). */
-const isPastWindow = (win, today) => today >= new Date(win.to + 1, 0, 1);
-
 // ---------- Hashing (stable UIDs) ----------
 
 /** 64-bit FNV-1a style hash as 16 hex chars; stable across runs and platforms. */
@@ -75,15 +73,16 @@ const makeUid = (...parts) => `${hashString(parts.join('|'))}@${UID_DOMAIN}`;
 function wineLabel(w) {
   const title = [w.producer, w.name].map((s) => (s == null ? '' : String(s).trim())).filter(Boolean).join(' ') || 'Untitled wine';
   const v = parseVintage(w.vintage);
-  return `${title} ${v == null ? 'NV' : v}`;
+  return [`${title} ${v == null ? 'NV' : v}`, sizeLabel(w.sizeMl)].filter(Boolean).join(', ');
 }
 function whereLabel(w) {
   return [w.location, w.bin].map((s) => (s == null ? '' : String(s).trim())).filter(Boolean).join(', ');
 }
 const bottles = (n) => `${n} bottle${n === 1 ? '' : 's'}`;
 
-function itemLine(it, today) {
-  const closes = it.closes < today.getFullYear() ? `window closed ${it.closes}` : `window closes ${it.closes}`;
+/** `about`: the year is an estimate, so the window ends around it. */
+function itemLine(it, past = false) {
+  const closes = `window ${past ? 'closed' : 'closes'} ${it.about ? 'around ' : ''}${it.closes}`;
   return `${it.count}× ${it.label} (${closes})${it.where ? ` — ${it.where}` : ''}`;
 }
 
@@ -101,7 +100,7 @@ function itemLine(it, today) {
  * @param {'quarterly'|'perBottle'} [opts.mode='quarterly']
  * @returns {Array<{uid:string, date:string, title:string, description:string,
  *   alarm:string, kind:'asap'|'quarter'|'bottle', count:number,
- *   items:Array<{wineId, label, count, closes:number, where:string}>, quarter?:string}>}
+ *   items:Array<{wineId, label, count, closes:number, about?:boolean, where:string}>, quarter?:string}>}
  *   Sorted by date. `date` is a local 'YYYY-MM-DD'.
  */
 export function planToEvents(wines, today = new Date(), opts = {}) {
@@ -118,7 +117,7 @@ export function planToEvents(wines, today = new Date(), opts = {}) {
   for (const wine of Array.isArray(wines) ? wines : []) {
     if (!wine || typeof wine !== 'object' || !bottleCount(wine)) continue;
     const win = effectiveWindow(wine, today);
-    const base = { wineId: wine.id ?? '', label: wineLabel(wine), where: whereLabel(wine), closes: win.to };
+    const base = { wineId: wine.id ?? '', label: wineLabel(wine), where: whereLabel(wine), closes: win.to, ...(win.softTo ? { about: true } : {}) };
     const dates = scheduleBottles(wine, today, { consumed });
     if (isPastWindow(win, today)) {
       asap.push({ ...base, count: dates.length });
@@ -145,7 +144,7 @@ export function planToEvents(wines, today = new Date(), opts = {}) {
         items: asap,
         title: `Cellarbook: ${bottles(asapCount)} best enjoyed soon`,
         description: [`These are past their suggested drinking window. Best enjoyed soon.`, '',
-          ...asap.map((it) => itemLine(it, today))].join('\n'),
+          ...asap.map((it) => itemLine(it, true))].join('\n'),
         alarm: `Best enjoyed soon: ${bottles(asapCount)}`,
       });
     }
@@ -157,7 +156,7 @@ export function planToEvents(wines, today = new Date(), opts = {}) {
       for (const s of scheduled) {
         if (s.date < qs || s.date > qe) continue;
         const key = `${s.wineId}\u0000${s.label}`;
-        const it = byWine.get(key) || { wineId: s.wineId, label: s.label, where: s.where, closes: s.closes, count: 0, first: s.date };
+        const it = byWine.get(key) || { wineId: s.wineId, label: s.label, where: s.where, closes: s.closes, ...(s.about ? { about: true } : {}), count: 0, first: s.date };
         it.count++;
         if (s.date < it.first) it.first = s.date;
         byWine.set(key, it);
@@ -177,7 +176,7 @@ export function planToEvents(wines, today = new Date(), opts = {}) {
         items,
         title: `Cellarbook: ${bottles(count)} to enjoy this quarter`,
         description: [`Your drink plan for ${label}: ${bottles(count)} to enjoy this quarter.`, '',
-          ...items.map((it) => itemLine(it, today))].join('\n'),
+          ...items.map((it) => itemLine(it))].join('\n'),
         alarm: `${bottles(count)} to enjoy this quarter (${label})`,
       });
     }
@@ -190,7 +189,7 @@ export function planToEvents(wines, today = new Date(), opts = {}) {
         count: it.count,
         items: [it],
         title: `Cellarbook: ${it.count > 1 ? `${it.count}× ` : ''}${it.label}, best enjoyed soon`,
-        description: ['Past its suggested drinking window. Best enjoyed soon.', '', itemLine(it, today)].join('\n'),
+        description: ['Past its suggested drinking window. Best enjoyed soon.', '', itemLine(it, true)].join('\n'),
         alarm: `Best enjoyed soon: ${it.label}`,
       });
     }
@@ -198,7 +197,7 @@ export function planToEvents(wines, today = new Date(), opts = {}) {
     for (const s of scheduled) {
       const date = ymd(s.date);
       const key = `${s.wineId}\u0000${s.label}\u0000${date}`;
-      const ev = byDay.get(key) || { wineId: s.wineId, label: s.label, where: s.where, closes: s.closes, count: 0, date };
+      const ev = byDay.get(key) || { wineId: s.wineId, label: s.label, where: s.where, closes: s.closes, ...(s.about ? { about: true } : {}), count: 0, date };
       ev.count++;
       byDay.set(key, ev);
     }
@@ -211,7 +210,7 @@ export function planToEvents(wines, today = new Date(), opts = {}) {
         count: s.count,
         items: [item],
         title: `Cellarbook: ${s.count > 1 ? `${s.count}× ` : ''}${s.label} to enjoy`,
-        description: ['Suggested by your Cellarbook drink plan.', '', itemLine(item, today)].join('\n'),
+        description: ['Suggested by your Cellarbook drink plan.', '', itemLine(item)].join('\n'),
         alarm: `${s.label} to enjoy`,
       });
     }

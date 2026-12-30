@@ -711,7 +711,7 @@ export function effectiveWindow(w, today = new Date()) {
     return {
       from: ref.from, to: ref.to, peak: ref.peak, manual: false, source, rough: ref.rough,
       basis: `Cellarbook reference: typical window for ${ref.label || 'this wine'}${ref.note}`,
-      vintageQuality: ref.vintageQuality,
+      vintageQuality: ref.vintageQuality, softFrom: softStart(w, ref.from, today), softTo: true,
     };
   }
   const stored = storedYears(w);
@@ -740,10 +740,53 @@ export function effectiveWindow(w, today = new Date()) {
   else if (stored.to != null) basis = `${STORED_END[src]}; start estimated (${est.basis})`;
   else basis = est.basis;
   const rulesOnly = stored.from == null && stored.to == null;
+  const guess = !STRONG_SOURCES.has(source);
   return {
     from, to, peak, manual, basis, vintageQuality: rulesOnly ? est.vintageQuality : null,
     source, rough: !manual || source === 'claude',
+    softFrom: (guess || stored.from == null) && softStart(w, from, today),
+    softTo: guess || stored.to == null,
   };
+}
+
+// ---------- Approximate edges ----------
+//
+// Years the person typed, imported or took from published sources are exact:
+// they start and end on 1 January. Estimated and reference years are rough, so
+// nothing about a bottle should change overnight at New Year: a window that is
+// "2024 to 2026" by estimate opens at the start of April 2024 and isn't over
+// until the start of July 2027, with approximate wording around both edges
+// (windowEdge). softFrom / softTo on effectiveWindow() say which end is rough.
+
+const SOFT_OPEN_MONTH = 3; // April of the first year
+const SOFT_CLOSE_MONTH = 6; // July of the year after the last
+
+/** A non-vintage wine is sold ready to drink: a window that opens the year it was bought has no early edge. */
+function softStart(w, from, today) {
+  return parseVintage(w.vintage, today) != null || from > acquiredYear(w, today);
+}
+
+/** The day a window opens, `years` before its first year. */
+const opensOn = (win, years = 0) => new Date(win.from - years, win.softFrom ? SOFT_OPEN_MONTH : 0, 1);
+
+/** True once a window is over: 1 January after its last year, or some months later if that year is an estimate. */
+export function isPastWindow(win, today = new Date()) {
+  return today >= (win.softTo ? new Date(win.to + 1, SOFT_CLOSE_MONTH, 1) : windowEndExclusive(win.to));
+}
+
+/** 'opening' or 'closing' in the months around the rough edge of a window, else ''. */
+export function windowEdge(win, today = new Date()) {
+  if (win.softTo && today >= new Date(win.to, SOFT_CLOSE_MONTH, 1) && !isPastWindow(win, today)) return 'closing';
+  if (win.softFrom && today >= new Date(win.from - 1, SOFT_CLOSE_MONTH, 1) && today < opensOn(win)) return 'opening';
+  return '';
+}
+
+/** What to say about a bottle around the rough edge of its window, else ''. */
+export function edgeAdvice(win, today = new Date()) {
+  return {
+    closing: `Its window ends around ${win.to}, give or take some months. Best opened soon.`,
+    opening: `Its window opens around ${win.from}, give or take some months. A little early, but fine to open.`,
+  }[windowEdge(win, today)] || '';
 }
 
 // ---------- Window provenance ----------
@@ -897,11 +940,6 @@ function windowEndExclusive(to) {
   return new Date(to + 1, 0, 1);
 }
 
-/** True once the whole of the window's last year has gone by. */
-function isPast(win, today) {
-  return today >= windowEndExclusive(win.to);
-}
-
 // ---------- Readiness ----------
 
 /** Fractional year, e.g. 1 Jul 2026 ≈ 2026.5. */
@@ -918,14 +956,17 @@ function yearFraction(d) {
  *   late ("Drink soon"): in the last fifth of the window, capped at the final
  *     two years (so a 40-year window isn't "drink soon" for eight years) and at
  *     least the final year
- *   past: the window's last year is over (same rule as the plan's "Past window")
+ *   past: the window is over (isPastWindow, the same rule as the plan's "Past window")
+ * An estimated or reference window changes status some months after New Year (see "Approximate edges").
  */
 export function readiness(w, today = new Date()) {
-  const { from, to, peak } = effectiveWindow(w, today);
-  const y = yearFraction(today);
-  if (y >= to + 1) return 'past';
-  if (y < from - 1) return 'too-young';
-  if (y < from) return 'approaching';
+  const win = effectiveWindow(w, today);
+  const { from, to, peak } = win;
+  if (isPastWindow(win, today)) return 'past';
+  if (today < opensOn(win, 1)) return 'too-young';
+  if (today < opensOn(win)) return 'approaching';
+  // A rough window's inner steps (peak, drink soon) don't fall on 1 January either.
+  const y = yearFraction(today) - (win.softTo ? 0.25 : 0);
   const span = to + 1 - from;
   const remaining = to + 1 - y;
   if (remaining <= Math.max(1, Math.min(2, span * 0.2))) return 'late';
@@ -967,13 +1008,14 @@ function scheduleWith(w, today, opened, limit = Infinity) {
   const n = Math.min(bottleCount(w), limit);
   if (!n) return [];
   const win = effectiveWindow(w, today);
-  if (isPast(win, today)) return Array.from({ length: n }, () => new Date(today)); // overdue: all now
+  // Overdue, or in the months after a rough last year: all now.
+  if (today >= windowEndExclusive(win.to)) return Array.from({ length: n }, () => new Date(today));
   // Spread over what's left of the window, anchored to the start of the current
   // quarter (or the window's opening, if later). Bottles already opened this
   // quarter are added back and then dropped from the front of the schedule, so
   // opening this quarter's bottle clears it rather than pulling the next one in.
   const total = bottleCount(w) + opened;
-  const winStart = new Date(win.from, 0, 1);
+  const winStart = opensOn(win);
   const winEnd = windowEndExclusive(win.to);
   const qStart = quarterStart(quarterOf(today));
   const start = winStart > qStart ? winStart : qStart;
@@ -1026,7 +1068,7 @@ export function buildPlan(wines, today = new Date(), opts = {}) {
   for (const wine of wines || []) {
     if (!wine || !bottleCount(wine)) continue;
     const win = effectiveWindow(wine, today);
-    const past = isPast(win, today);
+    const past = isPastWindow(win, today);
     const dates = scheduleWith(wine, today, opened.get(wine.id) || 0);
     const counts = { overdue: 0, thisQ: 0, nextQ: 0, year: 0, later: 0 };
     const firstDue = {};
@@ -1064,7 +1106,9 @@ export function bottlesByDrinkBy(wines, today = new Date()) {
   for (const w of wines || []) {
     const n = w ? bottleCount(w) : 0;
     if (!n) continue;
-    const { to } = effectiveWindow(w, today);
+    const win = effectiveWindow(w, today);
+    // Its rough last year is behind us but it isn't past yet: it closes about now.
+    const to = isPastWindow(win, today) ? win.to : Math.max(win.to, today.getFullYear());
     map.set(to, (map.get(to) || 0) + n);
   }
   return [...map.entries()].sort((a, b) => a[0] - b[0]);

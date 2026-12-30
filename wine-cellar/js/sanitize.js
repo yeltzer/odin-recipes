@@ -321,7 +321,7 @@ export function sanitizeWine(src, { now = new Date().toISOString(), idMap, seen 
   return w;
 }
 
-const CONSUMED_KNOWN = new Set(['id', 'wineId', 'date', 'qty', 'reason', 'rating', 'notes', 'occasion', 'wineLabel', 'type', 'price', 'paid', 'slots', 'received', 'loggedAt', 'noAsk']);
+const CONSUMED_KNOWN = new Set(['id', 'wineId', 'date', 'qty', 'reason', 'rating', 'notes', 'occasion', 'wineLabel', 'type', 'price', 'paid', 'slots', 'received', 'loggedAt', 'noAsk', 'sizeMl']);
 
 /** Validate a history (consumed) entry. Returns a clean object or null. */
 export function sanitizeConsumed(src, { idMap, seen } = {}) {
@@ -356,6 +356,9 @@ export function sanitizeConsumed(src, { idMap, seen } = {}) {
   const loggedAt = cleanTimestamp(src.loggedAt);
   if (loggedAt) c.loggedAt = loggedAt;
   if (src.noAsk === true) c.noAsk = true;
+  // The bottle size when it was logged; older entries have none.
+  const size = cleanNumber(src.sizeMl, { min: 50, max: 30000, int: true });
+  if (size !== '') c.sizeMl = size;
   // Slots the opened bottles left free, so Undo / "Return to cellar" can put them back.
   if (Array.isArray(src.slots)) {
     const slots = sanitizeSlots(src.slots, { quantity: c.qty });

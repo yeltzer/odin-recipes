@@ -1,6 +1,7 @@
 // Search over the person's own wines and history: every word typed must appear
 // somewhere, in any order, with or without accents.
 // Pure: runs under Node for the tests (tests/cellarsearch.test.mjs).
+import { entrySize } from './sizes.js';
 
 /** Lower case, no accents, apostrophes dropped ("Stag's" = "stags"), other punctuation as spaces. */
 export const plain = (s) => String(s ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase()
@@ -43,6 +44,7 @@ export function searchHistory(consumed, query, wines = []) {
   const byId = new Map(wines.map((w) => [w.id, w]));
   return consumed.filter((c) => {
     const w = byId.get(c.wineId);
-    return test([c.wineLabel, c.type, c.occasion, c.notes, c.reason, c.date, w?.varietal, w?.appellation, w?.region, w?.country].join(' '));
+    const size = entrySize(c, w);
+    return test([c.wineLabel, size ? sizeText(size) : '', c.type, c.occasion, c.notes, c.reason, c.date, w?.varietal, w?.appellation, w?.region, w?.country].join(' '));
   });
 }

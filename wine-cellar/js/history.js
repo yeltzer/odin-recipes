@@ -3,6 +3,7 @@
 // ask "How was it?" about.
 // Pure: nothing is stored here and no argument is changed. Tested in tests/history.test.mjs.
 import { MAX_BOTTLES, parseLocalDate } from './windows.js';
+import { sameLocation, slotsToRetake } from './placement.js';
 import { findWineSlots, inBounds, removeSlotsOnConsume, slotKey, trimSlotsToQuantity } from './racks.js';
 
 const count = (v) => Math.max(0, Math.floor(Number(v)) || 0);
@@ -45,7 +46,7 @@ export function takeOut(wine, n, { prefer = null, now = new Date().toISOString()
  */
 function putBack(wine, n, slots, { racks, occ, now }) {
   const byId = new Map((racks || []).map((r) => [r.id, r]));
-  const used = (slots || []).filter((s) => inBounds(byId.get(s.rackId), s.row, s.col) && !occ.has(slotKey(s))).slice(0, n);
+  const used = slotsToRetake(wine, slots, racks || [], occ).filter((s) => inBounds(byId.get(s.rackId), s.row, s.col)).slice(0, n); // never in a unit it has been moved out of
   const next = { ...wine, quantity: Math.min(MAX_BOTTLES, count(wine.quantity) + n), updatedAt: now };
   if (used.length) next.slots = [...trimSlotsToQuantity(wine), ...used.map((s) => ({ ...s }))];
   return { wine: next, used };
@@ -60,6 +61,7 @@ export const returnEntry = (wine, entry, { racks, occ, now = new Date().toISOStr
  */
 export function undoTakeOut(current, { before, after, entry }, env) {
   if (count(current.quantity) !== count(after.quantity) || !sameSlots(current.slots, after.slots)
+    || !sameLocation(current.location, before.location)
     || (entry.slots || []).some((s) => env.occ.has(slotKey(s)))) return returnEntry(current, entry, env);
   const next = { ...current, quantity: before.quantity, updatedAt: env.now || new Date().toISOString() };
   if (before.slots) next.slots = before.slots; else delete next.slots;

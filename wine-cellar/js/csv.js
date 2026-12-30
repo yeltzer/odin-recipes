@@ -14,9 +14,9 @@ export const EXPORT_COLUMNS = [
   ['drinkFrom', 'Begin Consume'], ['drinkBy', 'End Consume'], ['score', 'Score'], ['notes', 'Notes'],
 ];
 
-/** Columns for exporting the history (consumed) list with toCSV. */
+/** Columns for exporting the history (consumed) list with toCSV. `size` is worked out by the caller (js/sizes.js): blank for 750 ml. */
 export const HISTORY_EXPORT_COLUMNS = [
-  ['date', 'Date'], ['wineLabel', 'Wine'], ['type', 'Type'], ['reason', 'Reason'], ['qty', 'Quantity'],
+  ['date', 'Date'], ['wineLabel', 'Wine'], ['size', 'Size'], ['type', 'Type'], ['reason', 'Reason'], ['qty', 'Quantity'],
   ['rating', 'Rating'], ['occasion', 'Occasion'], ['paid', 'Price paid'], ['received', 'Price received (total)'], ['price', 'Value when opened'], ['notes', 'Notes'],
 ];
 

@@ -2,7 +2,7 @@ import { db as rawDb, uid, persistStorage, estimateUsage, isQuotaError, eraseEve
 import {
   WINE_TYPES, effectiveWindow, estimateWindow, readiness, READINESS_LABELS, buildPlan, PLAN_BUCKETS,
   quarterLabel, nextOpenDate, bottlesByDrinkBy, parseLocalDate, MAX_BOTTLES, windowProvenance,
-  setReferenceResolver, referenceFields, referenceWouldApply, activeWindowSource, REF_FIELDS,
+  setReferenceResolver, windowEdge, edgeAdvice, referenceFields, referenceWouldApply, activeWindowSource, REF_FIELDS,
 } from './windows.js';
 import { loadWineDb, matchWine, entryLabel, fold } from './winedb.js';
 import { searchReference, ocrMatchScore } from './refsearch.js';
@@ -10,7 +10,9 @@ import { interpretReading } from './labeltext.js';
 import { matchCellar } from './cellarmatch.js';
 import { searchWines, searchHistory } from './cellarsearch.js';
 import { ANSWERS, amount, askAbout, bottlePlaces, editEntry, holdsSlot, qtyLimits, returnEntry, takeOut, undoTakeOut } from './history.js';
-import { FOODS, pickTonight, pickReason, servingTip } from './picks.js';
+import { FOODS, pickTonight, pickReason, servingTip, pickEarly, earlyReason, nothingSuits } from './picks.js';
+import { sizeLabel, entrySize } from './sizes.js';
+import { placeByLocation, relocate, renameInLocations, sameLocation, storedElsewhere, unitsNamed } from './placement.js';
 import { createBackup, parseRepo, tokenProblem } from './backup.js';
 import { lookupWindow, lookupToWineFields, estimateLookupCost, formatCost } from './lookup.js';
 import {
@@ -24,7 +26,7 @@ import { toCSV, parseCSV, rowsToWines, readTextFile, HISTORY_EXPORT_COLUMNS } fr
 import { sanitizeBackup, sanitizeWine, isSafeImageDataUrl, cleanWindowSources, cleanValueSources, cleanHttpUrl, CONSUMED_REASONS } from './sanitize.js';
 import { SAMPLE_WINES, SAMPLE_CONSUMED } from './sample.js';
 import {
-  sanitizeRacks, occupancy, renderStorageMap, renderRackEditor, findWineSlots, autoPlace,
+  sanitizeRacks, occupancy, renderStorageMap, renderRackEditor, findWineSlots,
   unplacedCount, trimSlotsToQuantity, repairSlots, importFromLocationText, slotKey, slotName, RACKS_SETTING,
 } from './racks.js';
 import { planToEvents, toICS, ICS_FILENAME, ICS_MIME, ICS_MODES } from './ics.js';
@@ -104,8 +106,11 @@ export function wineTitle(w) {
   return [w.producer, w.name].filter(Boolean).join(' ') || 'Untitled wine';
 }
 const vintageLabel = (w) => (w.vintage ? String(w.vintage) : 'NV');
-/** Escaped "Producer Name <span>vintage</span>" for row titles. */
-const titleHTML = (w) => `${esc(wineTitle(w))} <span class="vintage">${esc(vintageLabel(w))}</span>`;
+const sizeHTML = (ml) => (sizeLabel(ml) ? ` <span class="bottle-size">${esc(sizeLabel(ml))}</span>` : '');
+/** Escaped "Producer Name <span>vintage</span>" for row titles, with the bottle size when it isn't the usual one. */
+const titleHTML = (w) => `${esc(wineTitle(w))} <span class="vintage">${esc(vintageLabel(w))}</span>${sizeHTML(w.sizeMl)}`;
+/** `name` with an unusual bottle size after it, as plain text. */
+const withSize = (name, ml) => [name, sizeLabel(ml)].filter(Boolean).join(', ');
 
 // ---------- Storage helpers ----------
 /** Toast a failed save. Quota errors already carry a friendly message from db.js. */
@@ -709,10 +714,11 @@ function planItem({ wine: w, count, due, window: win }, now) {
   const parts = [];
   const guess = roughWindow(w, win);
   if (state.planBucket === 'overdue') {
-    parts.push(guess ? `Window probably closed around ${win.to} (estimated)` : `Window closed ${win.to}`, 'Best enjoyed, shared or gifted soon');
+    parts.push(win.softTo ? `Window probably closed around ${win.to}${guess ? ' (estimated)' : ''}` : `Window closed ${win.to}`, 'Best enjoyed, shared or gifted soon');
   } else {
     parts.push(`Drink ${win.from}–${win.to}${guess ? ' (estimated)' : ''}`);
-    if (win.to === y) parts.push('Closes this year');
+    if (windowEdge(win, now) === 'closing') parts.push(`Closes around the end of ${win.to}, so open it soon`);
+    else if (win.to === y) parts.push('Closes this year');
     else if (win.to === y + 1) parts.push('Closes next year');
     else if (w.quantity > 1) parts.push(`About one every ${spacing(w, win, now)}`);
     if (state.planBucket === 'later') parts.push(`Next one around ${due.getFullYear() > y + 1 ? due.getFullYear() : monthYear(due)}`);
@@ -728,7 +734,7 @@ function planItem({ wine: w, count, due, window: win }, now) {
     </button>
     ${badge(r)}
     <span class="plan-qty"><strong>${num(count)}</strong> of ${num(w.quantity)}<span class="sr-only"> bottles to open ${period}</span></span>
-    <button class="btn btn-sm" data-drink="${id}">Drank it<span class="sr-only">: ${esc(wineTitle(w))}</span></button>
+    <button class="btn btn-sm" data-drink="${id}">Drank it<span class="sr-only">: ${esc(withSize(wineTitle(w), w.sizeMl))}</span></button>
   </li>`;
 }
 
@@ -816,9 +822,10 @@ function setupPicks() {
     state.food = c.dataset.food;
     $$('#food-chips .chip').forEach((x) => x.setAttribute('aria-pressed', String(x === c)));
     pickSkipped.clear();
+    pickKept = false;
     renderPicks(inCellar(), today());
   });
-  $('#pick-people').addEventListener('change', () => { pickSkipped.clear(); renderPicks(inCellar(), today()); });
+  $('#pick-people').addEventListener('change', () => { pickSkipped.clear(); pickKept = false; renderPicks(inCellar(), today()); });
 }
 
 const pickSkipped = new Set(); // "Not this one", until the app is reopened or the question changes
@@ -827,13 +834,13 @@ function renderPicks(wines, now) {
   const opts = { food: state.food, people: Number($('#pick-people').value) || 2, now };
   let picks = pickTonight(wines, { ...opts, skip: pickSkipped });
   if (!picks.length && pickSkipped.size) { // been through them all: start again
-    pickSkipped.clear();
     picks = pickTonight(wines, opts);
+    if (picks.length) pickSkipped.clear();
   }
   const host = $('#picks');
   $('.pick-note').hidden = !picks.length;
   if (!picks.length) {
-    host.innerHTML = `<li class="muted empty-inline">${wines.length ? 'Nothing ready that suits this. Try another pairing.' : 'Add bottles to get suggestions.'}</li>`;
+    renderEarlyPick(host, wines, opts);
     return;
   }
   host.innerHTML = picks.map((p, i) => {
@@ -848,7 +855,7 @@ function renderPicks(wines, now) {
           <span class="row-sub">${esc([w.varietal || w.type, where].filter(Boolean).join(', '))}</span>
           <span class="row-sub">${badge(p.readiness)}${p.match ? ' <span class="match">Classic match</span>' : ''}</span>
         </button>
-        <button class="btn btn-sm" data-drink="${id}">Drank it<span class="sr-only">: ${esc(wineTitle(w))}</span></button>
+        <button class="btn btn-sm" data-drink="${id}">Drank it<span class="sr-only">: ${esc(withSize(wineTitle(w), w.sizeMl))}</span></button>
       </li>`;
     }
     return `<li class="pick pick-main" data-id="${id}">
@@ -859,7 +866,7 @@ function renderPicks(wines, now) {
         <p class="pick-why">${esc(pickReason(p, opts))}</p>
         <p class="muted small">${esc(servingTip(w, now))}</p>
         <div class="btn-row">
-          <button class="btn btn-primary" data-drink="${id}">Drank it<span class="sr-only">: ${esc(wineTitle(w))}</span></button>
+          <button class="btn btn-primary" data-drink="${id}">Drank it<span class="sr-only">: ${esc(withSize(wineTitle(w), w.sizeMl))}</span></button>
           ${picks.length > 1 ? '<button class="btn" type="button" data-pick-next>Not this one</button>' : ''}
         </div>
       </div>
@@ -876,6 +883,40 @@ function renderPicks(wines, now) {
     renderPicks(inCellar(), today());
     host.querySelector('[data-pick-more]')?.focus();
   });
+}
+
+let pickKept = false; // "Keep it, show nothing", until the question changes
+/** Nothing ready suits: the closest bottle that will, marked as not ready, or what to look for instead. */
+function renderEarlyPick(host, wines, opts) {
+  if (!wines.length) { host.innerHTML = '<li class="muted empty-inline">Add bottles to get suggestions.</li>'; return; }
+  const early = pickEarly(wines, opts);
+  const left = pickKept ? [] : early.filter((w) => !pickSkipped.has(w.id));
+  if (!left.length) {
+    host.innerHTML = `<li class="empty-inline pick-none" tabindex="-1">${esc(nothingSuits(early.length, opts))}</li>`;
+    return;
+  }
+  const w = left[0];
+  const id = esc(w.id);
+  const where = [w.location, w.bin].filter(Boolean).join(', ');
+  host.innerHTML = `<li class="pick pick-main pick-early" data-id="${id}">
+    ${thumb(w)}
+    <div class="pick-body">
+      <p class="pick-early-note">Nothing ready suits this. The closest you have is not ready yet:</p>
+      <button class="row-main" data-open="${id}"><span class="row-title">${titleHTML(w)}</span></button>
+      <p>${badge('too-young')}</p>
+      <p class="pick-where">${esc([where, plural(Number(w.quantity), 'bottle')].filter(Boolean).join(', '))}</p>
+      <p class="pick-why">${esc(earlyReason(w, opts))}</p>
+      <div class="btn-row">
+        <button class="btn" type="button" data-pick-keep>Keep it, show nothing</button>
+        ${left.length > 1 ? '<button class="btn" type="button" data-pick-next>Not this one</button>' : ''}
+        <button class="btn btn-ghost" data-drink="${id}">Drank it anyway<span class="sr-only">: ${esc(withSize(wineTitle(w), w.sizeMl))}</span></button>
+      </div>
+    </div>
+  </li>`;
+  bindWineRows(host);
+  const again = (sel) => { renderPicks(inCellar(), today()); host.querySelector(sel)?.focus(); };
+  host.querySelector('[data-pick-keep]').addEventListener('click', () => { pickKept = true; again('.pick-none'); });
+  host.querySelector('[data-pick-next]')?.addEventListener('click', () => { pickSkipped.add(w.id); again('[data-pick-next], [data-pick-keep]'); });
 }
 
 let lastChartWidth = 0;
@@ -1053,7 +1094,7 @@ function renderMap() {
     const where = findWineSlots(find, state.racks);
     const loose = unplacedCount(find);
     const text = document.createElement('span');
-    text.textContent = `${wineTitle(find)} ${vintageLabel(find)}: ${where.length ? slotSummary(where, 24) : 'not placed'}`
+    text.textContent = `${withSize(`${wineTitle(find)} ${vintageLabel(find)}`, find.sizeMl)}: ${where.length ? slotSummary(where, 24) : 'not placed'}`
       + (where.length && loose ? ` · ${plural(loose, 'bottle')} not placed` : '');
     const clear = document.createElement('button');
     clear.type = 'button';
@@ -1066,9 +1107,13 @@ function renderMap() {
   if (!rackEditor) {
     rackEditor = renderRackEditor($('#racks-editor'), state.racks, {
       wines: state.wines,
-      onChange: async (racks) => {
+      onChange: async (racks, info) => {
+        // A unit renamed: wines whose location named it say the new name too.
+        const renamed = info?.action === 'update' && info.rack
+          ? renameInLocations(state.wines, state.racks, info.rack.id, info.rack.name).map((w) => ({ ...w, updatedAt: new Date().toISOString() })) : [];
         try {
-          await saveRacks(racks);
+          await saveRacks(racks, renamed);
+          if (renamed.length) toast(`Location updated to ${info.rack.name} for ${plural(renamed.length, 'wine')}`);
         } catch (err) {
           dbError(err, 'save the storage units');
         }
@@ -1108,16 +1153,22 @@ async function placeAllUnplaced() {
   const occ = occupancy(state.racks, state.wines);
   const now = new Date().toISOString();
   const changed = [];
-  for (const w of inCellar()) {
+  const loose = inCellar().filter((w) => unplacedCount(w));
+  const away = loose.filter((w) => storedElsewhere(w, state.racks));
+  const awayToo = !away.length || confirm(elsewhereQuestion(away));
+  for (const w of loose) {
     const n = unplacedCount(w);
-    if (!n) continue;
-    const placed = autoPlace(w, state.racks, occ, n);
+    if (!awayToo && away.includes(w)) continue;
+    const placed = placeByLocation(w, state.racks, occ, n);
     if (!placed.length) continue;
     const next = { ...w, slots: [...(w.slots || []), ...placed], updatedAt: now };
     placed.forEach((s, i) => occ.set(slotKey(s), { wine: next, index: (w.slots || []).length + i }));
     changed.push(next);
   }
-  if (!changed.length) { toast('No free slots left. Add a unit or make one bigger.', true); return; }
+  if (!changed.length) {
+    if (awayToo || away.length < loose.length) toast('No free slots left where these bottles belong. Add a unit or make one bigger.', true);
+    return;
+  }
   try {
     await db.putMany('wines', changed);
   } catch (err) {
@@ -1126,14 +1177,24 @@ async function placeAllUnplaced() {
   }
   changed.forEach(setWine);
   rerender();
-  const left = inCellar().reduce((s, w) => s + unplacedCount(w), 0);
+  const left = inCellar().reduce((s, w) => s + (!awayToo && away.some((x) => x.id === w.id) ? 0 : unplacedCount(w)), 0);
   toast(`Placed bottles of ${plural(changed.length, 'wine')}${left ? ` · ${plural(left, 'bottle')} didn’t fit` : ''}`);
 }
 
-/** New slots for `count` more bottles of `w` (none when there are no units). */
-function placeNew(w, count, opts) {
-  if (!state.racks.length || !(count > 0)) return [];
-  return autoPlace(w, state.racks, occupancy(state.racks, state.wines.filter((x) => x.id !== w.id)), count, opts);
+const elsewhereQuestion = (wines) => {
+  const n = wines.reduce((s, w) => s + unplacedCount(w), 0);
+  const places = [...new Set(wines.map((w) => `“${w.location}”`))];
+  return `${plural(n, 'bottle')} ${n === 1 ? 'has' : 'have'} a location that isn’t one of your storage units: ${listText(places.length > 3 ? [...places.slice(0, 3), 'others'] : places)}. Place ${n === 1 ? 'it' : 'them'} on the map anyway?`;
+};
+
+/**
+ * New slots for `count` more bottles of `w` (none when there are no units),
+ * never in a unit its location contradicts. More bottles of a wine that is kept
+ * somewhere off the map stay off it too, unless the person `asked`.
+ */
+function placeNew(w, count, { asked = false } = {}) {
+  if (!state.racks.length || !(count > 0) || (!asked && storedElsewhere(w, state.racks))) return [];
+  return placeByLocation(w, state.racks, occupancy(state.racks, state.wines.filter((x) => x.id !== w.id)), count);
 }
 
 function setupMap() {
@@ -1245,12 +1306,12 @@ function wineRow(w, now) {
       <span class="row-sub">${where ? `<span class="where">${esc(where)}</span> ` : ''}${esc(`Drink ${win.from}–${win.to}`)}${roughWindow(w, win) ? ' <span class="win-est" title="Estimated window">(estimated)</span>' : ''}.${esc(nextText)}</span>
     </button>
     ${gone ? '<span class="badge badge-gone">Finished</span>' : badge(r)}
-    <div class="qty" role="group" aria-label="Bottles of ${esc(wineTitle(w))}">
+    <div class="qty" role="group" aria-label="Bottles of ${esc(withSize(wineTitle(w), w.sizeMl))}">
       <button class="qty-btn" type="button" data-dec="${id}" aria-label="Take a bottle out" title="Take a bottle out" ${gone ? 'disabled' : ''}>−</button>
       <span class="qty-n">${num(w.quantity)}<span class="sr-only"> in cellar</span></span>
       <button class="qty-btn" type="button" data-inc="${id}" aria-label="Add a bottle" title="Add a bottle">+</button>
     </div>
-    <button class="btn btn-sm" type="button" data-drink="${id}" ${gone ? 'disabled' : ''}>Drank it<span class="sr-only">: ${esc(wineTitle(w))}</span></button>
+    <button class="btn btn-sm" type="button" data-drink="${id}" ${gone ? 'disabled' : ''}>Drank it<span class="sr-only">: ${esc(withSize(wineTitle(w), w.sizeMl))}</span></button>
   </li>`;
 }
 
@@ -1325,7 +1386,9 @@ function sourcesHTML(sources, { open = false, checkedAt = '' } = {}) {
 
 function provenanceHTML(w, now) {
   const p = windowProvenance(w, now);
-  return `<div class="win-prov">${provBadge(p)}<span class="muted">${esc(p.detail)}</span></div>
+  // Around the edge of a window whose years are rough: say what tonight's pick says.
+  const edge = edgeAdvice(effectiveWindow(w, now), now);
+  return `<div class="win-prov">${provBadge(p)}<span class="muted">${esc(p.detail)}</span>${edge ? `<span class="win-edge">${esc(edge)}</span>` : ''}</div>
     ${p.kind === 'web' ? sourcesHTML(p.sources, { checkedAt: p.checkedAt }) : ''}`;
 }
 
@@ -1832,7 +1895,7 @@ function openWine(id, focusAct = null, { slot = null } = {}) {
   const hist = state.consumed.filter((c) => c.wineId === id).sort((a, b) => localDate(b.date) - localDate(a.date));
   const facts = [
     ['Type', w.type], ['Grape', w.varietal], ['Appellation', w.appellation], ['Region', w.region], ['Country', w.country],
-    ['Size', w.sizeMl ? `${w.sizeMl} ml` : ''], ['Location', [w.location, w.bin].filter(Boolean).join(', ')],
+    ['Size', sizeLabel(w.sizeMl) || (w.sizeMl ? `${w.sizeMl} ml` : '')], ['Location', [w.location, w.bin].filter(Boolean).join(', ')],
     ['Purchased', [w.purchaseDate && fmtDate(w.purchaseDate), w.purchasePrice && money(w.purchasePrice)].filter(Boolean).join(', ')],
     ['Score', w.score ? String(w.score) : ''],
   ].filter(([, v]) => v);
@@ -1844,7 +1907,7 @@ function openWine(id, focusAct = null, { slot = null } = {}) {
     <div class="detail-head">
       ${safePhoto(w) ? `<img class="detail-photo" src="${esc(safePhoto(w))}" alt="Label of ${esc(wineTitle(w))}" />` : thumb(w)}
       <div>
-        <p class="eyebrow">${esc([w.type, vintageLabel(w)].filter(Boolean).join(', '))}</p>
+        <p class="eyebrow">${esc([w.type, vintageLabel(w), sizeLabel(w.sizeMl)].filter(Boolean).join(', '))}</p>
         <h2 id="dlg-wine-title">${esc(wineTitle(w))}</h2>
         <p>${badge(r)} <strong>${num(w.quantity)}</strong> in cellar</p>
       </div>
@@ -1862,7 +1925,8 @@ function openWine(id, focusAct = null, { slot = null } = {}) {
       <div data-price-now>${priceNowHTML(w)}</div>
       ${priceButtonHTML('detail')}
       <div class="lookup-panel" id="price-panel-detail" aria-live="polite" hidden></div></section>
-    ${where.length ? `<p class="small find-where" id="wine-where"><strong>In:</strong> ${esc(slotSummary(where, 6))}${loose ? `. ${esc(plural(loose, 'bottle'))} not placed` : ''}</p>` : ''}
+    ${where.length ? `<p class="small find-where" id="wine-where"><strong>In:</strong> ${esc(slotSummary(where, 6))}${loose ? `. ${esc(plural(loose, 'bottle'))} not placed` : ''}</p>`
+      : state.racks.length && loose ? '<p class="small find-where" id="wine-where"><strong>On the map:</strong> not placed</p>' : ''}
     ${w.notes ? `<p class="notes">${esc(w.notes)}</p>` : ''}
     ${hist.length ? `<h3>Opened</h3><ul class="mini-history">${hist.map((c) => `<li><span>${esc(fmtDate(c.date))}</span> ${c.rating ? starsRo(c.rating) : ''} <span class="muted">${esc(whatHappened(c))}</span>${c.notes ? `<p>${esc(c.notes)}</p>` : ''}</li>`).join('')}</ul>` : ''}
     <div class="btn-row">
@@ -1881,8 +1945,13 @@ function openWine(id, focusAct = null, { slot = null } = {}) {
     if (!cur) return;
     if (!findWineSlots(cur, state.racks).length && unplacedCount(cur)) {
       // Nothing placed yet: place its bottles first, next to nothing in particular.
-      const placed = placeNew(cur, unplacedCount(cur));
-      if (!placed.length) { toast('No free slots left. Add a unit or make one bigger.', true); return; }
+      if (storedElsewhere(cur, state.racks) && !confirm(elsewhereQuestion([cur]))) return;
+      const placed = placeNew(cur, unplacedCount(cur), { asked: true });
+      if (!placed.length) {
+        const unit = unitsNamed(cur.location, state.racks)[0];
+        sheetNote(unit ? `${unit.name} is full. Free a slot there, or change the location.` : 'No free slots left. Add a unit or make one bigger.');
+        return;
+      }
       const next = { ...cur, slots: [...(cur.slots || []), ...placed], updatedAt: new Date().toISOString() };
       try {
         await db.put('wines', next);
@@ -1956,7 +2025,7 @@ function openWine(id, focusAct = null, { slot = null } = {}) {
   const guessable = !!w.refId && !!w.valueUnlistedAt && !(Number(w.value) > 0);
   if (w.refId && (!refDb || (guessable && !estimates))) {
     Promise.all([getRefDb(), guessable ? getEstimates() : null]).then(([tbl]) => {
-      if (!tbl || !dlg.open || body.dataset.wine !== id || !body.querySelector('.detail-head + .winbar')) return;
+      if (!tbl || !dlg.open || body.dataset.wine !== id || !body.querySelector('.detail-head ~ .winbar')) return;
       const cur = state.wines.find((x) => x.id === id);
       if (!cur) return;
       const n = today();
@@ -1967,7 +2036,7 @@ function openWine(id, focusAct = null, { slot = null } = {}) {
   }
   body.querySelector('[data-act="delete"]').onclick = async () => {
     const notes = hist.length ? ` and its ${hist.length} history ${hist.length === 1 ? 'entry' : 'entries'}` : '';
-    if (!confirm(`Delete ${wineTitle(w)} ${vintageLabel(w)}${notes}? This can’t be undone.\n\nTo log bottles you drank, use “Drank it” instead.`)) return;
+    if (!confirm(`Delete ${withSize(`${wineTitle(w)} ${vintageLabel(w)}`, w.sizeMl)}${notes}? This can’t be undone.\n\nTo log bottles you drank, use “Drank it” instead.`)) return;
     try {
       await db.deleteWine(id, hist.map((c) => c.id)); // wine and its history go together, or not at all
     } catch (err) {
@@ -2285,7 +2354,7 @@ function setupTakeOut() {
   };
   const show = (matches) => {
     list.innerHTML = matches.map(({ wine: w, otherVintage }) => `<li><button class="btn" type="button" data-id="${esc(w.id)}">
-      <strong>${esc(wineTitle(w))} ${esc(vintageLabel(w))}</strong>
+      <strong>${esc(withSize(`${wineTitle(w)} ${vintageLabel(w)}`, w.sizeMl))}</strong>
       <span class="muted small">${esc([`${w.quantity} in cellar`, [w.location, w.bin].filter(Boolean).join(', '), otherVintage ? 'different vintage from the label' : ''].filter(Boolean).join(', '))}</span></button></li>`).join('');
   };
   list.addEventListener('click', (e) => { const b = e.target.closest('[data-id]'); if (b) takeOut(b.dataset.id); });
@@ -2592,6 +2661,13 @@ function showForm(w, message = '') {
   if (message) host.querySelector('.notice')?.scrollIntoView({ block: 'nearest' });
 }
 
+/** A message at the top of the open wine sheet. */
+function sheetNote(msg) {
+  $('#saved-note')?.remove();
+  $('#dlg-wine-body .detail-head')?.after(htmlEl(`<p class="notice" id="saved-note" role="status" tabindex="-1">${esc(msg)}</p>`));
+  $('#saved-note')?.scrollIntoView({ block: 'nearest' });
+}
+
 function editWine(id) {
   const w = state.wines.find((x) => x.id === id);
   if (!w) return;
@@ -2601,7 +2677,11 @@ function editWine(id) {
   body.dataset.wine = '';
   body.innerHTML = `<div class="detail-head"><h2 id="dlg-wine-title">Edit ${esc(wineTitle(w))}</h2><button class="icon-btn close" type="button" aria-label="Close" data-close>×</button></div>`;
   body.querySelector('[data-close]').onclick = () => { if (confirmDiscard()) dlg.close(); };
-  body.appendChild(wineForm(w, '', () => { dlg.close(); rerender(); openWine(id); }, () => openWine(id)));
+  body.appendChild(wineForm(w, '', (saved, msg) => {
+    dlg.close(); rerender(); openWine(id);
+    // In the sheet itself: a toast would be behind it.
+    if (msg) sheetNote(msg);
+  }, () => openWine(id)));
   if (!dlg.open) dlg.showModal();
   body.querySelector('input[name=producer]').focus();
 }
@@ -2797,6 +2877,7 @@ function wineForm(w, message, onSavedCb, onCancel = null) {
   });
   // Where the price in the field came from, and the wine it is for; null once it isn't known.
   let priceInfo = null;
+  const firstLocation = w.location || '';
   const firstValue = Number(w.value) || 0;
   const pricePanel = form.querySelector('.price-form .lookup-panel');
   form.querySelector('[data-price="form"]').addEventListener('click', (e) => startPriceLookup({
@@ -3331,6 +3412,8 @@ function wineForm(w, message, onSavedCb, onCancel = null) {
     delete saved.confidence;
     // A price this form didn't change is the stored one: an update may have saved a newer one meanwhile.
     if (w.id && (Number(data.value) || 0) === firstValue) saved.value = w.value ?? '';
+    // Likewise a location this form didn't change.
+    if (w.id && sameLocation(data.location, firstLocation)) saved.location = data.location === firstLocation ? w.location || '' : data.location;
     for (const k of PRICE_FIELDS) delete saved[k];
     Object.assign(saved, priceSource(saved, w.id ? w : null));
     if (saved.valueCheckedAt) saved.valueTriedAt = saved.valueCheckedAt;
@@ -3357,12 +3440,20 @@ function wineForm(w, message, onSavedCb, onCancel = null) {
     // Storage map: a new wine is placed automatically when units exist
     // (preferring a unit named like its location); an edit that lowers the
     // count frees the last slots, one that raises it places the extra bottles.
-    const unitFor = (loc) => state.racks.find((r) => r.name.toLowerCase() === String(loc || '').trim().toLowerCase())?.id;
+    // Changing the location moves the bottles to the unit it names, or takes
+    // them off the map (js/placement.js relocate); all in the one write below.
     let placed = [];
+    let mapNote = '';
+    const move = w.id ? relocate(saved, w.location, state.racks, occupancy(state.racks, state.wines.filter((x) => x.id !== w.id))) : null;
     if (!w.id) {
       delete saved.slots;
-      placed = placeNew(saved, Number(saved.quantity) || 0, { preferRackId: unitFor(saved.location) });
+      placed = placeNew(saved, Number(saved.quantity) || 0, { asked: true });
       if (placed.length) saved.slots = placed;
+      const unit = unitsNamed(saved.location, state.racks)[0];
+      if (unit && unplacedCount(saved)) mapNote = `Added ${wineTitle(saved)}. ${movedNote({ slots: placed, unit, unplaced: unplacedCount(saved) }, saved)}`;
+    } else if (move) {
+      if (move.slots.length) saved.slots = move.slots; else delete saved.slots;
+      mapNote = `Saved. ${movedNote(move, saved)}`.trim();
     } else if (Array.isArray(w.slots) || state.racks.length) {
       const before = Number(w.quantity) || 0;
       const after = Number(saved.quantity) || 0;
@@ -3381,9 +3472,19 @@ function wineForm(w, message, onSavedCb, onCancel = null) {
     setWine(saved);
     askPersist();
     if (!saved.value) autoPrices({ force: true }); // saved before the shops answered
-    onSaved(saved, !w.id && placed.length ? `Added ${wineTitle(saved)} · ${slotSummary(findWineSlots(saved, state.racks))}` : undefined);
+    onSaved(saved, mapNote || (!w.id && placed.length ? `Added ${wineTitle(saved)} · ${slotSummary(findWineSlots(saved, state.racks))}` : undefined));
   }
   return form;
+}
+
+/** What a changed location did to a wine's bottles on the map (see relocate), in a sentence. */
+function movedNote({ slots, unit, unplaced }, w) {
+  const left = `${plural(unplaced, 'bottle')} ${unplaced === 1 ? 'is' : 'are'} not placed on the map`;
+  if (!slots.length && !unplaced) return ''; // a finished wine
+  if (!unit) return `No storage unit is called “${w.location}”, so ${left}.`;
+  if (!slots.length) return `${unit.name} is full, so ${left}.`;
+  const at = slotSummary(findWineSlots({ quantity: slots.length, slots }, state.racks));
+  return unplaced ? `${unit.name} had room for only ${plural(slots.length, 'bottle')} (${at}); ${left}.` : `On the map: ${at}.`;
 }
 
 const listText = (l) => (l.length > 1 ? `${l.slice(0, -1).join(', ')} and ${l.at(-1)}` : l[0] || '');
@@ -3496,7 +3597,7 @@ async function logBottles(w, details, prefer = null, { offerDetails = false } = 
   const now = new Date().toISOString();
   const entry = {
     id: uid(), wineId: w.id, rating: null, notes: '', occasion: '', ...details, loggedAt: now,
-    wineLabel: `${wineTitle(w)} ${vintageLabel(w)}`, type: w.type, price: w.value || w.purchasePrice || null,
+    wineLabel: `${wineTitle(w)} ${vintageLabel(w)}`, sizeMl: Number(w.sizeMl) || 750, type: w.type, price: w.value || w.purchasePrice || null,
     ...(Number(w.purchasePrice) > 0 ? { paid: Number(w.purchasePrice) } : {}),
   };
   // Free the bottle's slot in the storage map. The history entry remembers it,
@@ -3561,7 +3662,7 @@ async function quickDrink(id, slot = null) {
 function askWhichBottle(w) {
   const dlg = $('#dlg-which');
   const places = bottlePlaces(w, state.racks);
-  $('#which-wine').textContent = `${wineTitle(w)} ${vintageLabel(w)}`;
+  $('#which-wine').textContent = withSize(`${wineTitle(w)} ${vintageLabel(w)}`, w.sizeMl);
   $('#which-list').innerHTML = places.map((p, i) => `<li><button class="btn" type="button" data-place="${i}">${esc(p.label)}</button></li>`).join('');
   let picked = null;
   const shown = performance.now();
@@ -3662,7 +3763,7 @@ function openDrink(id, slot = null, entry = null) {
   $('#drink-qty-hint').textContent = w ? 'Changing the number of bottles also changes how many are in your cellar.' : 'This wine is no longer in your cellar, so only the history changes.';
   syncDrinkFields();
   paintStars();
-  $('#drink-wine').textContent = w ? `${wineTitle(w)} ${vintageLabel(w)} (${w.quantity} in cellar)` : entry.wineLabel || 'Wine';
+  $('#drink-wine').textContent = w ? `${withSize(`${wineTitle(w)} ${vintageLabel(w)}`, entry ? entrySize(entry, w) : w.sizeMl)} (${w.quantity} in cellar)` : withSize(entry.wineLabel || 'Wine', entrySize(entry, null));
   const dlg = $('#dlg-drink');
   dlg.returnValue = '';
   rememberOpener();
@@ -3691,7 +3792,7 @@ function renderHistory() {
     + `<span class="kpi">${v(drankN.toLocaleString())} <span class="kpi-label">drunk</span></span>`
     + `${avg ? `, <span class="kpi">rated ${v(avg)} <span class="kpi-label">on average</span> <span class="kpi-sub">(${esc(plural(rated, 'rating'))})</span></span>` : ''}. `
     + `${spent ? `<span class="kpi">${v(money(spent))} <span class="kpi-label">paid for ${paidN < drankN ? `${paidN.toLocaleString()} of them (no price recorded for the rest)` : paidN === 1 ? 'it' : 'them'}</span></span>. ` : ''}`
-    + `${top ? `<span class="kpi"><span class="kpi-label">Favourite:</span> ${esc(top.wineLabel || 'Wine')} <span class="kpi-sub">(${v(`${clampRating(top.rating)}★`)})</span></span>.` : ''}`
+    + `${top ? `<span class="kpi"><span class="kpi-label">Favourite:</span> ${esc(withSize(top.wineLabel || 'Wine', entrySize(top, wineById.get(top.wineId))))} <span class="kpi-sub">(${v(`${clampRating(top.rating)}★`)})</span></span>.` : ''}`
     + `</p>` : '';
   const ids = new Set(state.wines.map((w) => w.id));
   const day = (d, o) => esc(localDate(d).toLocaleDateString(undefined, o));
@@ -3701,13 +3802,14 @@ function renderHistory() {
   $('#history-found').textContent = q ? (found.length ? `${plural(found.reduce((s, c) => s + (Number(c.qty) || 1), 0), 'bottle')} found.` : 'Nothing in your history matches that.') : '';
   $('#history-list').innerHTML = list.length ? found.map((c) => {
     const exists = ids.has(c.wineId);
+    const size = entrySize(c, wineById.get(c.wineId));
     return `
     <li class="history-item">
       <div class="h-date"><span>${day(c.date, { day: 'numeric' })}</span><small>${day(c.date, { month: 'short', year: 'numeric' })}</small></div>
       <div class="h-body">
         ${exists
-          ? `<button class="row-title linkish" type="button" data-open="${esc(c.wineId)}">${esc(c.wineLabel || 'Wine')}</button>`
-          : `<span class="row-title">${esc(c.wineLabel || 'Wine')}</span> <span class="muted small">(deleted)</span>`}
+          ? `<button class="row-title linkish" type="button" data-open="${esc(c.wineId)}">${esc(c.wineLabel || 'Wine')}${sizeHTML(size)}</button>`
+          : `<span class="row-title">${esc(c.wineLabel || 'Wine')}${sizeHTML(size)}</span> <span class="muted small">(deleted)</span>`}
         <div class="row-sub">${esc(whatHappened(c))}${c.occasion ? ` at ${esc(c.occasion)}` : ''} ${c.rating ? starsRo(c.rating) : ''}</div>
         ${c.notes ? `<p class="h-notes">${esc(c.notes)}</p>` : ''}
       </div>
@@ -3737,7 +3839,9 @@ function renderHistory() {
 }
 
 function exportHistory() {
-  const rows = [...state.consumed].sort((a, b) => String(a.date).localeCompare(String(b.date)));
+  const wineById = new Map(state.wines.map((w) => [w.id, w]));
+  const rows = [...state.consumed].sort((a, b) => String(a.date).localeCompare(String(b.date)))
+    .map((c) => ({ ...c, size: sizeLabel(entrySize(c, wineById.get(c.wineId))) }));
   download(`cellar-history-${isoDay()}.csv`, toCSV(rows, HISTORY_EXPORT_COLUMNS), 'text/csv');
 }
 
