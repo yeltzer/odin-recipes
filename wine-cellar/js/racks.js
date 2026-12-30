@@ -17,6 +17,7 @@
 // never inject user text as HTML: names and labels go in via textContent or
 // attributes set with setAttribute.
 import { WINE_TYPES, normalizeType, readiness, READINESS_LABELS } from './windows.js';
+import { sizeLabel } from './sizes.js';
 
 export const RACKS_SETTING = 'racks';
 export const RACK_KINDS = ['rack', 'fridge', 'shelf', 'box'];
@@ -442,7 +443,7 @@ export function defaultReadiness(wine, today = new Date()) {
 
 const wineName = (w) => {
   const t = [w?.producer, w?.name].filter(Boolean).join(' ') || 'Untitled wine';
-  return `${t} ${w?.vintage ? w.vintage : 'NV'}`;
+  return [`${t} ${w?.vintage ? w.vintage : 'NV'}`, sizeLabel(w?.sizeMl)].filter(Boolean).join(', ');
 };
 
 /** Accessible description of one slot: "B4: Château Montrose 2010, ready" / "B4: empty". */

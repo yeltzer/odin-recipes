@@ -129,7 +129,7 @@ test('every sort option produces a sane order', async () => {
         assert.ok(nondecreasing(titles), `producer: ${titles}`);
         assert.equal(rows.at(-1).title.startsWith('Zzz Newest Producer'), true);
       } else if (opt === 'vintage') {
-        const v = rows.map((r) => { const m = r.title.match(/(NV|\d{4})$/); return m[1] === 'NV' ? 9999 : Number(m[1]); });
+        const v = rows.map((r) => { const m = r.title.match(/ (NV|\d{4})(?= (?:Magnum|Half bottle) \(|$)/); return m[1] === 'NV' ? 9999 : Number(m[1]); });
         assert.ok(nondecreasing(v), `vintage: ${v}`);
       } else if (opt === 'value') {
         const vals = rows.map((r) => -(Number(byId[r.id].value) || Number(byId[r.id].purchasePrice) || 0));

@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { pickTonight, pickReason, servingTip, bottlesFor, standardBottles } from '../js/picks.js';
+import { FOODS, pickTonight, pickReason, servingTip, bottlesFor, standardBottles, pickEarly, earlyReason, nothingSuits } from '../js/picks.js';
 
 const now = new Date(2026, 11, 22);
 const wine = (id, over = {}) => ({ id, producer: id, name: 'Red', type: 'Red', vintage: 2019, quantity: 1, sizeMl: 750, drinkFrom: 2022, drinkBy: 2032, windowSource: 'manual', ...over });
@@ -37,4 +37,24 @@ test('serving tips go by style', () => {
   assert.match(servingTip({ type: 'Sparkling' }, now), /3 hours/);
   assert.match(servingTip({ type: 'Red', vintage: 2005 }, now), /sediment/);
   assert.match(servingTip({ type: 'Red', vintage: 2022 }, now), /20 minutes/);
+});
+
+test('nothing ready suits: the closest bottle, sooner and plainer before a special one', () => {
+  const young = (id, over) => wine(id, { drinkFrom: 2029, drinkBy: 2040, varietal: 'Cabernet Sauvignon', ...over });
+  const list = [young('grand', { drinkFrom: 2030, value: 400 }), young('plain'), young('white', { type: 'White' }), young('later', { drinkFrom: 2036 }), young('gone', { quantity: 0 })];
+  assert.deepEqual(pickTonight(list, { now, food: 'red-meat' }), []);
+  assert.deepEqual(pickEarly(list, { now, food: 'red-meat' }).map((w) => w.id), ['plain', 'grand', 'later']);
+  assert.equal(earlyReason(list[1], { now, food: 'red-meat' }), 'A classic match for steak & red meat, but better from 2029. If you open it now, pour it an hour ahead: air softens a young red.');
+  const guess = { ...list[1], windowSource: 'claude', varietal: 'Pinot Noir' };
+  assert.match(earlyReason(guess, { now, food: 'red-meat' }), /^Its style suits steak & red meat, but better from around 2029\./);
+  assert.match(earlyReason(guess, { now }), /^Better from around 2029\./);
+  assert.match(earlyReason({ ...guess, type: 'White' }, { now, food: 'fish' }), /half an hour ahead/);
+});
+
+test('nothing suits at all: says what kind of wine would', () => {
+  assert.deepEqual(pickEarly([wine('red')], { now, food: 'celebrate' }), []);
+  assert.match(nothingSuits(0, { food: 'celebrate' }), /^No bottle in your cellar suits a celebration\. Look for a sparkling wine/);
+  assert.match(nothingSuits(2, { food: 'fish' }), /^Nothing ready in your cellar suits fish & seafood\. Look for a crisp white/);
+  assert.match(nothingSuits(2, {}), /Nothing in your cellar is ready/);
+  for (const [food] of FOODS) assert.doesNotMatch(nothingSuits(0, { food }), /undefined/);
 });
