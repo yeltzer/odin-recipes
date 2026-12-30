@@ -259,7 +259,7 @@ test('detail sheet: own price offered old → new; listings, date; edits keep it
     await box.getByRole('button', { name: 'Replace your price with this' }).click();
     await h.waitToast(page, /Market price updated: \$90 → \$250/);
     assert.match(await box.innerText(), /\$250 a bottle[\s\S]*Checked .*before tax and shipping/);
-    await box.locator('summary').click();
+    await box.locator('.win-sources:not(.price-history) > summary').click();
     const a = box.locator('.win-sources a').first();
     assert.deepEqual([await a.getAttribute('href'), await a.getAttribute('rel')], ['https://flaskfinewines.com/products/wine', 'noopener noreferrer']);
     const o = await h.noHorizontalOverflow(page);
@@ -575,5 +575,85 @@ test('a price from vintages far away says it is only a rough guide', async () =>
       assert.equal(/only a rough guide/.test(await dlg.innerText()), rough);
       await page.keyboard.press('Escape');
     }
+  });
+});
+
+test('price history: update all, the wine sheet and typing each add to it; it survives a clear and a restore', async () => {
+  const calls = {};
+  let price = 210;
+  const shop = () => [['Alpha One 2018', price], ['2018 Alpha One', price]];
+  const history = async (page) => (await stored(page, 'a')).priceHistory;
+  await h.withApp({ ...T, mobile: true, mocks: mocks(calls, { shop }) }, async ({ page }) => {
+    await start(page, [{ id: 'a', producer: 'Alpha', name: 'One', value: 180, valueSource: 'shops', valueCheckedAt: '2026-03-01', valueTriedAt: '2099-01-01', valueCurrency: 'USD' }], { shopPrices: 'on' });
+    let dlg = await open(page, 'a');
+    assert.equal(await dlg.locator('.price-history').count(), 0, 'one price is no history');
+    await dlg.getByRole('button', { name: 'Update market price' }).click();
+    await dlg.locator('.price-trend').waitFor();
+    assert.match(await dlg.locator('.price-trend').innerText(), /^\$180 → \$210 since (March 2026|Mar 1, 2026) \(up 17%\)$/);
+    await dlg.locator('.price-history summary').click();
+    assert.equal(await dlg.locator('.price-history li').count(), 2);
+    assert.match(await dlg.locator('.price-history li').last().innerText(), /\$180 Mar 1, 2026[\s\S]*US shops, this vintage/);
+    const today = await page.evaluate(() => new Date().toISOString().slice(0, 10));
+    assert.deepEqual(await history(page), ['2026-03-01 180 USD shops', `${today} 210 USD shops`]);
+    assert.equal(await dlg.evaluate((d) => d.scrollWidth <= d.clientWidth), true);
+    if (process.env.SHOTS) { await dlg.locator('.price-history').scrollIntoViewIfNeeded(); await page.screenshot({ path: `${process.env.SHOTS}/history.png` }); }
+    await dlg.locator('[data-close]').click();
+
+    price = 260;
+    await h.nav(page, 'settings');
+    await page.locator('#price-all').click();
+    await page.locator('#price-all-panel [data-go]').click();
+    await page.locator('#price-all-panel').filter({ hasText: 'Updated 1 price' }).waitFor();
+    assert.deepEqual((await history(page)).length, 3);
+
+    const edit = async (name, value) => {
+      dlg = await open(page, 'a');
+      await dlg.locator('[data-act=edit]').click();
+      await dlg.locator(`form [name=${name}]`).fill(value);
+      await dlg.locator('form button[type=submit]').click();
+      await dlg.locator('.price-box').waitFor();
+    };
+    const close = () => dlg.locator('[data-close]').click();
+    await edit('value', '300');
+    assert.match(await dlg.locator('.price-trend').innerText(), /Was \$260, but that was another kind of price/);
+    await close();
+    await edit('value', '');
+    assert.equal(await dlg.locator('.price-trend').count(), 0);
+    assert.match(await dlg.locator('.price-history summary').innerText(), /Earlier prices \(4\)/);
+    await close();
+    const kept = await history(page);
+    assert.equal(kept.length, 4);
+
+    await h.nav(page, 'settings');
+    const file = await page.evaluate(async () => { const { db } = await import('./js/db.js'); return JSON.stringify({ app: 'cellarbook', version: 1, wines: await db.all('wines'), consumed: [] }); });
+    await page.locator('#import-json').setInputFiles({ name: 'b.json', mimeType: 'application/json', buffer: Buffer.from(file) });
+    await h.waitToast(page, /Backup restored/);
+    assert.deepEqual(await history(page), kept);
+
+    await edit('vintage', '2017');
+    assert.equal(await history(page), undefined, 'another vintage starts afresh');
+    await dlg.locator('#saved-note').filter({ hasText: 'price history starts afresh' }).waitFor(); // in the sheet: a toast would be behind it
+  });
+});
+
+test('price history: imports and new wines start one; the broad range doesn’t', async () => {
+  const calls = {};
+  await h.withApp({ ...T, mocks: mocks(calls) }, async ({ page }) => {
+    await start(page, [], { shopPrices: 'off' });
+    await h.nav(page, 'settings');
+    await page.locator('#import-csv').setInputFiles({ name: 'c.csv', mimeType: 'text/csv', buffer: Buffer.from('Producer,Wine,Vintage,Value\nQzx Alpha,One,2018,50\nQzx Beta,Two,2018,\n') });
+    await page.waitForFunction(() => !document.getElementById('view-cellar').hidden, null, { timeout: 30000 });
+    const today = await page.evaluate(() => new Date().toISOString().slice(0, 10));
+    const all = await h.dbAll(page, 'wines');
+    assert.deepEqual(all.find((w) => w.producer === 'Qzx Alpha').priceHistory, [`${today} 50 USD own`]);
+    assert.equal(all.find((w) => w.producer === 'Qzx Beta').priceHistory, undefined);
+    await h.nav(page, 'add');
+    await useRef(page, 'fine');
+    await form(page).locator('[name=vintage]').fill('2018');
+    await page.locator('#add-form-host .value-ref button').click();
+    await save(page);
+    const ref = (await h.dbAll(page, 'wines')).find((w) => w.valueSource === 'reference');
+    assert.ok(ref.value > 0);
+    assert.equal(ref.priceHistory, undefined);
   });
 });

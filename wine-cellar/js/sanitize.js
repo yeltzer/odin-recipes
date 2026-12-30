@@ -15,6 +15,7 @@ import { uid } from './db.js';
 // Both import only windows.js, so there is no cycle.
 import { sanitizeSlots, sanitizeRacks, repairSlots } from './racks.js';
 import { sanitizeSnapshots } from './valuehistory.js';
+import { cleanPriceHistory } from './pricehistory.js';
 
 export const LIMITS = {
   text: 300, // producer, name, region, ...
@@ -174,7 +175,7 @@ const WINE_TEXT = ['producer', 'name', 'varietal', 'appellation', 'region', 'cou
 const WINE_KNOWN = new Set([...WINE_TEXT, 'id', 'vintage', 'type', 'sizeMl', 'quantity', 'purchaseDate', 'purchasePrice',
   'value', 'drinkFrom', 'drinkBy', 'peak', 'score', 'notes', 'photo', 'windowNote', 'windowSource', 'createdAt', 'updatedAt',
   'confidence', 'slots', 'windowImportedFrom', 'windowSources', 'windowCheckedAt',
-  'valueSource', 'valueCheckedAt', 'valueTriedAt', 'valueCurrency', 'valueSources', 'valueSoldOut', 'valueVintages', 'valueUndated', 'valueBottle', 'valueAbroad', 'valueUnlistedAt',
+  'valueSource', 'valueCheckedAt', 'valueTriedAt', 'valueCurrency', 'valueSources', 'valueSoldOut', 'valueVintages', 'valueUndated', 'valueBottle', 'valueAbroad', 'valueUnlistedAt', 'priceHistory',
   'refId', 'refConf', 'refFrom', 'refTo', 'refPeak', 'refNv', 'refLabel']);
 
 /** http(s) URL of at most 500 characters, else ''. */
@@ -277,6 +278,8 @@ export function cleanWineFields(src, { dateDayFirst = false } = {}) {
       if (list.length) w.valueSources = list;
     }
   }
+  const prices = cleanPriceHistory(src.priceHistory); // earlier prices (js/pricehistory.js), kept when there is none now
+  if (prices.length) w.priceHistory = prices;
   const tried = normalizeDate(typeof src.valueTriedAt === 'string' ? src.valueTriedAt.slice(0, 10) : '');
   if (tried) w.valueTriedAt = tried;
   if ('windowCheckedAt' in src) w.windowCheckedAt = normalizeDate(typeof src.windowCheckedAt === 'string' ? src.windowCheckedAt.slice(0, 10) : src.windowCheckedAt);

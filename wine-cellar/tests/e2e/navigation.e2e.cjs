@@ -52,7 +52,7 @@ test('Back, Esc, × and a tap outside ask before typing is lost, and keeping it 
     assert.equal(await openCount(page), 0);
     assert.equal(await y(page), at);
 
-    await page.locator('#wine-list [data-drink]:enabled').nth(6).click();
+    await page.locator('#wine-list [data-dec]:enabled').nth(6).click();
     await drink(page).locator('.star[data-n="4"]').click(); // stars alone count
     for (const [name, close] of Object.entries({ ...ways, Cancel: () => page.locator('#drink-cancel').click() })) {
       const asked = dialogs.log.length;
@@ -88,7 +88,8 @@ test('a sheet with nothing typed closes without a question, and Back stays on th
     await back(page);
     assert.equal(await openCount(page), 0);
     await openWine(page);
-    await wine(page).locator('[data-act=drink]').click(); await settle(page);
+    await wine(page).locator('[data-close]').click(); await settle(page);
+    await page.locator('#wine-list [data-dec]:enabled').first().click(); await settle(page);
     await page.touchscreen.tap(195, 12); await settle(page);
     assert.equal(await openCount(page), 0);
     assert.equal(dialogs.log.length, 0);
@@ -106,13 +107,28 @@ test('wine, then edit, then drink: saving and × leave nothing extra to go back 
     await wine(page).getByRole('button', { name: 'Save changes' }).click();
     await wine(page).locator('.facts').waitFor();
     await wine(page).locator('[data-act=drink]').click();
+    await h.waitToast(page, /Drank/);
+    await page.locator('#toast').getByRole('button', { name: 'Add details' }).click(); await settle(page);
+    await back(page); // filled in by the app, not typed: no question
+    assert.equal(await openCount(page), 0);
+    assert.equal(dialogs.log.length, 0);
+    await h.nav(page, 'history');
+    await page.locator('#history-list [data-edit]').first().click();
     await drink(page).locator('[name=notes]').fill('lovely');
-    await drink(page).getByRole('button', { name: 'Log it' }).click();
-    await h.waitToast(page, /Drank/); await settle(page);
+    dialogs.answers.push(false);
+    await back(page);
+    assert.equal(dialogs.log.length, 1, 'typing in an entry is asked about');
+    assert.equal(await drink(page).locator('[name=notes]').inputValue(), 'lovely');
+    await drink(page).getByRole('button', { name: 'Save', exact: true }).click();
+    await h.waitToast(page, /Saved/); await settle(page);
+    assert.ok((await h.dbAll(page, 'consumed')).some((c) => c.notes === 'lovely'));
+    dialogs.log.length = 0;
+    await h.nav(page, 'cellar'); await settle(page);
     await openWine(page, 0);
     await wine(page).locator('[data-close]').click(); await settle(page);
     assert.equal(dialogs.log.length, 0, 'saved typing is not asked about');
-    await backLeaves(page);
+    await back(page);
+    assert.equal(await hash(page), '#history', 'one Back goes to the page before');
   });
 });
 
@@ -211,5 +227,30 @@ test('wine page: the main actions stay in view under the content, and scroll wit
     await wine(page).locator('[data-act=edit]').click();
     await wine(page).locator('form').waitFor();
     assert.equal(await wine(page).evaluate((d) => d.classList.contains('has-bar')), false);
+  });
+});
+
+test('“Which bottle came out?” closes with Back, logging nothing; “Skip to content” stays on the page', async () => {
+  await h.withApp({ mobile: true }, async ({ page, dialogs }) => {
+    await onList(page);
+    await page.evaluate(async () => {
+      const { db } = await import('./js/db.js');
+      await db.setSetting('racks', [{ id: 'ra', name: 'Rack', kind: 'rack', rows: 2, cols: 4 }]);
+      await db.putMany('wines', [{ id: 'two', producer: 'Aaa', name: 'Two places', type: 'Red', vintage: 2020, quantity: 2, sizeMl: 750, createdAt: new Date().toISOString(),
+        slots: [{ rackId: 'ra', row: 0, col: 0 }, { rackId: 'ra', row: 1, col: 1 }] }]);
+    });
+    await page.reload(); await h.waitBooted(page);
+    const logged = (await h.dbAll(page, 'consumed')).length;
+    await page.locator('#wine-list [data-drink="two"]').click();
+    await page.locator('#dlg-which').waitFor(); await settle(page);
+    await back(page);
+    assert.equal(await openCount(page), 0);
+    assert.equal(await hash(page), '#cellar');
+    assert.equal((await h.dbAll(page, 'consumed')).length, logged);
+    assert.equal(dialogs.log.length, 0);
+    await page.locator('.skip-link').focus();
+    await page.keyboard.press('Enter');
+    assert.equal(await hash(page), '#cellar');
+    assert.equal(await page.evaluate(() => document.activeElement.textContent.trim()), await page.locator('#view-cellar h1').innerText());
   });
 });
