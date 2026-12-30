@@ -195,6 +195,7 @@ wine-cellar/
   js/pricelookup.js     price fields, which prices are due, and the optional Claude price search (tested)
   js/cellarmatch.js     which bottle in the cellar a label is (pure, tested)
   js/cellarsearch.js    search over the cellar and history (pure, tested)
+  js/sheets.js          sheets and the Back button, unsaved typing, scroll positions (tested)
   js/picks.js           tonight's bottle: which one and why (pure, tested)
   js/estimates.js       rough ranges for wines no shop lists; never prices (tested)
   js/valuehistory.js    cellar value by month, snapshots, stats (pure, tested)
@@ -218,6 +219,7 @@ wine-cellar/
     data-integration.test.mjs               backups with units, slots and value history; quantity cap
     racks.test.mjs, ics.test.mjs, valuehistory.test.mjs   storage map, calendar export, value history
     e2e/                                    browser end-to-end suite (run.sh; Playwright)
+    sheets.test.mjs                         sheets and the Back button, scroll positions
     logic.test.mjs                          windows and label parsing basics
 ```
 

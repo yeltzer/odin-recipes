@@ -9,7 +9,7 @@
 }
 .layout-toggle .btn { border: 0; border-radius: 0; min-height: 44px; padding-inline: 1rem; }
 .layout-toggle .btn + .btn { border-left: 1px solid var(--line); }
-.layout-toggle .btn[aria-current='page'] { background: var(--accent); color: var(--accent-ink); }
+.layout-toggle .btn[aria-current] { background: var(--accent); color: var(--accent-ink); }
 .layout-toggle .btn svg { width: 16px; height: 16px; fill: currentColor; }
 
 .cellar-map { min-width: 0; }
@@ -82,3 +82,22 @@
 .price-guess .price-guess-flag { font-weight: 700; font-size: 1.0625rem; }
 .price-guess .price-guess-range { font-style: italic; margin-bottom: 0.5rem; }
 .price-guess p:last-child { margin-bottom: 0; }
+
+/* ---------- Wine page: actions that stay within reach ----------
+   The content scrolls and the bar sits below it, so it never covers anything. app.js adds
+   .bar-scrolls when the bar would take too much of the screen: then all of it scrolls. */
+.sheet-actions { display: flex; flex-wrap: wrap; gap: 0.5rem; padding: 0.6rem 1.5rem; background: var(--surface); border-top: 1px solid var(--line); }
+.sheet-actions > .btn { flex: 1 1 auto; min-height: 44px; padding-inline: 0.6rem; white-space: normal; }
+.sheet-actions > .btn-primary { flex-grow: 2; }
+.has-bar .sheet-body { padding: 0; }
+.has-bar .sheet-scroll { padding: 1.4rem 1.5rem 1.5rem; }
+.has-bar[open]:not(.bar-scrolls) { display: flex; flex-direction: column; overflow: hidden; }
+.has-bar:not(.bar-scrolls) > .sheet-body { display: flex; flex-direction: column; flex: 0 1 auto; min-height: 0; }
+.has-bar:not(.bar-scrolls) .sheet-scroll { overflow-y: auto; overscroll-behavior: contain; min-height: 0; }
+.has-bar:not(.bar-scrolls) .sheet-actions { flex: none; }
+@media (max-width: 560px) {
+  .has-bar .sheet-scroll { padding: 1.25rem 1.1rem; }
+  .sheet-actions { padding: 0.6rem 1.1rem calc(0.6rem + env(safe-area-inset-bottom)); }
+}
+/* Large text on a narrow phone: this label ran past the edge of the sheet. */
+.lookup-row .btn { white-space: normal; }

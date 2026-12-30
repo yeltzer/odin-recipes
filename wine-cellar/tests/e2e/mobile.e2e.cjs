@@ -124,7 +124,7 @@ test('phone at 200% text: Undo is on screen, the wine name has room, nothing ove
     const u = await undo.boundingBox();
     assert.ok(u.x >= 0 && u.x + u.width <= 390 && u.y >= 0 && u.y + u.height <= 844, JSON.stringify(u));
     await undo.click();
-    await h.waitToast(page, /./);
+    await h.waitToast(page, /Put back/); // the toast before it is still in the page while the undo is saved
     assert.equal((await h.dbAll(page, 'consumed')).length, await page.evaluate(async () => (await import('./js/sample.js')).SAMPLE_CONSUMED((await import('./js/sample.js')).SAMPLE_WINES.map((w, i) => ({ ...w, id: String(i) }))).length));
   });
 });
