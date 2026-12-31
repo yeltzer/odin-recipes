@@ -51,7 +51,7 @@ test('reference search: type, arrow to a wine, Enter fills the form and its refe
     await list.waitFor();
     assert.equal(await input.getAttribute('aria-expanded'), 'true');
     const first = list.getByRole('option').first();
-    assert.match(await first.innerText(), /Duckhorn Vineyards Howell Mountain/);
+    await first.filter({ hasText: 'Duckhorn Vineyards Howell Mountain' }).waitFor(); // the list for all of what was typed
     const box = await first.boundingBox();
     assert.ok(box.height >= 44, `option height ${box.height}`);
     assert.match(await page.locator('#ref-search-status').innerText(), /found/);

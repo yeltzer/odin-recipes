@@ -10,6 +10,7 @@ import { interpretReading } from './labeltext.js';
 import { matchCellar, doIHave, finishedOnly } from './cellarmatch.js';
 import { pricesOf, recordPrice, priceTrend, priceSourceText, comparable, sameBottle, MAX_PRICES } from './pricehistory.js';
 import { searchWines, searchHistory } from './cellarsearch.js';
+import { cellarWines, splitYear, suggestWines } from './suggest.js';
 import { ANSWERS, amount, askAbout, bottlePlaces, editEntry, holdsSlot, qtyLimits, returnEntry, takeOut, undoTakeOut } from './history.js';
 import { FOODS, pickTonight, pickReason, servingTip, pickEarly, earlyReason, nothingSuits } from './picks.js';
 import { sizeLabel, entrySize } from './sizes.js';
@@ -2790,7 +2791,8 @@ function setupRefSearch() {
     if (!e) return;
     if (!$('#add-form-host form')) showForm({});
     const form = $('#add-form-host form');
-    form.useEntry(e);
+    const { year } = splitYear(input.value, maxVintage());
+    if (e.kind === 'wine') form.useOwn(e.wine, { year }); else form.useEntry(e, { year });
     refSearchUsed = true;
     chosen = true;
     seq++;
@@ -2798,14 +2800,14 @@ function setupRefSearch() {
     input.value = '';
     close();
     results = [];
-    status.textContent = `Filled in ${entryLabel(e)}. Check the details and save.`;
+    status.textContent = `Filled in ${e.kind === 'wine' ? wineTitle(e.wine) : entryLabel(e)}. Check the details and save.`;
     form.querySelector('.ref-match')?.scrollIntoView({ block: 'nearest', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
   };
   const render = () => {
     if (!results.length) { list.replaceChildren(); close(); return; }
     list.innerHTML = results.map((e, k) => `<li role="option" id="ref-opt-${k}" aria-selected="false" data-k="${k}">
-      <span class="ref-opt-name">${esc(entryLabel(e))}</span>
-      <span class="ref-opt-meta">${esc([REF_TYPES[e.type], e.appellation || e.region, e.country].filter(Boolean).join(' · '))}</span></li>`).join('');
+      <span class="ref-opt-name">${esc(e.kind === 'wine' ? wineTitle(e.wine) : entryLabel(e))}</span>
+      <span class="ref-opt-meta">${esc(e.kind === 'wine' ? cellarMeta(e) : [REF_TYPES[e.type], e.appellation || e.region, e.country].filter(Boolean).join(' · '))}</span></li>`).join('');
     list.hidden = false;
     input.setAttribute('aria-expanded', 'true');
     setActive(-1);
@@ -2814,12 +2816,25 @@ function setupRefSearch() {
     const my = ++seq;
     const q = input.value;
     if (!q.trim()) { results = []; render(); status.textContent = ''; return; }
+    // Wines the person already has come first, and at once: the table may still be loading.
+    const own = suggestWines(cellarWines(state.wines), q, { limit: 3 });
+    if (own.length) { results = own; render(); }
     const tbl = await getRefDb();
     if (my !== seq) return;
-    if (!tbl) { results = []; render(); status.textContent = 'The reference table couldn’t be loaded. Check your connection and try again.'; return; }
-    const r = searchReference(q, tbl, { limit: REF_SEARCH_LIMIT });
-    results = r.entries;
+    if (!tbl) {
+      results = own; render();
+      status.textContent = own.length ? 'Only wines from your cellar: the reference table couldn’t be loaded.' : 'The reference table couldn’t be loaded. Check your connection and try again.';
+      return;
+    }
+    const seen = new Set(own.flatMap((it) => it.wines.map((x) => x.refId)).filter(Boolean));
+    let r = searchReference(q, tbl, { limit: REF_SEARCH_LIMIT });
+    if (!r.total && splitYear(q).year) r = searchReference(splitYear(q).text, tbl, { limit: REF_SEARCH_LIMIT }); // the table has no years
+    const rest = r.entries.filter((e) => !seen.has(e.id));
+    r = { ...r, total: r.total - (r.entries.length - rest.length) + own.length };
+    results = [...own, ...rest].slice(0, REF_SEARCH_LIMIT);
+    const at = active; // chosen with the arrow keys while the table loaded
     render();
+    if (at >= 0 && at < own.length) setActive(at);
     status.textContent = !r.total ? `No wine in the reference table matches “${q.trim()}”. Type the details in the form instead.`
       : r.total > results.length ? `${results.length} of ${r.total} wines shown. Keep typing to narrow the list.`
         : `${plural(r.total, 'wine')} found. Use the arrow keys to choose.`;
@@ -2920,6 +2935,53 @@ const sizeOptions = (current) => {
 
 const maxVintage = () => today().getFullYear() + 1;
 
+/** A field's suggestions: what the person's other wines say there, then `more`. */
+const cellarList = (id, k, more = []) => `<datalist id="${id}">${[...new Set([...state.wines.map((x) => String(x[k] || '').trim()).filter(Boolean).sort((a, b) => a.localeCompare(b)), ...more])]
+  .map((l) => `<option value="${esc(l)}">`).join('')}</datalist>`;
+const cellarMeta = (it) => (it.kind === 'producer' ? `${plural(it.count, 'wine')} in your cellar`
+  : [it.bottles ? `${num(it.bottles)} in your cellar` : 'You’ve had this', it.years.slice(0, 4).join(', ')].filter(Boolean).join(' · '));
+/** Offer the person's own wines under a field of the wine form as they type in it. `pick(item)` fills the form. */
+function cellarSuggest(input, find, pick) {
+  const list = document.createElement('ul');
+  list.id = `own-${uid()}`;
+  list.className = 'combo-list';
+  list.setAttribute('role', 'listbox');
+  list.setAttribute('aria-label', 'From your cellar');
+  list.hidden = true;
+  input.closest('.combo').append(list);
+  for (const [k, val] of [['role', 'combobox'], ['aria-autocomplete', 'list'], ['aria-expanded', 'false'], ['aria-controls', list.id]]) input.setAttribute(k, val);
+  let items = [];
+  let active = -1;
+  const setActive = (k) => {
+    active = k;
+    [...list.children].forEach((li, j) => li.setAttribute('aria-selected', String(j === k)));
+    const li = list.children[k];
+    if (li) { input.setAttribute('aria-activedescendant', li.id); li.scrollIntoView({ block: 'nearest' }); } else input.removeAttribute('aria-activedescendant');
+  };
+  const close = () => { list.hidden = true; input.setAttribute('aria-expanded', 'false'); setActive(-1); };
+  const choose = (k) => { const it = items[k]; close(); if (it) pick(it); };
+  input.addEventListener('input', () => {
+    items = find(input.value);
+    list.innerHTML = items.map((it, k) => `<li role="option" id="${list.id}-${k}" aria-selected="false" data-k="${k}">
+      <span class="ref-opt-name">${esc(it.kind === 'producer' ? it.producer : wineTitle(it.wine))}</span><span class="ref-opt-meta">${esc(cellarMeta(it))}</span></li>`).join('');
+    if (!items.length) { close(); return; }
+    list.hidden = false;
+    input.setAttribute('aria-expanded', 'true');
+    setActive(-1);
+  });
+  input.addEventListener('keydown', (e) => {
+    if (list.hidden || e.isComposing) return;
+    const n = items.length;
+    if (e.key === 'ArrowDown') { e.preventDefault(); setActive(active < n - 1 ? active + 1 : 0); }
+    else if (e.key === 'ArrowUp') { e.preventDefault(); setActive(active > 0 ? active - 1 : n - 1); }
+    else if (e.key === 'Enter' && active >= 0) { e.preventDefault(); choose(active); }
+    else if (e.key === 'Escape') { e.preventDefault(); close(); }
+  });
+  list.addEventListener('pointerdown', (e) => e.preventDefault()); // keep focus, so blur doesn't close the list first
+  list.addEventListener('click', (e) => { const li = e.target.closest('[role=option]'); if (li) choose(Number(li.dataset.k)); });
+  input.addEventListener('blur', close);
+}
+
 function wineForm(w, message, onSavedCb, onCancel = null) {
   const form = document.createElement('form');
   const onSaved = (saved, msg) => { formSaved = true; return onSavedCb(saved, msg, { next: addNext, data: readForm(form) }); };
@@ -2930,8 +2992,8 @@ function wineForm(w, message, onSavedCb, onCancel = null) {
   form.innerHTML = `
     <p class="notice" ${message ? '' : 'hidden'}>${esc(message)}</p>
     <div class="form-grid">
-      <label class="span-2">Producer <input name="producer" value="${v('producer')}" placeholder="Château Montrose" autocomplete="off" /></label>
-      <label class="span-2">Wine / cuvée <input name="name" value="${v('name')}" placeholder="Saint-Estèphe" autocomplete="off" /></label>
+      <div class="span-2 combo"><label>Producer <input name="producer" value="${v('producer')}" placeholder="Château Montrose" autocomplete="off" /></label></div>
+      <div class="span-2 combo"><label>Wine / cuvée <input name="name" value="${v('name')}" placeholder="Saint-Estèphe" autocomplete="off" /></label></div>
       <div class="span-4 ref-match">
         <p class="ref-chip" role="status" aria-live="polite"></p>
         <div class="ref-pick" hidden></div>
@@ -2943,12 +3005,12 @@ function wineForm(w, message, onSavedCb, onCancel = null) {
       <label>Location <input name="location" value="${v('location')}" placeholder="Wine fridge, Basement rack A" list="dl-locs" /></label>
       <details class="span-4 more-details" ${w.id || moreDetailsOpen() ? 'open' : ''}><summary>More details <span class="more-sum"></span></summary>
       <div class="form-grid">
-      <label>Grape(s) <input name="varietal" value="${v('varietal')}" list="dl-grapes" /></label>
-      <label>Appellation <input name="appellation" value="${v('appellation')}" /></label>
-      <label>Region <input name="region" value="${v('region')}" /></label>
-      <label>Country <input name="country" value="${v('country')}" /></label>
+      <label>Grape(s) <input name="varietal" value="${v('varietal')}" list="dl-grapes" autocomplete="off" /></label>
+      <label>Appellation <input name="appellation" value="${v('appellation')}" list="dl-appellation" autocomplete="off" /></label>
+      <label>Region <input name="region" value="${v('region')}" list="dl-region" autocomplete="off" /></label>
+      <label>Country <input name="country" value="${v('country')}" list="dl-country" autocomplete="off" /></label>
       <label>Size (ml) <select name="sizeMl">${sizeOptions(w.sizeMl)}</select></label>
-      <label>Bin / slot <input name="bin" value="${v('bin')}" placeholder="Row 3, slot 4" /></label>
+      <label>Bin / slot <input name="bin" value="${v('bin')}" placeholder="Row 3, slot 4" list="dl-bin" autocomplete="off" /></label>
       <label>Purchase date <input name="purchaseDate" type="date" value="${v('purchaseDate', w.id ? '' : isoDay())}" /></label>
       <label>Price paid (per bottle) <input name="purchasePrice" type="number" min="0" step="0.01" value="${v('purchasePrice')}" /></label>
       <div class="value-field span-2">
@@ -2977,8 +3039,8 @@ function wineForm(w, message, onSavedCb, onCancel = null) {
       </div>` : ''}
       </div></details>
     </div>
-    <datalist id="dl-locs">${[...new Set(state.wines.map((x) => x.location).filter(Boolean))].map((l) => `<option value="${esc(l)}">`).join('')}</datalist>
-    <datalist id="dl-grapes">${['Cabernet Sauvignon', 'Merlot', 'Pinot Noir', 'Syrah', 'Nebbiolo', 'Sangiovese', 'Tempranillo', 'Grenache', 'Malbec', 'Zinfandel', 'Chardonnay', 'Sauvignon Blanc', 'Riesling', 'Chenin Blanc', 'Pinot Grigio'].map((g) => `<option value="${esc(g)}">`).join('')}</datalist>
+    ${['location', 'appellation', 'region', 'country', 'bin'].map((k) => cellarList(k === 'location' ? 'dl-locs' : `dl-${k}`, k)).join('')}
+    ${cellarList('dl-grapes', 'varietal', ['Cabernet Sauvignon', 'Merlot', 'Pinot Noir', 'Syrah', 'Nebbiolo', 'Sangiovese', 'Tempranillo', 'Grenache', 'Malbec', 'Zinfandel', 'Chardonnay', 'Sauvignon Blanc', 'Riesling', 'Chenin Blanc', 'Pinot Grigio'])}
     <div class="dup-notice notice" role="alert" hidden></div>
     <div class="btn-row end">
       ${onCancel ? '<button class="btn btn-ghost" type="button" data-cancel>Cancel</button>' : ''}
@@ -3293,10 +3355,12 @@ function wineForm(w, message, onSavedCb, onCancel = null) {
     refChip.querySelector('[data-ref-undo]').addEventListener('click', () => {
       if (ref?.fields.refId) rejected.add(ref.fields.refId);
       clearRef();
+      const back = !!beforeChoice;
+      restoreChoice();
       hidePick();
       showChip();
       updateEst();
-      sayRef('Reference match removed.');
+      sayRef(back ? 'Reference match removed. What you had typed is back.' : 'Reference match removed.');
       form.elements.namedItem('name').focus();
     });
   };
@@ -3305,15 +3369,61 @@ function wineForm(w, message, onSavedCb, onCancel = null) {
   };
   const pickStatus = form.querySelector('.ref-pick-status');
   const hidePick = () => { refPick.hidden = true; refPick.replaceChildren(); pickKey = ''; pickStatus.textContent = ''; };
-  /** Fill the producer and wine name from a chosen entry (only fields the person hasn't typed in, unless `force`). */
-  const fillNames = (e, force = false) => {
-    for (const [k, val] of [['producer', e.producer], ['name', e.wine || '']]) {
-      const el = form.elements.namedItem(k);
-      if (!force && touched.has(k)) continue;
-      el.value = val;
+  // A wine the person chose replaces what describes the wine, typed or not. What was there before is
+  // kept, so "Not this wine" brings it back. Their year, bottles, place, price, window and notes stay.
+  const DETAILS = ['varietal', 'appellation', 'region', 'country'];
+  let beforeChoice = null;
+  const snapshot = () => ({
+    vals: ['producer', 'name', 'vintage', 'type', ...DETAILS].map((k) => [k, form.elements.namedItem(k).value]),
+    touched: new Set(touched), scanned: new Set(scanned), typeFromScan,
+  });
+  const restoreChoice = () => {
+    if (!beforeChoice) return;
+    const was = beforeChoice;
+    beforeChoice = null;
+    if (was.year && form.vintage.value === was.year) touched.delete('vintage');
+    for (const k of ['producer', 'name']) touched.delete(k);
+    // What the person changed after choosing stays.
+    for (const [k, val] of was.vals) if (!touched.has(k)) form.elements.namedItem(k).value = val;
+    was.touched.forEach((k) => touched.add(k));
+    scanned.clear();
+    was.scanned.forEach((k) => scanned.add(k));
+    typeFromScan = was.typeFromScan;
+    vintageCheck();
+  };
+  /** `own`: a wine of the person's cellar, whose own wording goes before the reference table's. `year`: typed with the name. */
+  const applyChoice = (entry, { own = null, year = null } = {}) => {
+    beforeChoice ||= snapshot();
+    const typed = [form.producer.value, form.elements.namedItem('name').value].map((t) => splitYear(t, maxVintage()).year).find(Boolean);
+    clearRef();
+    const src = own || { producer: entry.producer, name: entry.wine || '' };
+    for (const k of ['producer', 'name']) {
+      form.elements.namedItem(k).value = src[k] || '';
       scanned.add(k);
-      if (force) touched.add(k);
+      touched.add(k); // an unsaved change
     }
+    const y = year || typed;
+    if (!form.vintage.value && y && !`${src.producer} ${src.name}`.includes(String(y))) { form.vintage.value = y; touched.add('vintage'); beforeChoice.year = String(y); }
+    // Details left over from another wine give way. In a saved wine only its blanks are filled.
+    const vals = own || { varietal: (entry.grapes || []).join(', '), appellation: entry.appellation, region: entry.region, country: entry.country };
+    for (const k of DETAILS) {
+      const el = form.elements.namedItem(k);
+      if (!vals[k] || (w.id && el.value.trim())) continue;
+      el.value = vals[k];
+      if (entry) refFilled[k] = vals[k]; else scanned.add(k);
+      touched.delete(k);
+    }
+    const type = own ? own.type : REF_TYPES[entry.type];
+    const typeEl = form.elements.namedItem('type');
+    if (type && !w.id && [...typeEl.options].some((o) => o.value === type)) {
+      if (entry && typeEl.value !== type) refFilled.type = { value: type, was: typeEl.value };
+      typeEl.value = type;
+      touched.delete('type');
+      typeFromScan = false;
+    }
+    if (entry) setRef(entry);
+    else beforeChoice = null; // their own wine, with no match to take back
+    vintageCheck();
   };
   const showPick = (m, { fromScan = false } = {}) => {
     const cands = m.candidates.filter((e) => !rejected.has(e.id)).slice(0, 8);
@@ -3346,16 +3456,13 @@ function wineForm(w, message, onSavedCb, onCancel = null) {
     refPick.querySelectorAll('input[type=radio]').forEach((r) => r.addEventListener('change', () => {
       if (!r.checked) return;
       const e = cands.find((c) => c.id === r.value);
-      if (e && fromScan) {
-        // The reader's spelling of the names was a guess: the chosen wine's replaces it.
-        setRef(e);
-        fillNames(e);
-      } else if (e) {
-        setRef(e);
-        const nameEl = form.elements.namedItem('name');
-        if (!touched.has('name') && !nameEl.value.trim() && e.wine) { nameEl.value = e.wine; refFilled.name = e.wine; }
+      matchSeq++; // a match still running for what was typed must not undo this
+      if (e) {
+        applyChoice(e);
+        pickStatus.textContent = `Filled in ${entryLabel(e)}.`;
       } else {
         clearRef();
+        restoreChoice();
         for (const c of cands) rejected.add(c.id);
       }
       showChip();
@@ -3392,11 +3499,27 @@ function wineForm(w, message, onSavedCb, onCancel = null) {
   };
   form.runMatch = runMatch;
   /** Use this reference entry (chosen in "Find wine in the reference table"): names, match and window. */
-  form.useEntry = (e) => {
+  form.useEntry = (e, { year = null } = {}) => {
     rejected.delete(e.id);
     matchSeq++; // a match still running for what was typed before must not undo this
     hidePick();
-    fillNames(e, true);
+    applyChoice(e, { year });
+    showChip();
+    updateEst();
+  };
+  /** Use a wine the person already has or has had: its own details, and its match in the table. */
+  form.useOwn = async (own, { year = null } = {}) => {
+    const seq = ++matchSeq;
+    rejected.delete(own.refId);
+    hidePick();
+    applyChoice(refEntry(own.refId), { own, year });
+    showChip();
+    updateEst();
+    if (ref || !own.refId) { if (!ref) await runMatch(); return; }
+    await getRefDb();
+    if (seq !== matchSeq || !form.isConnected) return;
+    const e = refEntry(own.refId);
+    if (!e) return;
     setRef(e);
     showChip();
     updateEst();
@@ -3425,6 +3548,22 @@ function wineForm(w, message, onSavedCb, onCancel = null) {
   for (const k of ['producer', 'name', 'vintage']) {
     form.elements.namedItem(k).addEventListener('input', () => {
       getRefDb(); // start loading the table while the person types
+      if (k !== 'vintage') beforeChoice = null; // typed on since: that is what counts now
+      debouncedMatch();
+    });
+  }
+  const mine = cellarWines(state.wines.filter((x) => x.id !== w.id));
+  for (const field of ['producer', 'name']) {
+    cellarSuggest(form.elements.namedItem(field), (text) => {
+      const producer = field === 'name' ? form.producer.value : '';
+      const has = (it) => it.kind === 'wine' && fold(it.wine.producer || '') === fold(form.producer.value) && fold(it.wine.name || '') === fold(form.elements.namedItem('name').value);
+      return suggestWines(mine, text, { field, producer }).filter((it) => !has(it));
+    }, (it) => {
+      if (it.kind === 'wine') { form.useOwn(it.wine); return; }
+      form.producer.value = it.producer;
+      touched.add('producer');
+      beforeChoice = null;
+      form.elements.namedItem('name').focus();
       debouncedMatch();
     });
   }
@@ -3492,6 +3631,7 @@ function wineForm(w, message, onSavedCb, onCancel = null) {
    */
   form.applyScan = (fields, scanPhoto, msg, scanRef = null) => {
     const replaced = isOtherWine(fields, scanRef);
+    beforeChoice = null;
     delete form.dataset.noVintage;
     if (replaced) clearScanned();
     else if (msg && scanned.size && !scanRef && !fields?.producer && !fields?.name) msg = `${msg} The details below are still from the last photo.`;
